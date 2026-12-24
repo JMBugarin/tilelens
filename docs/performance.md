@@ -19,21 +19,22 @@ Hardware: Apple M5 Pro, 24 GB, macOS 26.6, Python 3.13.16.
 
 | Scenario | Searches | Median | p95 | Worst |
 | --- | ---: | ---: | ---: | ---: |
-| Opening, 7 tiles | 40 | 1.2 ms | 3.0 ms | 6.2 ms |
-| Mid-game, 7 tiles | 80 | 2.2 ms | 6.2 ms | 7.1 ms |
-| Dense, 5 tiles + 2 blanks | 80 | 17.0 ms | 94.7 ms | 117.7 ms |
-| Dense, 6 tiles + 1 blank | 80 | 5.9 ms | 24.0 ms | 30.3 ms |
-| Late game, 2 to 4 tiles | 80 | 0.5 ms | 0.7 ms | 1.0 ms |
+| Opening, 7 tiles | 40 | 1.0 ms | 2.4 ms | 4.5 ms |
+| Mid-game, 7 tiles | 80 | 1.9 ms | 5.7 ms | 6.5 ms |
+| Dense, 5 tiles + 2 blanks | 80 | 14.9 ms | 113.1 ms | 138.8 ms |
+| Dense, 6 tiles + 1 blank | 80 | 5.7 ms | 26.8 ms | 39.3 ms |
+| Late game, 2 to 4 tiles | 80 | 0.3 ms | 0.5 ms | 0.7 ms |
 
 | One-time cost | Measured |
 | --- | ---: |
 | Word graph build (204k words, 103,315 nodes) | 0.58 s |
 | Cached graph load | 0.05 s |
-| Peak memory of the benchmark process | 184 MB |
+| Peak memory of the benchmark process | 179 MB |
 
-No solver optimization was done beyond the standard anchor, cross-check and left-part
-pruning, because no profiled bottleneck needed it: the slowest case measured is well
-under the time one capture frame takes.
+Measured on November 18, 2026 at `3716a3c`, on AC power. That commit added score bounds to
+the standard anchor, cross-check and left-part pruning. The mid-game median went from 2.2 to
+1.9 ms. The slowest dense boards got slower: with two blanks, p95 went from 95 to 113 ms.
+The search has its own process, so a slow one doesn't hold up the capture loop.
 
 ## Correctness checks
 
