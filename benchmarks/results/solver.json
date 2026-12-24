@@ -12,45 +12,45 @@
   "dawg_nodes": 103315,
   "dawg_build_s": 0.58,
   "dawg_cache_load_s": 0.05,
-  "peak_rss_mb": 184.1,
+  "peak_rss_mb": 179.0,
   "scenarios": {
     "opening, 7 tiles": {
       "n": 40,
-      "median_ms": 1.23,
-      "p95_ms": 2.96,
-      "worst_ms": 6.15,
+      "median_ms": 1.04,
+      "p95_ms": 2.4,
+      "worst_ms": 4.45,
       "boards": 1,
       "incomplete": 0
     },
     "mid-game, 7 tiles": {
       "n": 80,
-      "median_ms": 2.23,
-      "p95_ms": 6.17,
-      "worst_ms": 7.05,
+      "median_ms": 1.92,
+      "p95_ms": 5.66,
+      "worst_ms": 6.52,
       "boards": 40,
       "incomplete": 0
     },
     "dense, 5 tiles + 2 blanks": {
       "n": 80,
-      "median_ms": 16.96,
-      "p95_ms": 94.66,
-      "worst_ms": 117.67,
+      "median_ms": 14.9,
+      "p95_ms": 113.13,
+      "worst_ms": 138.84,
       "boards": 40,
       "incomplete": 0
     },
     "dense, 1 blank": {
       "n": 80,
-      "median_ms": 5.91,
-      "p95_ms": 23.95,
-      "worst_ms": 30.29,
+      "median_ms": 5.67,
+      "p95_ms": 26.77,
+      "worst_ms": 39.25,
       "boards": 40,
       "incomplete": 0
     },
     "late game, 2-4 tiles": {
       "n": 80,
-      "median_ms": 0.47,
-      "p95_ms": 0.71,
-      "worst_ms": 0.96,
+      "median_ms": 0.31,
+      "p95_ms": 0.5,
+      "worst_ms": 0.67,
       "boards": 40,
       "incomplete": 0
     }

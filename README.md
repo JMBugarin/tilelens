@@ -13,7 +13,7 @@
 
 ## Highlights
 
-- **Fast exact search.** DAWG-based move generator finds every legal placement: **2.2 ms median** on mid-game 13x13 boards with a 204k-word list. Checked against an independent brute-force solver on 400 seeded positions per test run (5,000+ more in the slow suite).
+- **Fast exact search.** DAWG-based move generator finds every legal placement: **1.9 ms median** on mid-game 13x13 boards with a 204k-word list. Checked against an independent brute-force solver on 400 seeded positions per test run (5,000+ more in the slow suite).
 - **Vision that knows what it doesn't know.** 99.9-100% of squares read correctly on synthetic boards across five themes (one held out from all tuning), **zero silent errors**; uncertain tiles are flagged, never guessed. On real Discord captures: 14/14 letters and values at 100%, 75% and 50% scale, with no calibration (small sample, see [limits](docs/limits.md)).
 - **Real-time pipeline.** 10 Hz capture, change detection so unchanged frames cost 22-40 ms, a separate search process, and stale results never shown.
 - **Engineered like a product.** Strict lint and format checks, 587 test functions including GUI and randomized suites, CI on macOS and Ubuntu, reproducible `uv` lockfile, benchmarks with raw JSON committed.
@@ -102,8 +102,8 @@ On a 13x13 board with a 204k-word list:
 
 | Case | Median | p95 | Worst |
 | --- | ---: | ---: | ---: |
-| Mid-game, 7 tiles | 2.2 ms | 6.2 ms | 7.1 ms |
-| Dense board, 2 blanks | 17 ms | 95 ms | 118 ms |
+| Mid-game, 7 tiles | 1.9 ms | 5.7 ms | 6.5 ms |
+| Dense board, 2 blanks | 15 ms | 113 ms | 139 ms |
 
 ### Recognition
 
