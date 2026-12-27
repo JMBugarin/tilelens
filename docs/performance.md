@@ -7,6 +7,8 @@ Hardware: Apple M5 Pro, 24 GB, macOS 26.6, Python 3.13.16.
 
 ## Solver
 
+The [December 27 repeat](../benchmarks/results/solver-2026-12-27.json) used the command below and the same 80 mid-game cases. It measured 1.98 ms median and 5.61 ms p95. The README uses this repeat. The original run below remains the reference for the before-and-after comparisons.
+
 `uv run python benchmarks/bench_solver.py --games 12 --racks 8`
 
 - Profile: Demo Garden (13x13, 7-tile rack, 2 blanks).
@@ -54,7 +56,7 @@ The search has its own process, so a slow one doesn't hold up the capture loop.
 This measures the time from a stable change in the fake game window (the last animation frame
 drawn) to the matching result being published to the panel. The full app runs in one process:
 the live controller at 10 Hz, the recognizer, the solver worker process, the overlay and the
-panel. In this mode in-process mode frames come straight from the fake game window; in screen mode they come
+panel. In in-process mode frames come straight from the fake game window; in screen mode they come
 from real screen capture.
 
 | Mode | Position changes | Median | p95 | Worst | Stale results shown |

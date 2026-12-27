@@ -1,0 +1,661 @@
+{
+  "hardware": {
+    "machine": "arm64",
+    "cpu": "Apple M5 Pro",
+    "memory_gb": 24.0,
+    "os": "macOS-26.6-arm64-arm-64bit-Mach-O",
+    "python": "3.13.16"
+  },
+  "data": "real frames; labels by eye",
+  "cases": [
+    {
+      "id": "discord-board-turn4",
+      "kind": "board",
+      "scenario": "early game, 3 words, 1 blank, top rows hidden behind the game's timer panel",
+      "results": [
+        {
+          "scale": 0.5,
+          "frame_px": [
+            928,
+            614
+          ],
+          "derived_from_real_frame": true,
+          "cold_read_ms": 179.0,
+          "warm_read": {
+            "n": 15,
+            "median_ms": 2.11,
+            "p95_ms": 28.33,
+            "worst_ms": 28.33
+          },
+          "locates_over_run": 1,
+          "first_frame": {
+            "labelled": 18,
+            "exact": 14,
+            "wrong_letter": 4,
+            "wrong_but_flagged": 4,
+            "wrong_silent": 0,
+            "missed": 0,
+            "false_detections": 0,
+            "values_read": 0,
+            "values_correct": 0,
+            "mistakes": [
+              "flagged C->C at (9, 13)",
+              "flagged D->D at (10, 14)",
+              "flagged N->N at (11, 17)",
+              "flagged U->U at (11, 20)"
+            ]
+          },
+          "raw": {
+            "labelled": 18,
+            "exact": 14,
+            "wrong_letter": 4,
+            "wrong_but_flagged": 4,
+            "wrong_silent": 0,
+            "missed": 0,
+            "false_detections": 0,
+            "values_read": 0,
+            "values_correct": 0,
+            "mistakes": [
+              "flagged C->C at (9, 13)",
+              "flagged D->D at (10, 14)",
+              "flagged N->N at (11, 17)",
+              "flagged U->U at (11, 20)"
+            ]
+          },
+          "after_app_cleanup": {
+            "labelled": 18,
+            "exact": 14,
+            "wrong_letter": 4,
+            "wrong_but_flagged": 0,
+            "wrong_silent": 4,
+            "missed": 0,
+            "false_detections": 0,
+            "values_read": 0,
+            "values_correct": 0,
+            "mistakes": [
+              "SILENT C->C at (9, 13)",
+              "SILENT D->D at (10, 14)",
+              "SILENT N->N at (11, 17)",
+              "SILENT U->U at (11, 20)"
+            ]
+          },
+          "isolated_tiles_dropped": 0,
+          "uncertain_cells": 0
+        },
+        {
+          "scale": 0.65,
+          "frame_px": [
+            1206,
+            798
+          ],
+          "derived_from_real_frame": true,
+          "cold_read_ms": 209.5,
+          "warm_read": {
+            "n": 15,
+            "median_ms": 2.26,
+            "p95_ms": 4.46,
+            "worst_ms": 4.46
+          },
+          "locates_over_run": 1,
+          "first_frame": {
+            "labelled": 18,
+            "exact": 18,
+            "wrong_letter": 0,
+            "wrong_but_flagged": 0,
+            "wrong_silent": 0,
+            "missed": 0,
+            "false_detections": 0,
+            "values_read": 0,
+            "values_correct": 0,
+            "mistakes": []
+          },
+          "raw": {
+            "labelled": 18,
+            "exact": 18,
+            "wrong_letter": 0,
+            "wrong_but_flagged": 0,
+            "wrong_silent": 0,
+            "missed": 0,
+            "false_detections": 0,
+            "values_read": 0,
+            "values_correct": 0,
+            "mistakes": []
+          },
+          "after_app_cleanup": {
+            "labelled": 18,
+            "exact": 18,
+            "wrong_letter": 0,
+            "wrong_but_flagged": 0,
+            "wrong_silent": 0,
+            "missed": 0,
+            "false_detections": 0,
+            "values_read": 0,
+            "values_correct": 0,
+            "mistakes": []
+          },
+          "isolated_tiles_dropped": 0,
+          "uncertain_cells": 0
+        },
+        {
+          "scale": 0.8,
+          "frame_px": [
+            1485,
+            982
+          ],
+          "derived_from_real_frame": true,
+          "cold_read_ms": 203.3,
+          "warm_read": {
+            "n": 15,
+            "median_ms": 2.37,
+            "p95_ms": 4.66,
+            "worst_ms": 4.66
+          },
+          "locates_over_run": 1,
+          "first_frame": {
+            "labelled": 18,
+            "exact": 18,
+            "wrong_letter": 0,
+            "wrong_but_flagged": 0,
+            "wrong_silent": 0,
+            "missed": 0,
+            "false_detections": 0,
+            "values_read": 0,
+            "values_correct": 0,
+            "mistakes": []
+          },
+          "raw": {
+            "labelled": 18,
+            "exact": 18,
+            "wrong_letter": 0,
+            "wrong_but_flagged": 0,
+            "wrong_silent": 0,
+            "missed": 0,
+            "false_detections": 0,
+            "values_read": 0,
+            "values_correct": 0,
+            "mistakes": []
+          },
+          "after_app_cleanup": {
+            "labelled": 18,
+            "exact": 18,
+            "wrong_letter": 0,
+            "wrong_but_flagged": 0,
+            "wrong_silent": 0,
+            "missed": 0,
+            "false_detections": 0,
+            "values_read": 0,
+            "values_correct": 0,
+            "mistakes": []
+          },
+          "isolated_tiles_dropped": 0,
+          "uncertain_cells": 0
+        },
+        {
+          "scale": 1.0,
+          "frame_px": [
+            1856,
+            1228
+          ],
+          "derived_from_real_frame": false,
+          "cold_read_ms": 215.2,
+          "warm_read": {
+            "n": 15,
+            "median_ms": 5.44,
+            "p95_ms": 11.76,
+            "worst_ms": 11.76
+          },
+          "locates_over_run": 1,
+          "first_frame": {
+            "labelled": 18,
+            "exact": 18,
+            "wrong_letter": 0,
+            "wrong_but_flagged": 0,
+            "wrong_silent": 0,
+            "missed": 0,
+            "false_detections": 0,
+            "values_read": 0,
+            "values_correct": 0,
+            "mistakes": []
+          },
+          "raw": {
+            "labelled": 18,
+            "exact": 18,
+            "wrong_letter": 0,
+            "wrong_but_flagged": 0,
+            "wrong_silent": 0,
+            "missed": 0,
+            "false_detections": 0,
+            "values_read": 0,
+            "values_correct": 0,
+            "mistakes": []
+          },
+          "after_app_cleanup": {
+            "labelled": 18,
+            "exact": 18,
+            "wrong_letter": 0,
+            "wrong_but_flagged": 0,
+            "wrong_silent": 0,
+            "missed": 0,
+            "false_detections": 0,
+            "values_read": 0,
+            "values_correct": 0,
+            "mistakes": []
+          },
+          "isolated_tiles_dropped": 0,
+          "uncertain_cells": 0
+        },
+        {
+          "scale": 1.25,
+          "frame_px": [
+            2320,
+            1535
+          ],
+          "derived_from_real_frame": true,
+          "cold_read_ms": 227.0,
+          "warm_read": {
+            "n": 15,
+            "median_ms": 5.7,
+            "p95_ms": 7.45,
+            "worst_ms": 7.45
+          },
+          "locates_over_run": 1,
+          "first_frame": {
+            "labelled": 18,
+            "exact": 18,
+            "wrong_letter": 0,
+            "wrong_but_flagged": 0,
+            "wrong_silent": 0,
+            "missed": 0,
+            "false_detections": 0,
+            "values_read": 7,
+            "values_correct": 6,
+            "mistakes": []
+          },
+          "raw": {
+            "labelled": 18,
+            "exact": 18,
+            "wrong_letter": 0,
+            "wrong_but_flagged": 0,
+            "wrong_silent": 0,
+            "missed": 0,
+            "false_detections": 0,
+            "values_read": 7,
+            "values_correct": 6,
+            "mistakes": []
+          },
+          "after_app_cleanup": {
+            "labelled": 18,
+            "exact": 18,
+            "wrong_letter": 0,
+            "wrong_but_flagged": 0,
+            "wrong_silent": 0,
+            "missed": 0,
+            "false_detections": 0,
+            "values_read": 7,
+            "values_correct": 6,
+            "mistakes": []
+          },
+          "isolated_tiles_dropped": 0,
+          "uncertain_cells": 0
+        },
+        {
+          "scale": 1.5,
+          "frame_px": [
+            2784,
+            1842
+          ],
+          "derived_from_real_frame": true,
+          "cold_read_ms": 229.7,
+          "warm_read": {
+            "n": 15,
+            "median_ms": 6.54,
+            "p95_ms": 10.44,
+            "worst_ms": 10.44
+          },
+          "locates_over_run": 1,
+          "first_frame": {
+            "labelled": 18,
+            "exact": 18,
+            "wrong_letter": 0,
+            "wrong_but_flagged": 0,
+            "wrong_silent": 0,
+            "missed": 0,
+            "false_detections": 0,
+            "values_read": 7,
+            "values_correct": 6,
+            "mistakes": []
+          },
+          "raw": {
+            "labelled": 18,
+            "exact": 18,
+            "wrong_letter": 0,
+            "wrong_but_flagged": 0,
+            "wrong_silent": 0,
+            "missed": 0,
+            "false_detections": 0,
+            "values_read": 7,
+            "values_correct": 6,
+            "mistakes": []
+          },
+          "after_app_cleanup": {
+            "labelled": 18,
+            "exact": 18,
+            "wrong_letter": 0,
+            "wrong_but_flagged": 0,
+            "wrong_silent": 0,
+            "missed": 0,
+            "false_detections": 0,
+            "values_read": 7,
+            "values_correct": 6,
+            "mistakes": []
+          },
+          "isolated_tiles_dropped": 0,
+          "uncertain_cells": 0
+        }
+      ]
+    },
+    {
+      "id": "discord-board-turn4",
+      "kind": "moves-on-real-board",
+      "racks_are_synthetic": true,
+      "word_list": "~/Library/Application Support/tilelens/words/enable1.txt",
+      "word_count": 172823,
+      "racks": 40,
+      "empty_results": 0,
+      "moves_checked": 120,
+      "illegal": [],
+      "score_disagrees_with_rules_module": [],
+      "top3_differs_from_full_enumeration": 0,
+      "solve": {
+        "n": 40,
+        "median_ms": 10.03,
+        "p95_ms": 63.32,
+        "worst_ms": 65.14
+      },
+      "graph_build_s": 0.41,
+      "scoring_vs_game": "not measured: needs the game's own score before and after a play"
+    },
+    {
+      "id": "discord-rack-vpoknlj",
+      "kind": "rack",
+      "scenario": "rack of 7, no calibration",
+      "results": [
+        {
+          "scale": 0.5,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 7,
+          "values_correct": 7,
+          "read_ms": 4.9,
+          "derived_from_real_frame": true
+        },
+        {
+          "scale": 0.65,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 6,
+          "values_correct": 7,
+          "read_ms": 4.4,
+          "derived_from_real_frame": true
+        },
+        {
+          "scale": 0.8,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 7,
+          "values_correct": 6,
+          "read_ms": 4.9,
+          "derived_from_real_frame": true
+        },
+        {
+          "scale": 1.0,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 7,
+          "values_correct": 7,
+          "read_ms": 5.4,
+          "derived_from_real_frame": false
+        }
+      ]
+    },
+    {
+      "id": "discord-rack-vyeizae",
+      "kind": "rack",
+      "scenario": "rack of 7 with a two-digit value, no calibration",
+      "results": [
+        {
+          "scale": 0.5,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 7,
+          "values_correct": 7,
+          "read_ms": 4.0,
+          "derived_from_real_frame": true
+        },
+        {
+          "scale": 0.65,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 7,
+          "values_correct": 7,
+          "read_ms": 4.1,
+          "derived_from_real_frame": true
+        },
+        {
+          "scale": 0.8,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 7,
+          "values_correct": 7,
+          "read_ms": 5.0,
+          "derived_from_real_frame": true
+        },
+        {
+          "scale": 1.0,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 7,
+          "values_correct": 7,
+          "read_ms": 5.6,
+          "derived_from_real_frame": false
+        }
+      ]
+    },
+    {
+      "id": "discord-rack-anjaikw",
+      "kind": "rack",
+      "scenario": "7 tiles from one recorded game, no calibration",
+      "results": [
+        {
+          "scale": 0.5,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 6,
+          "values_correct": 7,
+          "read_ms": 3.9,
+          "derived_from_real_frame": true
+        },
+        {
+          "scale": 0.65,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 6,
+          "values_correct": 7,
+          "read_ms": 4.4,
+          "derived_from_real_frame": true
+        },
+        {
+          "scale": 0.8,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 6,
+          "values_correct": 7,
+          "read_ms": 4.9,
+          "derived_from_real_frame": true
+        },
+        {
+          "scale": 1.0,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 6,
+          "values_correct": 7,
+          "read_ms": 5.6,
+          "derived_from_real_frame": false
+        }
+      ]
+    },
+    {
+      "id": "discord-rack-oenmikv",
+      "kind": "rack",
+      "scenario": "7 tiles from one recorded game, no calibration",
+      "results": [
+        {
+          "scale": 0.5,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 7,
+          "values_correct": 6,
+          "read_ms": 3.8,
+          "derived_from_real_frame": true
+        },
+        {
+          "scale": 0.65,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 7,
+          "values_correct": 6,
+          "read_ms": 4.3,
+          "derived_from_real_frame": true
+        },
+        {
+          "scale": 0.8,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 6,
+          "values_correct": 7,
+          "read_ms": 5.0,
+          "derived_from_real_frame": true
+        },
+        {
+          "scale": 1.0,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 7,
+          "values_correct": 7,
+          "read_ms": 5.7,
+          "derived_from_real_frame": false
+        }
+      ]
+    },
+    {
+      "id": "discord-rack-oanmorv",
+      "kind": "rack",
+      "scenario": "7 tiles from one recorded game, no calibration",
+      "results": [
+        {
+          "scale": 0.5,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 7,
+          "values_correct": 6,
+          "read_ms": 4.0,
+          "derived_from_real_frame": true
+        },
+        {
+          "scale": 0.65,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 7,
+          "values_correct": 6,
+          "read_ms": 4.2,
+          "derived_from_real_frame": true
+        },
+        {
+          "scale": 0.8,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 7,
+          "values_correct": 6,
+          "read_ms": 4.7,
+          "derived_from_real_frame": true
+        },
+        {
+          "scale": 1.0,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 7,
+          "values_correct": 7,
+          "read_ms": 5.6,
+          "derived_from_real_frame": false
+        }
+      ]
+    },
+    {
+      "id": "discord-rack-oaymorv",
+      "kind": "rack",
+      "scenario": "7 tiles from one recorded game, no calibration",
+      "results": [
+        {
+          "scale": 0.5,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 7,
+          "values_correct": 6,
+          "read_ms": 4.0,
+          "derived_from_real_frame": true
+        },
+        {
+          "scale": 0.65,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 7,
+          "values_correct": 6,
+          "read_ms": 4.3,
+          "derived_from_real_frame": true
+        },
+        {
+          "scale": 0.8,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 7,
+          "values_correct": 6,
+          "read_ms": 4.9,
+          "derived_from_real_frame": true
+        },
+        {
+          "scale": 1.0,
+          "tiles_found": 7,
+          "tiles_labelled": 7,
+          "letters_correct": 7,
+          "letters_named_with_confidence": 7,
+          "values_correct": 7,
+          "read_ms": 5.7,
+          "derived_from_real_frame": false
+        }
+      ]
+    }
+  ]
+}

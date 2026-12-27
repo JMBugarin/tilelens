@@ -3,7 +3,7 @@
 [![CI](https://github.com/JMBugarin/tilelens/actions/workflows/ci.yml/badge.svg)](https://github.com/JMBugarin/tilelens/actions/workflows/ci.yml)
 ![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-blue) ![macOS](https://img.shields.io/badge/macOS-Apple%20silicon-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green)
 
-**A real-time computer-vision and search system: it reads a tile board off your screen, finds every legal word placement, and previews the top three as ghost tiles, all locally, in milliseconds.**
+**TileLens reads a board from your screen, searches legal placements locally and previews the top three as ghost tiles.**
 
 ![TileLens over a live Letter League game in Discord: ghost tiles for the selected play and the top three placements in the glass panel](docs/images/discord-live.png)
 
@@ -11,9 +11,11 @@
 
 > A side project for experimenting with computer vision and word search, not for competitive or ranked play (assistance tools can get accounts banned). It never clicks or places anything, and is not affiliated with any game or company.
 
+On a captured test window, the panel updated a median **572 ms** after the board settled (p95 619 ms over 20 changes). That includes three stable frames, recognition and search. [Timing method](docs/performance.md)
+
 ## Highlights
 
-- **Fast exact search.** DAWG-based move generator finds every legal placement: **1.9 ms median** on mid-game 13x13 boards with a 204k-word list. Checked against an independent brute-force solver on 400 seeded positions per test run (5,000+ more in the slow suite).
+- **Fast exact search.** DAWG-based move generator finds every legal placement: **1.98 ms median** on mid-game 13x13 boards with a 204k-word list. Checked against an independent brute-force solver on 400 seeded positions per test run (5,000+ more in the slow suite).
 - **Vision that knows what it doesn't know.** 99.9-100% of squares read correctly on synthetic boards across five themes (one held out from all tuning), **zero silent errors**; uncertain tiles are flagged, never guessed. On real Discord captures: 14/14 letters and values at 100%, 75% and 50% scale, with no calibration (small sample, see [limits](docs/limits.md)).
 - **Real-time pipeline.** 10 Hz capture, change detection so unchanged frames cost 22-40 ms, a separate search process, and stale results never shown.
 - **Engineered like a product.** Strict lint and format checks, 587 test functions including GUI and randomized suites, CI on macOS and Ubuntu, reproducible `uv` lockfile, benchmarks with raw JSON committed.
@@ -102,8 +104,8 @@ On a 13x13 board with a 204k-word list:
 
 | Case | Median | p95 | Worst |
 | --- | ---: | ---: | ---: |
-| Mid-game, 7 tiles | 1.9 ms | 5.7 ms | 6.5 ms |
-| Dense board, 2 blanks | 15 ms | 113 ms | 139 ms |
+| Mid-game, 7 tiles | 1.98 ms | 5.61 ms | 6.39 ms |
+| Dense board, 2 blanks | 15.06 ms | 117.99 ms | 138.69 ms |
 
 ### Recognition
 
@@ -112,17 +114,14 @@ On synthetic boards across five themes, including one held out from all tuning:
 - 99.9–100% of squares are read correctly, and there were zero silent errors.
 - 88–98% of rack tiles are read without help. The rest are flagged, never guessed.
 
-On real Letter League captures in Discord (two racks, 14 tiles, `benchmarks/bench_discord.py`),
-with no calibration at all, from stock-font shapes and the printed values:
+On six manually labelled Letter League rack crops, the reader ranked all 42 letters correctly at native resolution and marked one uncertain. Four racks came from a single game, so these results say little about other fonts or themes. The smaller sizes reuse the same frames.
 
-| Capture size | Letters named correctly | Point values correct |
+| Capture size | Top letter correct | Point value correct |
 | --- | ---: | ---: |
-| 100% (Retina) | 14 / 14 | 14 / 14 |
-| 75% | 14 / 14 | 14 / 14 |
-| 50% | 14 / 14 | 14 / 14 |
+| Native | 42 / 42 | 42 / 42 |
+| 80%, 65% and 50% (each) | 42 / 42 | 39 / 42 |
 
-That is a small sample. Before this change, the first of those racks read 3 of 7 tiles
-correctly and flagged or misread the other four, on a calibration that had met 12 of 26 letters.
+[Search rerun](benchmarks/results/solver-2026-12-27.json) · [Recognition replay](benchmarks/results/real-replay.json)
 
 Settled-position timings and methodology: [docs/performance.md](docs/performance.md).
 
