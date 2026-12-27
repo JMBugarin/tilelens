@@ -13,7 +13,7 @@ import pytest
 
 from tilelens.rules.lexicon import Lexicon
 from tilelens.rules.profile import load_profile
-from tilelens.vision.autoread import ObstructionMap, ViewReader
+from tilelens.vision.autoread import EXTENT_EVERY, ObstructionMap, ViewReader
 from tilelens.vision.lexfix import valid_word_cells
 from tilelens.vision.recognizer import Calibration, tile_like
 
@@ -110,6 +110,8 @@ def test_a_window_that_stays_is_remembered_and_forgotten_when_it_goes(profile, b
     assert flagged > 10
     # the game's own dark turn bar over the board's top row is foreign too, and stays so
     baseline = sum(1 for row in reader(profile).read(board).cells for c in row if c.foreign)
+    # Let the reader remeasure the board edges even on machines that process 40 frames in <0.7 s.
+    r._extent_at -= EXTENT_EVERY
     for _ in range(40):
         reading = r.read(board)
     assert sum(1 for row in reading.cells for c in row if c.foreign) == baseline
