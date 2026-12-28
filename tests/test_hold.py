@@ -397,7 +397,7 @@ def test_a_hold_ends_when_a_tile_shows_another_letter_that_may_be_a_blank(rack, 
     assert ctrl.hold_move(0)
     rec.current = reading(rack, board={(6, 6): "A"})
     rec.current.cells[6][7] = maybe_blank("S", "T")
-    tick(12)
+    tick(70)
     assert (ctrl.hold is not None) == stays
 
 
@@ -695,16 +695,30 @@ def game_with_an_answered_blank(row, size=10):
     return rec, ctrl, tick
 
 
-def test_a_letter_that_only_a_near_view_reads_right_is_not_another_game():
+@pytest.mark.parametrize("may_be_blank", [False, True])
+def test_a_letter_that_only_a_near_view_reads_right_is_not_another_game(may_be_blank):
     rec, ctrl, tick = game_with_an_answered_blank(6)
     near = zoomed("CATSO", {(6, 5): "C", (6, 7): "T", (6, 8): "S"}, 20)
     near.cells[6][6] = played("A", blank=True, uncertain=True, blank_unsure=True)
-    near.cells[6][7] = played("I", letter_score=0.999, candidates=("I", "T"))
+    tile = maybe_blank("I", "T") if may_be_blank else played("I", candidates=("I", "T"))
+    near.cells[6][7] = replace(tile, letter_score=0.999)
     rec.current = near
     tick(12)
     snap = ctrl.snapshot
-    assert snap.board.letter(6, 7) == "I" and snap.board.get(6, 6) == ("A", True)
-    assert not snap.unsure
+    assert snap.board.get(6, 6) == ("A", True)
+    if may_be_blank:
+        assert snap.board.is_unknown(6, 7)
+        assert list(snap.unsure) == [("cell", (6, 7), "I", ("I", "i", "T", "t"))]
+    else:
+        assert snap.board.letter(6, 7) == "I" and not snap.unsure
+
+
+def test_a_possible_blank_with_another_letter_shows_another_game():
+    rec, ctrl, tick = game_with_an_answered_blank(6)
+    rec.current = reading("CATSO", board={(6, 5): "C", (6, 7): "T"})
+    rec.current.cells[6][6], rec.current.cells[6][8] = maybe_blank("A"), maybe_blank("T", "S")
+    tick(12)
+    assert [where for _, where, *_ in ctrl.snapshot.unsure] == [(6, 6), (6, 8)]
 
 
 def test_an_old_answer_is_not_used_where_another_tile_cannot_be_the_old_one():
@@ -768,32 +782,52 @@ def test_a_tile_can_be_in_the_hand_although_the_rack_is_as_it_was_confirmed():
     assert snap.board.get(6, 6) == ("A", True) and not snap.unsure
 
 
+X_OR_K = played("X", uncertain=True, letter_score=0.5, candidates=("X", "K"))
+OUT_OF_VIEW = CellRead(state="unseen")
+
+
 @pytest.mark.parametrize(
-    "rack, now, asked_again",
+    "rack, was, now, first, asked_again",
     [
-        ("CATSO", played("T"), True),
-        ("CATSO", CellRead(), True),
-        ("CATSO", played("X"), False),  # the same tile, which is clear by now
-        ("CATS", CellRead(), False),  # it was the tile in the player's hand
+        ("CATSO", X_OR_K, played("T"), OUT_OF_VIEW, True),
+        ("CATSO", X_OR_K, CellRead(), OUT_OF_VIEW, True),
+        ("CATSO", maybe_blank("T", "S"), played("S"), OUT_OF_VIEW, True),
+        ("CATSO", X_OR_K, played("X"), OUT_OF_VIEW, False),  # the same tile is clear by now
+        ("CATSO", X_OR_K, played("X"), X_OR_K, False),  # so two tiles fit, and only the C does not
+        ("CATS", X_OR_K, CellRead(), OUT_OF_VIEW, False),  # it was in the player's hand
     ],
 )
-def test_an_unclear_tile_can_tell_two_games_apart(rack, now, asked_again):
+def test_an_unclear_tile_can_tell_two_games_apart(rack, was, now, first, asked_again):
     """The answered blank fits the new board too, and no other clear tile is in view."""
     rec, ctrl, tick = game_with_an_answered_blank(6)
 
-    def beside_the_blank(rack, cell):
+    def beside_the_blank(rack, cell, first=OUT_OF_VIEW):
         rec.current = reading(rack)
-        rec.current.cells[6][5] = rec.current.cells[6][8] = CellRead(state="unseen")
-        rec.current.cells[6][6], rec.current.cells[6][7] = maybe_blank("A"), cell
+        rec.current.cells[6][5:9] = first, maybe_blank("A"), cell, OUT_OF_VIEW
 
     ctrl.memory.tiles.pop((6, 7))  # its T was never clear
-    unclear = played("X", uncertain=True, letter_score=0.5, candidates=("X", "K"))
-    beside_the_blank(rack, unclear)
+    beside_the_blank(rack, was)
     tick(70)
     assert ctrl.snapshot.board.get(6, 6) == ("A", True)
-    beside_the_blank("CATSO", now)
+    beside_the_blank("CATSO", now, first)
     tick(12)
     assert (ctrl.snapshot.board.get(6, 6) != ("A", True)) == asked_again
+
+
+def test_a_tile_that_became_clear_does_not_show_another_game():
+    rec, ctrl, tick = game_with_an_answered_blank(6)
+    row = {(6, 5): "C", (6, 7): "T", (6, 8): "S"}
+    alone = reading("CATSO", {(7, 7): "O"})
+    alone.cells[6][5:9] = [OUT_OF_VIEW] * 4
+    for view, new in (reading("CATSO", row), X_OR_K), (reading("CATSO", row), played("O")):
+        view.cells[6][6], view.cells[7][7] = maybe_blank("A"), new
+        rec.current = view
+        tick(12)
+    rec.current = alone
+    tick(12)
+    rec.current = view
+    tick(12)
+    assert ctrl.snapshot.board.get(6, 6) == ("A", True) and not ctrl.snapshot.unsure
 
 
 def from_afar(unseen, middle):
@@ -842,6 +876,19 @@ def test_a_known_tile_needs_others_to_replace_a_clear_one(named, shown, unseen, 
         assert ctrl.snapshot.board.get(6, 6) == (choices[0], False) and not ctrl.snapshot.unsure
 
 
+def test_the_tiles_of_another_game_are_known_after_a_doubt():
+    rec, ctrl, tick = game_with_an_answered_blank(6, 20)
+    rec.current = from_afar((5, 8), CLEAR_O)
+    tick(12)
+    assert [where for _, where, *_ in ctrl.snapshot.unsure] == [(6, 6)]
+    rec.current = zoomed("CATSO", {(6, 6): "S", (6, 7): "X"}, 20)
+    tick(12)
+    assert ctrl.snapshot.board.get(6, 6) == ("S", False)
+    rec.current.cells[6][6] = played("K", uncertain=True, letter_score=0.5, candidates=("K", "S"))
+    tick(12)
+    assert ctrl.snapshot.board.get(6, 6) == ("S", False) and not ctrl.snapshot.unsure
+
+
 def test_the_word_list_can_tell_a_known_tile_from_a_clear_one():
     rec, ctrl, tick = make("CATSO")
     rec.current = zoomed("CATSO", {(6, 6): "A", (6, 7): "T"}, 20)
@@ -850,6 +897,18 @@ def test_the_word_list_can_tell_a_known_tile_from_a_clear_one():
     rec.current.cells[6][7] = played("I", letter_score=0.95, candidates=("I", "T"))
     tick(12)
     assert ctrl.snapshot.board.get(6, 7) == ("T", False) and not ctrl.snapshot.unsure
+
+
+def test_the_word_list_does_not_choose_between_two_letters_that_fit():
+    """COT and CAT are words. The known A and the clear O are the only signs of the game."""
+    rec, ctrl, tick = make("CATSO")
+    rec.current = zoomed("CATSO", {(6, 6): "A"}, 20)
+    rec.current.cells[6][5] = rec.current.cells[6][7] = OUT_OF_VIEW
+    tick(12)
+    rec.current = zoomed("CATSO", {(6, 5): "C", (6, 7): "T"}, 10)
+    rec.current.cells[6][6] = CLEAR_O
+    tick(12)
+    assert list(ctrl.snapshot.unsure) == [("cell", (6, 6), "O", ("O", "A"))]
 
 
 def test_the_fullest_rack_belongs_to_its_game():
