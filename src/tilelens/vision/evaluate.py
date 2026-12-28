@@ -60,6 +60,7 @@ class Score:
     positions: int = 0
     positions_exact: int = 0
     positions_flagged: int = 0
+    positions_flagged_only_on_board: int = 0
     positions_silent: int = 0
     tentative: int = 0
     tentative_as_committed: int = 0
@@ -90,6 +91,7 @@ class Score:
             "positions": self.positions,
             "position_exact_pct": pct(self.positions_exact, self.positions),
             "position_flagged_pct": pct(self.positions_flagged, self.positions),
+            "positions_flagged_only_on_board": self.positions_flagged_only_on_board,
             "position_silent_error_pct": pct(self.positions_silent, self.positions),
             "tentative_tiles_read": self.tentative,
             "tentative_read_as_committed": self.tentative_as_committed,
@@ -154,6 +156,7 @@ def score_reading(reading: Reading, labels: dict, tag: str = "") -> Score:
         s.positions_silent = 1
     elif flagged:
         s.positions_flagged = 1
+        s.positions_flagged_only_on_board = int(s.flagged > 0 and not s.rack_flagged)
     else:
         s.positions_exact = 1
     return s

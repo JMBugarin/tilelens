@@ -9,6 +9,9 @@ import pytest
 from tilelens.paths import words_dir
 from tilelens.rules.lexicon import Lexicon
 from tilelens.solver.movegen import MoveGenerator
+from tilelens.vision.evaluate import score_reading
+from tilelens.vision.grid import Grid
+from tilelens.vision.recognizer import COMMITTED, CellRead, RackRead, Reading
 
 
 @pytest.fixture
@@ -48,3 +51,14 @@ def test_the_replay_compares_the_placements(replay, monkeypatch):
     other = replay.run_moves(case, 1, 1)
     assert not other["illegal"] and not other["score_disagrees_with_rules_module"]
     assert other["top3_differs_from_full_enumeration"] == 1
+
+
+@pytest.mark.parametrize("board,rack,counted", [(1, 0, 1), (1, 1, 0), (0, 1, 0), (0, 0, 0)])
+def test_positions_with_a_doubt_on_the_board_only_are_counted(board, rack, counted):
+    cells = [[CellRead("A", False, COMMITTED, bool(board)), CellRead()]]
+    tiles = [RackRead("B", False, bool(rack))]
+    truth = {"letter": "A", "blank": False, "state": COMMITTED}
+    labels = {"board": [[truth, None]], "rack": [{"letter": "B", "blank": False}]}
+    score = score_reading(Reading(cells, tiles, Grid(0, 0, 10, 10, 1, 2), True, 0.0), labels)
+    assert score.positions_flagged_only_on_board == counted
+    assert score.summary()["positions_flagged_only_on_board"] == counted
