@@ -53,8 +53,9 @@ Every start and release is written, with its reason, to `events.log` in the data
 ## Per tick
 
 1. **Capture.** The selected region is captured 8 to 12 times a second (10 by default).
-   After two quiet seconds in Ready, Check tiles or Game not visible, it drops to twice a
-   second. Frames are never written to disk.
+   After two quiet seconds it drops to four times a second in Ready and Check tiles, and to
+   twice a second while the game is not visible. The first change brings the full rate back.
+   Frames are never written to disk.
 2. **Change check.** A cheap pixel diff runs over the board and rack only. The timer, chat and
    anything else outside them never matter, and masked rectangles inside them are ignored
    too. The diff is taken from the last frame that counted as changed, so the small steps of a

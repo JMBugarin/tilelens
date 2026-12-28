@@ -34,6 +34,7 @@ from tilelens.vision.recognizer import (
 MIN_HZ, MAX_HZ = 8.0, 12.0
 IDLE_AFTER = 2.0
 IDLE_INTERVAL = 0.5
+WATCH_INTERVAL = 0.25  # the game is in view and the next move can come at any time
 CACHE_SIZE = 64
 REMEMBERED_MIN = 0.8
 ASSUMED_SHOWN = 8.0
@@ -192,9 +193,12 @@ class LiveController:
     def interval(self) -> float:
         if self.paused:
             return IDLE_INTERVAL
-        quiet = self.clock() - self._last_change > IDLE_AFTER
-        if quiet and self._snapshot.status in (Status.READY, Status.CHECK, Status.NOT_VISIBLE):
-            return IDLE_INTERVAL
+        status = self._snapshot.status
+        if self.clock() - self._last_change > IDLE_AFTER:
+            if status == Status.NOT_VISIBLE:
+                return IDLE_INTERVAL
+            if status in (Status.READY, Status.CHECK):
+                return WATCH_INTERVAL
         return 1.0 / self.hz
 
     def pause(self) -> None:

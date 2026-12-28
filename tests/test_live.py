@@ -184,7 +184,7 @@ def test_timer_and_chat_do_not_trigger_reads_or_searches(calibration):
     assert h.reads == reads
     assert h.ctrl.searches_started == searches
     assert h.ctrl.snapshot.status == Status.READY
-    assert h.ctrl.interval() == pytest.approx(0.5)
+    assert h.ctrl.interval() == pytest.approx(0.25)
 
 
 def test_opponent_animation_clears_immediately_and_searches_once(calibration):
