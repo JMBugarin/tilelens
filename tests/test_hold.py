@@ -664,10 +664,13 @@ def test_a_search_ends_after_the_player_placed_a_tile(taken_back):
     assert snap.board.stamps == ({} if taken_back else {(6, 5): 9})
 
 
-def test_a_tile_that_covers_a_played_one_does_not_wait_forever():
+@pytest.mark.parametrize("doubt", [{}, {"uncertain": True, "candidates": ("A", "O")}])
+def test_a_tile_that_covers_a_played_one_does_not_wait_forever(doubt):
     rec, ctrl, tick = make("CATSO")
-    rec.current = reading("CATSO", board={(6, 6): "A", (6, 7): "T"})
-    tick(12)
+    rec.current = reading("CATSO", board={(6, 7): "T"})
+    rec.current.cells[6][6] = played("A", **doubt)
+    tick(40)
+    assert ctrl.snapshot.board.letter(6, 6) == "A"
     rec.current = reading("CATS", board={(6, 6): "O", (6, 7): "T"})
     tick(40)
     assert ctrl.snapshot.detail == WAITING

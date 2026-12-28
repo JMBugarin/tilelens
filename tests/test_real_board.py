@@ -237,7 +237,7 @@ def test_the_last_answer_for_a_tile_counts(board):
         assert reader.read(img).cells[r][c].letter == answer
 
 
-@pytest.mark.parametrize("confirmed", [None, "clear", "unclear", "out of view"])
+@pytest.mark.parametrize("confirmed", [None, "clear", "unclear", "guessed", "out of view"])
 def test_numbers_of_a_passing_look_do_not_reach_another_board(board, confirmed):
     img, _, f_square, (r, c), empty = board
     reader = new_reader()
@@ -247,7 +247,7 @@ def test_numbers_of_a_passing_look_do_not_reach_another_board(board, confirmed):
         look = {"unclear": {"uncertain": True}, "out of view": {"letter": None, "state": UNSEEN}}
         for row in first.cells:
             row[:] = [replace(cell, **look.get(confirmed, {})) for cell in row]
-        reader.board_confirmed(first)
+        reader.board_confirmed(first, {f_square, (r, c)} if confirmed == "guessed" else ())
     unnumbered = without_number(img, first, (r, c))
     assert reader.read(unnumbered).cells[r][c].value == 8  # one tile, seen before
     other = without_tile(unnumbered, first, f_square, empty)  # a tile is gone: another board
