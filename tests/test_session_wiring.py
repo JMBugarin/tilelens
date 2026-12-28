@@ -548,6 +548,51 @@ def test_real_windows_stay_blurred_excluded_and_on_every_space():
     assert "RESULT 9 True" in proc.stdout, proc.stdout + proc.stderr
 
 
+def displays(session, monkeypatch, regions):
+    """Give the session these displays and a loop, without a real capture."""
+    from tilelens.synth.views import with_appearance
+    from tilelens.vision import locate
+
+    def find(frame, profile):
+        if not frame.any():
+            raise locate.BoardNotFound("no board")
+
+    monkeypatch.setattr(locate, "locate_board", find)
+    monkeypatch.setattr(session, "screen_regions", lambda: regions)
+    monkeypatch.setattr(session, "refresh_overlay", lambda *a: None)
+    session.profile = with_appearance(session.profile, "apricot")
+    session.controller = SimpleNamespace(source=None)
+    session.settings.board_screen = 0
+
+
+def test_the_loop_captures_the_display_where_the_board_was_found(qapp, tmp_path, monkeypatch):
+    """The overlay is drawn for that display, so the pictures have to come from it too."""
+    regions = [Region(0, 0, 100, 80), Region(100, 0, 200, 150)]
+    adapter, board_on = Adapter(), [1]
+    adapter.capture = lambda r: np.full((8, 8, 3), regions.index(r) == board_on[0], np.uint8)
+    session = LiveSession(Settings(calibration=str(tmp_path / "none.json")), adapter=adapter)
+    displays(session, monkeypatch, regions)
+    session.find_board_screen()
+    assert session.capture_region() == regions[1]
+    assert session.controller.source.inner.region == regions[1]
+    board_on[0] = None  # the player looks at something else
+    session.find_board_screen()
+    assert session.capture_region() == session.controller.source.inner.region == regions[1]
+
+
+def test_a_display_with_another_resolution_is_captured_completely(qapp, tmp_path, monkeypatch):
+    regions = [Region(0, 0, 100, 80)]
+    session = LiveSession(Settings(calibration=str(tmp_path / "none.json")), adapter=Adapter())
+    displays(session, monkeypatch, regions)
+    calls = []
+    monkeypatch.setattr(session, "refresh_overlay", lambda *a: calls.append(1))
+    for width in range(110, 160, 10):
+        regions[0] = Region(0, 0, width, 80)
+        qapp.primaryScreen().geometryChanged.emit(QRect(0, 0, width, 80))
+        assert session.controller.source.inner.region == regions[0]
+    assert len(calls) == 5  # each change is handled once
+
+
 def test_the_app_keeps_running_when_its_windows_close(qapp):
     from PySide6.QtCore import QTimer
     from PySide6.QtWidgets import QApplication

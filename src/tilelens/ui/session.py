@@ -111,6 +111,7 @@ class LiveSession(QObject):
         self.timer.timeout.connect(self._tick)
         self._load_words()
         self._load_calibration()
+        self._screens: list = []
         app = QGuiApplication.instance()
         if app is not None:
             app.screenAdded.connect(self._screens_changed)
@@ -197,14 +198,19 @@ class LiveSession(QObject):
     # setup
 
     def _watch_screen(self, screen) -> None:
+        if screen in self._screens:
+            return
+        self._screens.append(screen)
         screen.geometryChanged.connect(self._screens_changed)
         screen.logicalDotsPerInchChanged.connect(self._screens_changed)
 
     def _screens_changed(self, *args) -> None:
-        app = QGuiApplication.instance()
-        for screen in app.screens():
+        screens = QGuiApplication.instance().screens()
+        self._screens = [s for s in self._screens if s in screens]
+        for screen in screens:
             with contextlib.suppress(RuntimeError):
                 self._watch_screen(screen)
+        self._renew_source()
         self.refresh_overlay()
 
     def _load_words(self) -> None:
@@ -300,7 +306,7 @@ class LiveSession(QObject):
     def set_region(self, region: Region) -> None:
         self.settings.region = region.to_dict()
         if self.controller is not None:
-            self.controller.source = self._make_source()
+            self._renew_source()
             self.controller.rescan()
         self.refresh_overlay()
 
@@ -335,7 +341,7 @@ class LiveSession(QObject):
 
         if self.profile.appearance is None or self._custom_source is not None:
             return self.source_frame()
-        first = None
+        first, before = None, self.settings.board_screen
         for index in range(len(self.screen_regions())):
             self.settings.board_screen = index
             frame = self.source_frame()
@@ -346,10 +352,15 @@ class LiveSession(QObject):
                 locate_board(frame, self.profile)
             except BoardNotFound:
                 continue
+            self._renew_source()
             self.refresh_overlay()
             return frame
-        self.settings.board_screen = 0
+        self.settings.board_screen = before
         return first
+
+    def _renew_source(self) -> None:
+        if self.controller is not None:
+            self.controller.source = self._make_source()
 
     def source_frame(self) -> np.ndarray | None:
         return self._make_source().grab()
