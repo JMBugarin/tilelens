@@ -23,6 +23,8 @@ from tilelens.vision.cells import (
     extract_glyph,
     find_tile_blobs,
     median_over,
+    off_line,
+    one_digit,
     patch_features,
     to_lab,
 )
@@ -38,6 +40,8 @@ from tilelens.vision.locate import (
     with_extent,
 )
 from tilelens.vision.recognizer import (
+    BLANK_COLOR,
+    BLANK_OFF_LINE,
     COMMITTED,
     RECENT,
     TENTATIVE,
@@ -57,9 +61,7 @@ from tilelens.vision.values import MAX_STAMP, ValueVotes, tile_value
 RING_OK = 16.0
 UNIFORM = 9.0
 BLANK_MARK = 18.0
-BLANK_OFF_LINE = 15.0
 BLANK_LETTER = 30.0
-BLANK_COLOR = 25.0
 _BLACK = np.zeros(3, np.float32)
 _COLOR_ONLY = np.array([0, 1, 1], np.float32)
 NEW_COLOR_SUPPORT = 3
@@ -400,20 +402,6 @@ def _flat(crop_: np.ndarray) -> bool:
     return float(crop_.std()) < 6
 
 
-def _off_line(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> float:
-    """Distance from color p to the segment between colors a and b."""
-    a = a.astype(np.float32)
-    ab = b.astype(np.float32) - a
-    t = float(np.clip(np.dot(p - a, ab) / max(1e-6, float(np.dot(ab, ab))), 0.0, 1.0))
-    return float(np.linalg.norm(p - (a + t * ab)))
-
-
-def _one_digit(mask: np.ndarray) -> bool:
-    """A larger patch of color is something that lies over the tile's corner."""
-    ys, xs = np.nonzero(mask)
-    return np.ptp(xs) < 0.25 * mask.shape[1] and np.ptp(ys) < 0.3 * mask.shape[0]
-
-
 def _covered_by(grid, rows: int, cols: int, rects) -> np.ndarray:
     """Squares under the rack, which floats on top of the board in zoomed views."""
     if not rects:
@@ -624,20 +612,20 @@ class ViewReader:
     def _blank_decision(self, glyph, background) -> tuple[bool, bool, str]:
         # normal letters are dark, so their ink mixes black and the tile; a blank drawn in a
         # color of its own lies off that line
-        if _off_line(glyph.ink, _BLACK, background) > BLANK_LETTER:
+        if off_line(glyph.ink, _BLACK, background) > BLANK_LETTER:
             return True, False, ""
         if glyph.value_mark and glyph.value_ink is not None:
             # a normal value is gray or drawn in the letter's color, and small digits mix with
             # the tile's color; a blank's mark has a color that no such mix gives. The learned
             # blank mark color only confirms, since the background tints it.
             mark = glyph.value_ink
-            gray = _off_line(mark * _COLOR_ONLY, _BLACK, background * _COLOR_ONLY)
-            off = min(gray, _off_line(mark, glyph.ink, background))
+            gray = off_line(mark * _COLOR_ONLY, _BLACK, background * _COLOR_ONLY)
+            off = min(gray, off_line(mark, glyph.ink, background))
             if off <= BLANK_OFF_LINE:
                 return False, False, ""
             known = self.cal.blank_value_ink
             sure = known is not None and float(np.linalg.norm(mark - known)) < BLANK_MARK
-            if sure or (off >= BLANK_COLOR and _one_digit(glyph.value_mask)):
+            if sure or (off >= BLANK_COLOR and one_digit(glyph.value_mask)):
                 return True, False, ""
             return True, True, "possible blank"
         if self.cal.values_expected:

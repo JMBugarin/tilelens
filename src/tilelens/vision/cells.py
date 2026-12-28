@@ -36,6 +36,25 @@ def lab_distance(lab: np.ndarray, ref: np.ndarray) -> np.ndarray:
     return np.sqrt(d, out=d)
 
 
+def off_line(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> float:
+    """Distance from color p to the segment between colors a and b."""
+    a = a.astype(np.float32)
+    ab = b.astype(np.float32) - a
+    t = float(np.clip(np.dot(p - a, ab) / max(1e-6, float(np.dot(ab, ab))), 0.0, 1.0))
+    return float(np.linalg.norm(p - (a + t * ab)))
+
+
+def one_digit(mask: np.ndarray) -> bool:
+    """A larger patch of color is something that lies over the tile's corner. Crumbs of the
+    letter beside the digit do not count."""
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    area = stats[:, cv2.CC_STAT_AREA]
+    solid = area > 0.1 * area[1:].max()
+    solid[0] = False
+    ys, xs = np.nonzero(solid[labels])
+    return np.ptp(xs) < 0.25 * mask.shape[1] and np.ptp(ys) < 0.3 * mask.shape[0]
+
+
 def median_over(a: np.ndarray, axis: int = 0) -> np.ndarray:
     """np.median(a, axis) for float arrays without NaN, without its Python overhead."""
     n = a.shape[axis]

@@ -1,10 +1,12 @@
 import copy
+import json
 
 import numpy as np
 import pytest
 
 from tilelens.synth.render import TENTATIVE, render
 from tilelens.synth.scenes import demo_engine, random_scene
+from tilelens.vision.cells import one_digit
 from tilelens.vision.evaluate import (
     Score,
     calibrate_on,
@@ -71,7 +73,9 @@ def test_grid_not_found_on_tiny_image():
         detect_grid(np.zeros((40, 40, 3), np.uint8), 13, 13)
 
 
-@pytest.mark.parametrize("theme", ["meadow", "slate", "candy", "paper"])
+@pytest.mark.parametrize(
+    "theme", ["meadow", "slate", "candy", "paper", "harbor", "mosaic", "apricot"]
+)
 def test_dev_themes_have_no_silent_errors(theme, profile, calibrations):
     rec = recognizer_for(theme, profile, calibrations)
     s = evaluate(rec, theme, range(12), tentative=False).summary()
@@ -101,13 +105,53 @@ def test_tentative_tiles_are_never_read_as_played(theme, profile, calibrations):
         assert reading.placed().to_rows() != [] and not reading.confident
 
 
+@pytest.mark.parametrize("theme", ["mosaic", "apricot"])
+def test_a_blank_known_only_by_the_color_of_its_mark(theme, profile, calibrations):
+    """Its letter has the color of every other letter, and it shows a value like a normal tile."""
+    rec = recognizer_for(theme, profile, calibrations)
+    blanks = 0
+    for seed in range(12):
+        img, labels = render(random_scene(seed, theme=theme, cell=36, tentative=False))
+        reading = rec.read(img)
+        for r, row in enumerate(labels["board"]):
+            for c, truth in enumerate(row):
+                if truth:
+                    cell = reading.cells[r][c]
+                    assert (cell.letter, cell.blank) == (truth["letter"], truth["blank"])
+                    assert not cell.blank_unsure
+                    blanks += truth["blank"]
+    assert blanks >= 10
+
+
+@pytest.mark.parametrize("theme", ["mosaic", "apricot"])
+def test_a_calibration_saved_without_a_value_color_reads_as_before(theme, profile, calibrations):
+    data = json.loads(recognizer_for(theme, profile, calibrations).cal.to_json())
+    assert data.pop("value_ink")
+    cal = Calibration.from_json(json.dumps(data))
+    assert cal.value_ink is None
+    img, labels = render(random_scene(3, theme=theme, cell=36, tentative=False))
+    s = score_reading(Recognizer(cal, profile).read(img), labels).summary()
+    assert s["cell_accuracy_pct"] >= 98.0 and s["cell_flagged_pct"] == 0
+
+
+def test_a_digit_beside_crumbs_is_not_a_panel():
+    mask = np.zeros((48, 48), bool)
+    mask[6:14, 34:40] = True
+    assert one_digit(mask)
+    mask[10:12, 26] = True
+    assert one_digit(mask)
+    panel = np.zeros((48, 48), bool)
+    panel[4:12, 30:36] = panel[4:12, 38:46] = True
+    assert not one_digit(panel)
+
+
 def _without_blanks(scene):
     scene.tiles = {k: (letter, False, st) for k, (letter, _, st) in scene.tiles.items()}
     scene.rack = [None if t == "?" else t for t in scene.rack]
     return scene
 
 
-@pytest.mark.parametrize("theme", ["meadow", "paper"])
+@pytest.mark.parametrize("theme", ["meadow", "paper", "mosaic", "apricot"])
 def test_unseen_blank_style_is_never_silently_a_normal_letter(theme, profile):
     samples = []
     hint = None

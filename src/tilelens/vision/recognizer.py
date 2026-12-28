@@ -18,6 +18,8 @@ from tilelens.vision.cells import (
     board_features,
     extract_glyph,
     find_tile_blobs,
+    off_line,
+    one_digit,
 )
 from tilelens.vision.grid import Grid, detect_grid
 
@@ -31,6 +33,8 @@ MATCH = 3.0
 LETTER_MIN = 0.85
 LETTER_MARGIN = 0.05
 INK_SPLIT = 12.0
+BLANK_OFF_LINE = 15.0  # the color of a normal value stays within this of a mix with the tile's
+BLANK_COLOR = 25.0
 MAX_TEMPLATES = 8
 
 
@@ -117,6 +121,7 @@ class Calibration:
     masks: list[tuple[int, int, int, int]] = field(default_factory=list)
     auto: bool = False
     blank_value_ink: np.ndarray | None = None
+    value_ink: np.ndarray | None = None  # the point value of a normal played tile
     label_ink: np.ndarray | None = None
     # background colors of played tiles that differ from their square's own color
     tile_backgrounds: list[np.ndarray] = field(default_factory=list)
@@ -183,6 +188,7 @@ class Calibration:
             "blank_value_ink": (
                 None if self.blank_value_ink is None else self.blank_value_ink.tolist()
             ),
+            "value_ink": None if self.value_ink is None else self.value_ink.tolist(),
         }
         return json.dumps(data)
 
@@ -234,6 +240,9 @@ class Calibration:
                 None
                 if d.get("blank_value_ink") is None
                 else np.array(d["blank_value_ink"], np.float32)
+            ),
+            value_ink=(
+                None if d.get("value_ink") is None else np.array(d["value_ink"], np.float32)
             ),
             version=int(d.get("version", 1)),
         )
@@ -558,7 +567,7 @@ class Recognizer:
             return True
         return any(float(t @ glyph.vec) > EMPTY_MATCH for t in self.cal.empty_glyphs.get(key, ()))
 
-    def _blank_decision(self, glyph: Glyph) -> tuple[bool, bool, str]:
+    def _blank_decision(self, glyph: Glyph, background: np.ndarray) -> tuple[bool, bool, str]:
         """Return (is_blank, uncertain, reason)."""
         dn = float(np.linalg.norm(glyph.ink - self.cal.normal_ink))
         db = (
@@ -569,6 +578,14 @@ class Recognizer:
         ink_says_blank = (db is not None and db + 4 < dn) or (db is None and dn > INK_SPLIT * 1.5)
         ink_says_normal = dn < INK_SPLIT and (db is None or dn + 4 < db)
         if self.cal.values_expected:
+            if self.cal.value_ink is not None and glyph.value_ink is not None:
+                # some games give a blank a mark too, in a color that no normal value has
+                inks = (self.cal.value_ink, glyph.ink)
+                off = min(off_line(glyph.value_ink, ink, background) for ink in inks)
+                if off >= BLANK_COLOR and one_digit(glyph.value_mask):
+                    return True, False, ""
+                if off > BLANK_OFF_LINE:
+                    return True, True, "possible blank"
             if glyph.value_mark and not ink_says_blank:
                 return False, False, ""
             if not glyph.value_mark and ink_says_blank:
@@ -620,7 +637,7 @@ class Recognizer:
                 cell.letter, cell.letter_score, cell.candidates = letter, s1, cands
                 if not self.accept("board", letter, s1, s2, same):
                     cell.uncertain, cell.reason = True, "letter is unclear"
-                blank, unsure, why = self._blank_decision(glyph)
+                blank, unsure, why = self._blank_decision(glyph, v[:3])
                 cell.blank = blank
                 if unsure:
                     cell.uncertain = cell.blank_unsure = True
@@ -791,7 +808,7 @@ def calibrate(
         grid = detect_grid(first, profile.height, profile.width, hint=board_hint)
     empty_samples: dict[str, list[np.ndarray]] = {}
     tile_samples: list[np.ndarray] = []
-    normal_ink, blank_ink, value_flags = [], [], []
+    normal_ink, blank_ink, value_flags, marks = [], [], [], []
     templates: list[tuple[str, np.ndarray]] = []
     rack_templates: list[tuple[str, np.ndarray]] = []
     empty_glyph_samples: list[tuple[str, np.ndarray]] = []
@@ -830,6 +847,10 @@ def calibrate(
                 else:
                     normal_ink.append(glyph.ink)
                     value_flags.append(glyph.value_mark)
+                    if glyph.value_ink is not None:
+                        marks.append(
+                            (float(np.linalg.norm(glyph.value_ink - v[:3])), glyph.value_ink)
+                        )
 
     if not tile_samples:
         raise CalibrationError("the calibration board needs at least one tile")
@@ -894,6 +915,9 @@ def calibrate(
     )
     ink_n = np.median(np.array(normal_ink), axis=0) if normal_ink else np.zeros(3, np.float32)
     ink_b = np.median(np.array(blank_ink), axis=0) if blank_ink else None
+    # small digits mix with the tile's color; the strongest quarter shows their own color best
+    marks.sort(key=lambda mark: -mark[0])
+    strongest = [ink for _, ink in marks[: max(1, len(marks) // 4)]]
     cal = Calibration(
         profile_fingerprint=profile.fingerprint(),
         image_size=size,
@@ -906,6 +930,7 @@ def calibrate(
         normal_ink=ink_n.astype(np.float32),
         blank_ink=None if ink_b is None else ink_b.astype(np.float32),
         values_expected=bool(value_flags) and float(np.mean(value_flags)) > 0.8,
+        value_ink=np.median(strongest, axis=0).astype(np.float32) if strongest else None,
     )
     for letter, vec in templates:
         cal.add_template(letter, vec)
