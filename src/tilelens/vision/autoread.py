@@ -534,6 +534,14 @@ class ViewReader:
         self._extent_at = 0.0
         self.hint = BoardHint()
         self.starts = {tuple(sq) for sq in profile.start_squares}
+        # with a repeating pattern, a view can be placed one period off: the star shows it
+        down, across = profile.period or (profile.height, profile.width)
+        self.star_squares = {
+            (r, c)
+            for r0, c0 in self.starts
+            for r in range(r0 % down, profile.height, down)
+            for c in range(c0 % across, profile.width, across)
+        }
         self._cache: dict[int, tuple] = {}
         self._rack_band: tuple[int, int, int, int] | None = None
         self._rack_count = 0
@@ -789,7 +797,7 @@ class ViewReader:
             for c, cell in enumerate(row)
             if cell.letter and cell.state in (COMMITTED, RECENT) and not cell.uncertain
         )
-        if tiles:
+        if tiles or reading.start_open:
             self.hint = BoardHint(tiles)
 
     def _mark_start(self, reading: Reading, view: BoardView, covered: np.ndarray) -> None:
@@ -798,6 +806,11 @@ class ViewReader:
         one."""
         seen = [(r, c) for r, c in self.starts if view.visible[r, c] and not covered[r, c]]
         if not any(reading.cells[r][c].star for r, c in seen):
+            if any(reading.cells[r][c].star for r, c in self.star_squares) and not any(
+                cell.letter and not cell.uncertain for row in reading.cells for cell in row
+            ):
+                # the tiles of another game put the view one period off: find the board again
+                self.hint, self.view = BoardHint(), None
             return
         if any(reading.cells[r][c].letter or reading.cells[r][c].state for r, c in seen):
             return
@@ -865,7 +878,7 @@ class ViewReader:
             # dark: Discord's dark theme, another window, the letterbox. Never a tile's color,
             # whatever is written on it.
             return CellRead(state=UNSEEN, foreign=True)
-        if ring_ok and (r, c) in self.starts and has_star(crop_):
+        if ring_ok and (r, c) in self.star_squares and has_star(crop_):
             # the square still has its own color and shows violet: the spinning star that
             # marks where the first word goes, never a letter
             return CellRead(star=True)
@@ -1073,6 +1086,7 @@ class ViewReader:
         self.board_fixes.clear()
         self.stamp_memory.clear()
         self.unconfirmed.clear()
+        self.hint = BoardHint()
         self._cache = {}
 
     def consolidate(

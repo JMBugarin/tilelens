@@ -14,12 +14,16 @@ import cv2
 import numpy as np
 import pytest
 from conftest import TINY_RAW, make_profile
+from test_start_round import with_star
 
+from tilelens.capture.source import CallableSource
 from tilelens.rules.board import WALL_CELL, Board, Tile
 from tilelens.rules.lexicon import Lexicon
 from tilelens.rules.profile import ProfileError, load_profile, parse_profile
 from tilelens.solver.movegen import MoveGenerator
+from tilelens.state.controller import LiveController, Status
 from tilelens.state.position import position_id
+from tilelens.state.worker import InlineSolver
 from tilelens.vision.autoread import ViewReader
 from tilelens.vision.lexfix import drop_isolated
 from tilelens.vision.locate import locate_board
@@ -241,8 +245,6 @@ def test_the_board_growing_during_play_is_picked_up_without_losing_alignment(
 
 def test_growth_is_noticed_by_the_live_loop(grown_profile, monkeypatch):
     import tilelens.vision.autoread as autoread
-    from tilelens.state.controller import LiveController, Status
-    from tilelens.state.worker import InlineSolver
 
     monkeypatch.setattr(autoread, "EXTENT_EVERY", 0.0)
     after = cv2.imread(str(FIXTURES / "board-grown.png"))
@@ -302,3 +304,104 @@ def test_a_repeating_pattern_is_lined_up_with_where_tiles_were_seen(grown_profil
     # the same picture, indexed 12 rows further down
     assert shifted.grid.y0 == pytest.approx(base.grid.y0 - 12 * base.grid.pitch_y)
     assert shifted.grid.x0 == pytest.approx(base.grid.x0)
+
+
+def new_reader(profile):
+    return ViewReader(Calibration.load(FIXTURES / "calibration.json"), profile)
+
+
+@pytest.fixture(scope="module")
+def new_board(grown_profile):
+    """The screenshot without its tiles, and with the star that shows where to start."""
+    img = cv2.imread(str(FIXTURES / "board-grown.png"))
+    reader = new_reader(grown_profile)
+    reading = reader.read(img)
+    grid, size = reading.grid, round(reading.grid.pitch_x)
+    (row, col), out = grown_profile.start_squares[0], img.copy()
+    squares = [(int(r), int(c)) for r, c in zip(*np.nonzero(reading.view.visible), strict=True)]
+    free = [
+        (r, c)
+        for r, c in squares
+        if reading.cells[r][c].letter is None and reading.cells[r][c].state is None
+    ]
+    for r, c in squares:
+        if reading.cells[r][c].letter is None:
+            continue
+        x, y, w, h = grid.cell_rect(r, c)
+        like = [sq for sq in free if reader.keys[sq[0]][sq[1]] == reader.keys[r][c]]
+        if (r, c) != (row, col) and like:
+            ex, ey, *_ = grid.cell_rect(*like[0])
+            out[y : y + size, x : x + size] = img[ey : ey + size, ex : ex + size]
+        else:
+            color = cv2.cvtColor(np.float32([[reader.expected[r, c]]]), cv2.COLOR_LAB2BGR)
+            out[y + 1 : y + h - 1, x + 1 : x + w - 1] = color[0, 0] * 255
+    place = {"view": {"x0": grid.x0, "y0": grid.y0, "pitch": grid.pitch_x}}
+    return img, with_star(out, place, (row, col), 0.8)
+
+
+def zoomed(img, zoom, right, down):
+    move = np.float32([[zoom, 0, right], [0, zoom, down]])
+    size, background = img.shape[1::-1], (40, 40, 40)
+    return cv2.warpAffine(img, move, size, flags=cv2.INTER_AREA, borderValue=background)
+
+
+VIEWS = [
+    (1.0, 0, 0),
+    (0.9, 0, 0),
+    (0.8, 60, 20),
+    (0.7, 100, 60),
+    (1.2, -200, -60),
+    (1.4, -400, -160),
+]
+
+
+@pytest.mark.parametrize("view", VIEWS)
+def test_the_star_of_a_new_game_places_the_board(grown_profile, new_board, view):
+    """The tiles of the old game can put a repeating pattern one period off."""
+    before, empty = new_board
+    now = zoomed(empty, *view)
+    fresh = new_reader(grown_profile).read(now)
+    assert fresh.start_open and fresh.star_seen
+    reader = new_reader(grown_profile)
+    reader.read(before)
+    reader.read(now)
+    again = reader.read(now)
+    assert again.start_open and (again.view.visible == fresh.view.visible).all()
+    locates = reader.locates
+    assert reader.read(now).start_open and reader.locates == locates
+    assert not reader.hint.tiles  # the next view is not placed by the old tiles
+
+
+def test_a_new_game_is_not_placed_by_the_tiles_of_the_old_one(grown_profile, new_board):
+    reader = new_reader(grown_profile)
+    reader.read(new_board[0])
+    assert reader.hint.tiles
+    reader.new_game()
+    assert not reader.hint.tiles
+
+
+@pytest.mark.parametrize("view", VIEWS[2:5])
+def test_the_loop_finds_the_start_square_of_a_new_game(grown_profile, new_board, view):
+    before, empty = new_board
+    start = grown_profile.start_squares[0]
+    x, y, *_ = new_reader(grown_profile).read(before).grid.cell_rect(*start)
+    words, clock, shown = Lexicon.from_words(["GO", "NO"]), [0.0], [before]
+    ctrl = LiveController(
+        CallableSource(lambda: shown[0]),
+        new_reader(grown_profile),
+        InlineSolver(MoveGenerator(grown_profile, words, use_cache=False)),
+        grown_profile,
+        words.version,
+        clock=lambda: clock[0],
+        lexicon=words,
+    )
+    for picture in (before, zoomed(empty, *view)):
+        shown[0] = picture
+        for _ in range(20):
+            clock[0] += 0.1
+            ctrl.tick()
+    assert ctrl.snapshot.status == Status.READY and not ctrl.snapshot.board.tiles()
+    zoom, right, down = view
+    found = ctrl.last_grid.cell_rect(*start)
+    assert ctrl.last_reading.start_open
+    assert found[:2] == pytest.approx((zoom * x + right, zoom * y + down), abs=3)
