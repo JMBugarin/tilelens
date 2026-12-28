@@ -438,6 +438,29 @@ def test_change_detector_sees_a_change_at_any_frame_size(h, w):
     assert det.update(spot) and det.update(base)
 
 
+def test_change_detector_adds_up_a_slow_fade():
+    det = ChangeDetector([(0, 0, 40, 40)])
+    frame = np.full((40, 40, 3), 50, np.uint8)
+    assert det.update(frame)
+    seen = 0
+    for level in range(52, 152, 2):
+        frame[8:16, 8:16] = level
+        seen += det.update(frame.copy())
+    assert seen >= 4 and not det.update(frame)
+
+
+@pytest.mark.parametrize("frames", [8, 20])
+def test_a_tile_that_fades_in_slowly_replaces_the_result(calibration, frames):
+    h = Harness(calibration, seed=2)
+    assert h.settle().status == Status.READY
+    before = h.ctrl.snapshot.pid
+    for _ in h.game.opponent_move(frames=frames):
+        h.clock.t += 0.1
+        h.ctrl.tick()
+    snap = h.settle()
+    assert snap.pid == h.truth_pid() != before
+
+
 def test_process_solver_keeps_only_newest():
     from tilelens.rules.board import Board
 

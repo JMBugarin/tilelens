@@ -57,7 +57,8 @@ Every start and release is written, with its reason, to `events.log` in the data
    second. Frames are never written to disk.
 2. **Change check.** A cheap pixel diff runs over the board and rack only. The timer, chat and
    anything else outside them never matter, and masked rectangles inside them are ignored
-   too. If nothing changed and the state has settled, nothing else happens.
+   too. The diff is taken from the last frame that counted as changed, so the small steps of a
+   slow fade add up. If nothing changed and the state has settled, nothing else happens.
 3. **Read.** The recognizer reads the board and rack. If what it reads differs from the
    position currently shown, the preview is cleared on that same frame. While a position
    settles, the calibrated reader does not read a frame again that is equal in every pixel to
@@ -127,6 +128,7 @@ after every tick, and fails if a shown result's ID differs from the ID of what i
 
 - **Opponent move with a 4-frame fade:** the preview clears on the first changed frame, and
   exactly one search runs, for the final position.
+- **Slow fade:** a tile that fades in over 8 or 20 frames still replaces the result.
 - **Early search:** the search starts on the second equal frame, nothing shows before the third,
   and an early result is never shown after the board has moved on.
 - **Drag and tentative placement:** the suggestion stays in view with no search, then the

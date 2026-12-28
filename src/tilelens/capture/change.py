@@ -41,17 +41,19 @@ class ChangeDetector:
         return _quarter(weight) > 0.5
 
     def update(self, frame: np.ndarray) -> bool:
-        """Return True if the watched pixels changed since the previous call."""
+        """Return True if the watched pixels changed since the last call that returned True, so
+        the small steps of a slow fade add up."""
         h, w = frame.shape[:2]
         if self._shape != (h, w):
             self._shape = (h, w)
             self._weight = self._build_weight(h, w)
             self._prev = None
         small = _quarter(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)).astype(np.int16)
-        prev, self._prev = self._prev, small
-        if prev is None:
-            return True
-        if not self._weight.any():
-            return False
-        diff = np.abs(small - prev)[self._weight]
-        return bool(diff.max() > self.threshold * 3 or diff.mean() > self.threshold * 0.05)
+        if self._prev is not None:
+            if not self._weight.any():
+                return False
+            diff = np.abs(small - self._prev)[self._weight]
+            if diff.max() <= self.threshold * 3 and diff.mean() <= self.threshold * 0.05:
+                return False
+        self._prev = small
+        return True
