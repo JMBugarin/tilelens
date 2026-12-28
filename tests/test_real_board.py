@@ -278,6 +278,28 @@ def test_a_new_game_starts_without_answers_and_numbers(board):
     assert again.cells[g_square[0]][g_square[1]].value is None
 
 
+@pytest.mark.parametrize("wrong", [2, 3, 5, 8])
+def test_the_numbers_are_read_again_when_the_letter_values_are_learned(board, wrong):
+    img, first, *_ = board
+    reader = new_reader()
+    reader = ViewReader(reader.cal, reader.profile)
+    right = dict(reader.known_values)
+    reader.known_values = dict.fromkeys(right, wrong)
+    assert reader.read(img).placed().stamps != first.placed().stamps
+    reader.learn_values(right)
+    assert reader.read(img).placed().stamps == first.placed().stamps
+
+
+@pytest.mark.parametrize("number, kept", [(16, 16), (12, None)])
+def test_a_number_from_before_counts_only_if_it_fits_the_learned_value(board, number, kept):
+    img, first, (r, c), *_ = board  # an F, which counts 4
+    reader = new_reader()
+    reader.stamp_memory[(r, c, "F")] = number
+    reader.learn_values({"F": 8})
+    hidden = without_number(img, first, (r, c))
+    assert reader.read(hidden).cells[r][c].value == kept
+
+
 def test_a_tile_that_shows_its_letters_own_value_says_so(board):
     _, reading, *_ = board
     cells = [x for row in reading.cells for x in row if x.letter]

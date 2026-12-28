@@ -506,12 +506,13 @@ class LiveSession(QObject):
         save_learned_values(path, merged)
         self.profile.letter_values.update(learned)
         reader = self.recognizer
-        if hasattr(reader, "known_values"):
-            reader.known_values.update(learned)
+        if hasattr(reader, "learn_values"):
+            reader.learn_values(learned)
         self._restart_solver()
         ctrl = self.controller
         ctrl.solver = self.solver
         ctrl.cache.clear()
+        ctrl.memory.forget()  # its numbers were read with the old values
         if ctrl.hold is None:
             ctrl.rescan()
         text = ", ".join(f"{k}={v}" for k, v in sorted(learned.items()))

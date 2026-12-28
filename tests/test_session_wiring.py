@@ -384,6 +384,20 @@ def test_a_panel_outside_the_captured_frame_leaves_the_appearance_alone(
     session.stop()
 
 
+def test_learned_values_reach_the_reader_and_the_loop(qapp, calibration, tmp_path, monkeypatch):
+    session, _, _, _ = make(qapp, calibration, tmp_path)
+    until(qapp, session)
+    monkeypatch.setattr("tilelens.rules.profile.save_learned_values", lambda *a, **k: None)
+    monkeypatch.setattr(session, "toast", lambda *a: None)
+    learned = []
+    session.recognizer.learn_values = learned.append
+    assert session.controller.memory.tiles
+    session.adopt_values({"A": 2})
+    assert learned == [{"A": 2}] and not session.controller.memory.tiles
+    assert until(qapp, session).status == Status.READY and session.controller.memory.tiles
+    session.stop()
+
+
 def test_confirmations_are_toasts_and_problems_stay_messages(
     qapp, calibration, tmp_path, monkeypatch
 ):

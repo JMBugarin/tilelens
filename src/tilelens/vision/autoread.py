@@ -57,7 +57,7 @@ from tilelens.vision.recognizer import (
     stock_letter,
     tile_like,
 )
-from tilelens.vision.values import MAX_STAMP, ValueVotes, tile_value
+from tilelens.vision.values import MAX_STAMP, ValueVotes, reachable, tile_value
 
 RING_OK = 16.0
 PANEL_COLOR = 4.0  # an empty square that is further from its color may be a panel
@@ -1058,6 +1058,15 @@ class ViewReader:
             # an answer that no tile is here stays: it is about the square's own label
             self.board_fixes[square] = [f for f in self.board_fixes[square] if f[1] is None]
             self.answers += 1
+
+    def learn_values(self, values: dict[str, int]) -> None:
+        """Use the letter values that the game shows. The numbers on the played tiles had to fit
+        the old ones, so they are read again."""
+        self.known_values.update(values)
+        for tile, number in list(self.stamp_memory.items()):
+            if not reachable(number, self.known_values.get(tile[2], 0)):
+                del self.stamp_memory[tile]
+        self._cache = {}
 
     def new_game(self) -> None:
         """Corrections and numbers tied to squares belong to one game."""
