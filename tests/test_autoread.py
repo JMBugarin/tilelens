@@ -56,6 +56,24 @@ def test_locate_partial_views(profile, seed):
     assert abs(view.grid.y0 - truth["y0"]) < 0.15 * truth["pitch"]
 
 
+def test_light_letters_are_not_taken_for_blanks():
+    profile = with_appearance(demo_profile("demo_garden"), "harbor")
+    img, labels = render_view(
+        random_scene(1000, theme="harbor", cell=40, tentative=False, min_turn=8), ViewSpec()
+    )
+    reader = ViewReader(calibrate_auto(img, profile, rack_text(labels)), profile)
+    normal = 0
+    for seed in range(1, 11):
+        scene = random_scene(seed, theme="harbor", cell=48, tentative=False, min_turn=8)
+        img, labels = render_view(scene, ViewSpec())
+        for row, truths in zip(reader.read(img).cells, labels["board"], strict=True):
+            for cell, truth in zip(row, truths, strict=True):
+                if truth and cell.letter and not cell.uncertain:
+                    assert cell.blank == truth["blank"]
+                    normal += not truth["blank"]
+    assert normal >= 8
+
+
 def test_no_board_in_view(profile):
     with pytest.raises(BoardNotFound):
         locate_board(np.full((400, 600, 3), 40, np.uint8), profile)

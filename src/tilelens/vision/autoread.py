@@ -63,6 +63,7 @@ UNIFORM = 9.0
 BLANK_MARK = 18.0
 BLANK_LETTER = 30.0
 _BLACK = np.zeros(3, np.float32)
+_WHITE = np.array([100, 0, 0], np.float32)
 _COLOR_ONLY = np.array([0, 1, 1], np.float32)
 NEW_COLOR_SUPPORT = 3
 NEW_COLOR = "tile color not seen yet"
@@ -610,9 +611,9 @@ class ViewReader:
         )
 
     def _blank_decision(self, glyph, background) -> tuple[bool, bool, str]:
-        # normal letters are dark, so their ink mixes black and the tile; a blank drawn in a
-        # color of its own lies off that line
-        if off_line(glyph.ink, _BLACK, background) > BLANK_LETTER:
+        # normal letters are black or white, so their ink mixes that and the tile; a blank drawn
+        # in a color of its own lies off both lines
+        if min(off_line(glyph.ink, end, background) for end in (_BLACK, _WHITE)) > BLANK_LETTER:
             return True, False, ""
         if glyph.value_mark and glyph.value_ink is not None:
             # a normal value is gray or drawn in the letter's color, and small digits mix with
