@@ -21,7 +21,8 @@ def phase_of(snap: Snapshot | None) -> Phase:
         return Phase(
             "Holding",
             "busy",
-            "Place your tiles over the ghost tiles. Tracking resumes when your rack refills.",
+            "Press the game's play button when the tiles are on the board. Tracking resumes when "
+            "your rack refills.",
         )
     st, detail = snap.status, snap.detail
     if st == Status.PAUSED:
