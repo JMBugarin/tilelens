@@ -6,6 +6,14 @@ import numpy as np
 Rect = tuple[int, int, int, int]
 
 
+def _quarter(img: np.ndarray) -> np.ndarray:
+    """Quarter size. OpenCV is 20 times faster when the factor is exactly 4, so up to three
+    rows and columns at the edge are left out."""
+    h, w = img.shape[:2]
+    img = img[: h // 4 * 4 or h, : w // 4 * 4 or w]
+    return cv2.resize(img, (w // 4 or 1, h // 4 or 1), interpolation=cv2.INTER_AREA)
+
+
 class ChangeDetector:
     """Cheap pixel-change test on the board and rack, ignoring masked areas.
 
@@ -30,7 +38,7 @@ class ChangeDetector:
             weight[max(0, y) : max(0, y + rh), max(0, x) : max(0, x + rw)] = 1
         for x, y, rw, rh in self.masks:
             weight[max(0, y) : max(0, y + rh), max(0, x) : max(0, x + rw)] = 0
-        return cv2.resize(weight, (w // 4 or 1, h // 4 or 1), interpolation=cv2.INTER_AREA) > 0.5
+        return _quarter(weight) > 0.5
 
     def update(self, frame: np.ndarray) -> bool:
         """Return True if the watched pixels changed since the previous call."""
@@ -39,9 +47,7 @@ class ChangeDetector:
             self._shape = (h, w)
             self._weight = self._build_weight(h, w)
             self._prev = None
-        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
-        small = cv2.resize(gray, (w // 4 or 1, h // 4 or 1), interpolation=cv2.INTER_AREA)
-        small = small.astype(np.int16)
+        small = _quarter(cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)).astype(np.int16)
         prev, self._prev = self._prev, small
         if prev is None:
             return True

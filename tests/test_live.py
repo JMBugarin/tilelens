@@ -428,6 +428,16 @@ def test_change_detector_masks():
     assert not outside.update(other)
 
 
+@pytest.mark.parametrize("h, w", [(100, 100), (101, 103), (3, 5)])
+def test_change_detector_sees_a_change_at_any_frame_size(h, w):
+    base = np.zeros((h, w, 3), np.uint8)
+    det = ChangeDetector([(0, 0, w, h)])
+    assert det.update(base) and not det.update(base.copy())
+    spot = base.copy()
+    spot[h // 2 - 1 : h // 2 + 3, w // 2 - 1 : w // 2 + 3] = 255
+    assert det.update(spot) and det.update(base)
+
+
 def test_process_solver_keeps_only_newest():
     from tilelens.rules.board import Board
 
