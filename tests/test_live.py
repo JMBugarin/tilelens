@@ -371,6 +371,23 @@ def test_pause_resume_and_not_visible(calibration):
     assert h.ctrl.snapshot.status == Status.NOT_VISIBLE
 
 
+def test_the_loop_rests_while_the_game_is_hidden(calibration):
+    h = Harness(calibration)
+    pid = h.settle().pid
+    game = h.ctrl.source
+    hidden = np.full_like(h.game.frame(), 40)
+    h.ctrl.source = CallableSource(lambda: hidden)
+    h.tick(3)
+    assert h.ctrl.snapshot.status == Status.NOT_VISIBLE
+    assert h.ctrl.interval() == pytest.approx(0.1)
+    h.tick(20)
+    assert h.ctrl.interval() == pytest.approx(0.5)
+    h.ctrl.source = game
+    h.tick()
+    assert h.ctrl.interval() == pytest.approx(0.1)
+    assert h.settle().pid == pid
+
+
 def test_corrections_flow(calibration):
     cal = copy.deepcopy(calibration)
     h = Harness(cal)

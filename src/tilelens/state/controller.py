@@ -231,8 +231,6 @@ class LiveController:
         self._check_reading = None
         self._searching = None
         self._read = None
-        if self._change:
-            self._change.reset()
 
     def _watch_regions(self, frame) -> ChangeDetector:
         if self._change is None:

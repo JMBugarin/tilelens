@@ -29,9 +29,6 @@ class ChangeDetector:
         self._shape: tuple[int, int] | None = None
         self._weight: np.ndarray | None = None
 
-    def reset(self) -> None:
-        self._prev = None
-
     def _build_weight(self, h: int, w: int) -> np.ndarray:
         weight = np.zeros((h, w), np.float32)
         for x, y, rw, rh in self.regions:
