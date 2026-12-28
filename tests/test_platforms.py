@@ -2,6 +2,8 @@ import os
 import subprocess
 import sys
 import textwrap
+from types import SimpleNamespace
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -43,6 +45,25 @@ def test_replay_source_holds_last_frame():
 def test_empty_region_is_a_capture_error():
     with pytest.raises(CaptureError):
         GenericAdapter().capture(Region(0, 0, 0, 10))
+
+
+def test_captures_keep_every_pixel_and_drop_alpha_and_row_padding(monkeypatch):
+    from tilelens.platforms import macos
+    from tilelens.platforms.mss_capture import MssGrabber
+
+    shot = np.random.default_rng(1).integers(0, 256, (5, 10, 4), np.uint8)
+    monkeypatch.setattr(MssGrabber, "_handle", lambda self: SimpleNamespace(grab=lambda box: shot))
+    assert np.array_equal(MssGrabber().grab(Region(0, 0, 10, 5)), shot[:, :, :3])
+
+    # a row of a Quartz image can be longer than its width
+    quartz = MagicMock()
+    quartz.CGImageGetWidth.return_value, quartz.CGImageGetHeight.return_value = 7, 5
+    quartz.CGImageGetBytesPerRow.return_value = 40
+    quartz.CGDataProviderCopyData.return_value = shot.tobytes()
+    monkeypatch.setitem(sys.modules, "Quartz", quartz)
+    monkeypatch.setattr(macos, "other_windows", lambda keep: [])
+    frame = macos.quartz_capture(Region(0, 0, 7, 5))
+    assert np.array_equal(frame, shot[:, :7, :3]) and frame.flags.c_contiguous
 
 
 @pytest.mark.gui

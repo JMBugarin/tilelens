@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import os
 
+import cv2
 import numpy as np
 
 from tilelens.platforms.base import CaptureError, PlatformAdapter, Region
@@ -169,8 +170,8 @@ def quartz_capture(region: Region, keep: set[int] = frozenset()) -> np.ndarray:
     width, height = Quartz.CGImageGetWidth(image), Quartz.CGImageGetHeight(image)
     row = Quartz.CGImageGetBytesPerRow(image)
     data = Quartz.CGDataProviderCopyData(Quartz.CGImageGetDataProvider(image))
-    pixels = np.frombuffer(data, np.uint8).reshape(height, row // 4, 4)[:, :width, :3]
-    return np.ascontiguousarray(pixels)
+    pixels = np.frombuffer(data, np.uint8).reshape(height, row // 4, 4)[:, :width]
+    return cv2.cvtColor(pixels, cv2.COLOR_BGRA2BGR)
 
 
 class MacAdapter(PlatformAdapter):
