@@ -80,6 +80,8 @@ Every start and release is written, with its reason, to `events.log` in the data
      else changed. When the missing tiles are on the board, the loop waits until they are
      submitted or taken back. When they are not there, they are in the player's hand; after 5
      seconds the loop accepts the short rack. Unclear rack tiles count too.
+   - When the bag is empty, the rack stays short after a submit. The position then moves on if
+     the new tiles, and no others, have the highlight of the last move.
    - Anything uncertain is worked around as described above; only what cannot be goes to
      Check tiles.
    - Otherwise the position is confirmed.

@@ -13,6 +13,7 @@ from tilelens.state.controller import HAND_AFTER, WAITING, LiveController, Statu
 from tilelens.state.position import position_id
 from tilelens.state.worker import InlineSolver, ProcessSolver, SolveOutcome
 from tilelens.synth.game import FakeGame, calibration_samples
+from tilelens.synth.render import RECENT, TENTATIVE
 from tilelens.vision.recognizer import CellFix, Recognizer, calibrate
 
 
@@ -282,6 +283,43 @@ def test_drag_and_tentative_tiles_keep_the_suggestion_without_searching(calibrat
     snap = h.settle()
     assert snap.status == Status.READY
     assert snap.pid == h.truth_pid()
+    assert not h.violations
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_a_submit_with_an_empty_bag_moves_on_to_the_next_position(calibration, seed):
+    h = Harness(calibration, seed=seed)
+    h.settle()
+    h.game.bag.clear()
+    h.run(h.game.place_best(), settle=8)
+    assert h.ctrl.snapshot.detail == WAITING
+    h.run(h.game.submit())
+    assert None in h.game.rack
+    snap = h.settle()
+    assert snap.status == Status.READY and snap.detail != WAITING
+    assert snap.pid == h.truth_pid()
+    assert not h.violations
+
+
+def test_placed_tiles_with_the_highlight_of_the_last_move_still_wait_for_the_submit(calibration):
+    h = Harness(calibration)
+    h.settle()
+    assert h.game.recent
+    scene = h.game.scene
+
+    def highlighted():
+        drawn = scene()
+        for square, (letter, blank, state) in drawn.tiles.items():
+            if state == TENTATIVE:
+                drawn.tiles[square] = (letter, blank, RECENT)
+        return drawn
+
+    h.game.scene = highlighted
+    searches = h.ctrl.searches_started
+    h.run(h.game.place_best(), settle=8)
+    assert not h.ctrl.last_reading.tentative_squares()
+    assert h.ctrl.snapshot.detail == WAITING
+    assert h.ctrl.searches_started == searches
     assert not h.violations
 
 

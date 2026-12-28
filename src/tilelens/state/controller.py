@@ -720,9 +720,11 @@ class LiveController:
         if other > size - sum(known.values()):
             return None
         taken = max(0, size - len(reading.rack))
-        clear, unclear = set(), set()
+        clear, unclear, highlighted = set(), set(), set()
         for r, row in enumerate(reading.cells):
             for c, cell in enumerate(row):
+                if cell.letter and cell.state == RECENT:
+                    highlighted.add((r, c))
                 if cell.state == UNSEEN or before.is_unknown(r, c):
                     continue
                 was = before.cells[r][c]
@@ -742,7 +744,10 @@ class LiveController:
         # is someone else's move.
         if len(clear) > taken or len(unclear) > 4 * taken:
             return None
-        return taken, clear | unclear
+        # with an empty bag the rack stays short after a submit; the new tiles are the last move
+        # then, so they have its highlight and no other tile does
+        new = clear | unclear
+        return None if new and new == highlighted else (taken, new)
 
     def _consistent(self, reading: Reading) -> bool:
         """Nothing in view contradicts the shown position. A new tile with a highlight does: it
