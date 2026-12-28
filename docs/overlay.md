@@ -23,6 +23,12 @@ board** once it was dragged, and **Compact view** (a single play with arrows) is
   until the turn is over, and tracking resumes by itself when your rack refills. Click the held
   card again, or press Resume tracking, to let go early. The arrows of the compact view hold the
   next play and place nothing; a click on its word places it.
+- **More plays:** the arrows above the cards replace the three cards with the next or the previous
+  three plays by score, up to play 30. The text between them says which plays are on show, for
+  example `4 to 6`. An arrow is off when there is no page on its side. The board then shows the
+  first play of the new page. A held play stays held and on the board while you look at other
+  pages, and a click on another play places and holds that one. A new position starts at the
+  first page. The arrows of the compact view step through the same list, one play at a time.
 - **One banner at a time** for what needs you: an unsure tile, a partial view, a hold, a
   calibration problem, or no Screen Recording permission. The action is a button on the banner.
 - **Unsure tile:** the cards stay live and the banner names the tile; its best candidates are
@@ -51,8 +57,8 @@ It draws only what the suggested play adds:
   letter is marked. Tiles sit exactly on their squares at any window size, display scale or
   zoom, because the squares come from the grid found in the newest frame.
 - **A soft bar** under the letters already on the board that the word runs through.
-- **One score tag** beside the play: `+34 pts`, and `2 of 3` when there is a choice. It keeps
-  off the game's own tiles when it can.
+- **One score tag** beside the play: `+34 pts`, and its place in the whole list when there is a
+  choice, for example `4 of 30`. It keeps off the game's own tiles when it can.
 - **Guides** (board corner brackets, the rack outline and a short label) flash for 180 ms when
   the lock changes (the board was found again, moved or resized, the rack was read) and fade
   out after 1.4 s. They stay only while something needs attention: a partial view, a view being

@@ -3,7 +3,7 @@
 [![CI](https://github.com/JMBugarin/tilelens/actions/workflows/ci.yml/badge.svg)](https://github.com/JMBugarin/tilelens/actions/workflows/ci.yml)
 ![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-blue) ![macOS](https://img.shields.io/badge/macOS-Apple%20silicon-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green)
 
-**TileLens reads a board from your screen, searches legal placements locally and previews the top three as ghost tiles.**
+**TileLens reads a board from your screen, searches legal placements locally and previews the best plays, three at a time, as ghost tiles.**
 
 ![TileLens over a live Letter League game in Discord: ghost tiles for the selected play and the top three placements in the glass panel](docs/images/discord-live.png)
 
@@ -42,8 +42,9 @@ On a captured test window, the panel updated a median **255 ms** after the board
    What is still unclear never stops the suggestions: an unclear square is treated as a wall
    and the panel names the tile and offers its best letters as buttons.
 5. **Search.** A word graph (DAWG) search runs in a separate process. It finds every legal
-   placement and keeps the top three by total score, premiums and crossing words included. A
-   result is shown only while the board on screen is still the position it was computed for.
+   placement and keeps the top 30 by total score, premiums and crossing words included. The
+   panel shows the first three, and its arrows show the next three. A result is shown only while
+   the board on screen is still the position it was computed for.
 6. **Preview.** A click-through overlay draws the selected placement as smoked-glass ghost
    tiles with one score tag, and marks nothing else: tiles that were read are never
    highlighted. Alignment guides flash when the board is found and stay only while something

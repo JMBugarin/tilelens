@@ -6,7 +6,8 @@
    first screen it sees, and the control window steps out of the way.
 2. Play. The panel shows **Tracking** and the top three plays. The first play is previewed on
    the board as dark glass tiles with its score; point at another card to see that one
-   instead. Nothing marks the tiles TileLens has read.
+   instead. If you like none of the three, the arrow above the cards shows the next three.
+   Nothing marks the tiles TileLens has read.
 3. **Click a card to place it.** On macOS, TileLens moves the tiles from your rack to the board
    and stops. **You press the game's play button.** Move the mouse or press Escape to stop it
    earlier, then click the card again to go on. The first time, macOS asks for the Accessibility
