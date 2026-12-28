@@ -27,6 +27,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent))
 from bench_solver import hardware
 
+from tilelens.paths import words_dir
 from tilelens.rules.board import Tile
 from tilelens.rules.legality import IllegalPlacement, check_placement
 from tilelens.rules.lexicon import Lexicon
@@ -49,10 +50,7 @@ from tilelens.vision.values import tile_value
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / "benchmarks" / "real" / "cases.json"
 RACK_TILE = np.array([0x66, 0x8E, 0xEF], np.uint8)
-WORD_FILES = (
-    Path.home() / "Library" / "Application Support" / "tilelens" / "words" / "enable1.txt",
-    Path("/usr/share/dict/words"),
-)
+WORD_FILES = (words_dir() / "enable1.txt", Path("/usr/share/dict/words"))
 BAG = (
     "AAAAAAAAABBCCDDDDEEEEEEEEEEEEFFGGGHHIIIIIIIIIJKLLLLMMNNNNNN"
     "OOOOOOOOPPQRRRRRRSSSSTTTTTTUUUUVVWWXYYZ"
@@ -226,7 +224,7 @@ def run_moves(case: dict, racks: int, seed: int) -> dict:
             continue
         every = gen.all_moves(board, rack)
         best = sorted(every.items(), key=lambda kv: (-kv[1], kv[0]))[:3]
-        if [m.score for m in result.moves] != [s for _, s in best]:
+        if [(m.tiles, m.score) for m in result.moves] != best:
             rank_wrong += 1
         for move in result.moves:
             checked += 1
@@ -241,7 +239,7 @@ def run_moves(case: dict, racks: int, seed: int) -> dict:
         "id": case["id"],
         "kind": "moves-on-real-board",
         "racks_are_synthetic": True,
-        "word_list": str(word_file()).replace(str(Path.home()) + "/", "~/", 1),
+        "word_list": word_file().name,
         "word_count": len(lexicon.words),
         "racks": racks,
         "empty_results": empty,
