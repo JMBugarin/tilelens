@@ -184,6 +184,7 @@ class LiveController:
         self._confirmed_rack_size: int | None = None
         self._most_tiles = 0  # the largest confirmed rack of this game
         self._disputed = False  # too little in view tells a known tile from another game's
+        self._under_hand = False  # a known tile changed, and the player's hand can explain it
         self._searching: str | None = None  # the position the solver works on for us
         self._read: tuple[np.ndarray, Reading] | None = None  # reused for an identical frame
         self._confirmed_at: float | None = None
@@ -421,8 +422,8 @@ class LiveController:
             return
         if self._count >= self.stable_frames:
             self._force = False
-            if other:
-                reading = self._start_over(reading, frame)
+            if other or (self._under_hand and now - self._candidate_since >= HAND_AFTER):
+                reading = self._start_over(frame)
                 sig = self._candidate_sig = reading.signature()
             self._on_stable(reading, frame, sig, now)
         elif self._showing() and self._consistent(reading):
@@ -569,7 +570,8 @@ class LiveController:
         rack = reading.rack_counter()
         taken, new = self._moved(reading) or (0, ())
         # a tile that lies over a played one is still in the player's hand
-        placed = 0 < len(new) <= taken and not any(self.last_confirmed[0].get(*sq) for sq in new)
+        over = self._under_hand or any(self.last_confirmed[0].get(*sq) for sq in new)
+        placed = 0 < len(new) <= taken and not over
         if placed or (taken and now - self._candidate_since < HAND_AFTER):
             if not placed:
                 self._stable_sig = None  # in the player's hand: look again until it is put down
@@ -849,17 +851,17 @@ class LiveController:
         if (changed and not in_hand) or (odd >= max(1, same) and not out):
             return True
         self._disputed = misread > 0 and odd + misread >= same
+        self._under_hand = changed
         return False
 
-    def _start_over(self, reading: Reading, frame) -> Reading:
+    def _start_over(self, frame) -> Reading:
         """Forget what belonged to the squares of the old board, and read the picture without it."""
         self.memory.forget()
         self.last_confirmed = self._assumed = None
         self._most_tiles = 0
         new_game = getattr(self.recognizer, "new_game", None)
-        if new_game is None:
-            return reading
-        new_game()
+        if new_game is not None:
+            new_game()
         return self.recognizer.read(frame)
 
     def _showing(self) -> bool:

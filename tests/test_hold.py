@@ -876,6 +876,19 @@ def test_a_known_tile_needs_others_to_replace_a_clear_one(named, shown, unseen, 
         assert ctrl.snapshot.board.get(6, 6) == (choices[0], False) and not ctrl.snapshot.unsure
 
 
+def test_a_new_game_is_seen_although_a_tile_left_the_rack():
+    """At first the O can be in the player's hand, over the C."""
+    rec, ctrl, tick = game_with_an_answered_blank(6)
+    rec.current = reading("CATS", {(6, 5): "O", (6, 7): "T", (6, 8): "S"})
+    rec.current.cells[6][6] = maybe_blank("A")
+    tick(12)
+    assert ctrl.snapshot.detail == WAITING and not ctrl.snapshot.unsure
+    tick(58)
+    snap = ctrl.snapshot
+    assert snap.board.letter(6, 5) == "O"
+    assert [where for _, where, *_ in snap.unsure] == [(6, 6)]
+
+
 def test_the_tiles_of_another_game_are_known_after_a_doubt():
     rec, ctrl, tick = game_with_an_answered_blank(6, 20)
     rec.current = from_afar((5, 8), CLEAR_O)
@@ -925,15 +938,24 @@ def test_the_fullest_rack_belongs_to_its_game():
     assert [where for _, where, *_ in ctrl.snapshot.unsure] == [(6, 5), (6, 6)]
 
 
-def test_another_game_is_seen_after_a_partial_view():
+@pytest.mark.parametrize("equal_frames", [False, True])
+@pytest.mark.parametrize("placed", [False, True])
+def test_another_game_is_seen_after_a_partial_view(placed, equal_frames):
+    """Also while the player waits with a placed X, which explains only its own square."""
     rec, ctrl, tick = game_with_an_answered_blank(10)
+    picture = [0]
+    if equal_frames:
+        ctrl.source = CallableSource(lambda: np.full((100, 100, 3), picture[0], np.uint8))
     part = zoomed("CATSX", {(4, 4): "A", (4, 5): "T"}, 20)
     for row in part.cells[8:]:
         row[:] = [CellRead(state="unseen") for _ in row]
-    rec.current = part
+    rec.current, picture[0] = part, 60
     tick(12)
     assert ctrl.snapshot.coverage == "partial"
     board = {(4, 4): "A", (4, 5): "T", (10, 5): "D", (10, 6): "A", (10, 7): "T", (10, 8): "S"}
-    rec.current = zoomed("CATSX", board, 20)
+    board |= {(4, 6): "X"} if placed else {}
+    rec.current, picture[0] = zoomed("CATS" if placed else "CATSX", board, 20), 120
     tick(12)
+    assert (ctrl.snapshot.detail == WAITING) == placed
+    tick(58)
     assert ctrl.snapshot.board.get(10, 6) == ("A", False)
