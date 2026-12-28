@@ -300,8 +300,8 @@ class LiveController:
         self._drain(self.clock())
 
     def _unfinished(self, now: float) -> bool:
-        """A still picture is not read completely yet: the reader skipped a square that was
-        covered before, or has not measured the board's edges since the last change."""
+        """A still picture is not read completely yet: the reader skipped a square in a covered
+        area, or has not measured the board's edges since the last change."""
         if not getattr(self.recognizer, "tracks_view", False):
             return False
         if getattr(self.recognizer, "unchecked", False):

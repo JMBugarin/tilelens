@@ -435,8 +435,8 @@ class ObstructionMap:
 
     The game's own panels and buttons stay where they are while the board moves under them, and
     other windows (Discord's own interface, another app) lie over everything. Squares that were
-    taken for foreign again and again are remembered in screen coordinates, so they are skipped
-    at once, are not learned from, and are forgotten again soon after the thing moves away."""
+    taken for foreign again and again are remembered in screen coordinates, so what moves there
+    is skipped at once and is not learned from. They are forgotten soon after the thing leaves."""
 
     def __init__(self) -> None:
         cols, rows = OBSTRUCTION_GRID
@@ -513,8 +513,8 @@ class ViewReader:
         )
         self.locates = 0
         self.obstructions = ObstructionMap()
-        self._covers: dict[int, np.ndarray] = {}  # what lies over a square, as last read there
-        self.unchecked = False  # the last look skipped a square that may be open by now
+        self._skipped: dict[int, np.ndarray] = {}  # the squares that the last look did not read
+        self.unchecked = False  # there are some
         self.sanitized = self.cal.sanitize()
         self._extent_at = 0.0
         self.hint = BoardHint()
@@ -655,7 +655,7 @@ class ViewReader:
         try:
             view = self.locate(img)
         except BoardNotFound as exc:
-            self.view = None
+            self.view, self.unchecked = None, False
             rows, cols = self.profile.height, self.profile.width
             empty_cells = [[CellRead(state=UNSEEN) for _ in range(cols)] for _ in range(rows)]
             reading = Reading(empty_cells, [], self.cal.grid, False, time.perf_counter() - t0)
@@ -685,8 +685,7 @@ class ViewReader:
         board_h, board_w = board_img.shape[:2]
         spans = guard.spans(fxs, fys, fw, fh, frame_size)
         blocked = guard.blocked_map(spans) if watching else None
-        covers: dict[int, np.ndarray] = {}
-        self.unchecked = False
+        skipped: dict[int, np.ndarray] = {}
         live_rows, live_cols = np.nonzero(view.visible & ~covered)
         for r, c in zip(live_rows.tolist(), live_cols.tolist(), strict=True):
             key = r * cols + c
@@ -696,21 +695,20 @@ class ViewReader:
                 raw = board_img[y : y + bh, x : x + bw]
             else:
                 raw = crop(board_img, (x, y, bw, bh))
-            if watching and blocked[r, c]:
-                cells[r][c] = CellRead(state=UNSEEN, foreign=True)
-                cover = self._covers.get(key)
-                if cover is not None and _same_picture(cover, raw):
-                    covers[key] = cover
-                else:
-                    self.unchecked = True
-                continue
+            hidden = watching and blocked[r, c]
             hit = self._cache.get(key)
             if hit is not None and hit[0].shape == raw.shape and np.array_equal(hit[0], raw):
                 # the square shows exactly what it showed when it was last read
                 raw, feat, crop_, cell = hit
                 cell = _copy(cell)
             else:
+                before = self._skipped.get(key) if hit is None else hit[0]
                 raw = raw.copy()
+                if hidden and (before is None or not _same_picture(before, raw)):
+                    # what moves there is not the board; the next look reads what stays
+                    cells[r][c] = CellRead(state=UNSEEN, foreign=True)
+                    skipped[key] = raw
+                    continue
                 feat, crop_ = cell_sample(board_img, board_grid, r, c)
                 cell = self._read_cell(r, c, feat, crop_)
                 if (
@@ -726,13 +724,12 @@ class ViewReader:
             feats[r, c] = feat
             crops[key] = crop_
             fresh[key] = (raw, feat, crop_, _copy(cell))
-            if cell.foreign:
-                covers[key] = raw
+            if cell.foreign and not hidden:
                 guard.mark(frame_rect, frame_size)
                 watching = guard.active()
                 blocked = guard.blocked_map(spans) if watching else None
             cells[r][c] = cell
-        self._cache, self._covers = fresh, covers
+        self._cache, self._skipped, self.unchecked = fresh, skipped, bool(skipped)
         if any(_gone(cells[r][c], letter) for r, c, letter in self.unconfirmed):
             # those looks showed another board: the next look reads the numbers afresh
             for square in self.unconfirmed:

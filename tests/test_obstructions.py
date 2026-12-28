@@ -144,6 +144,30 @@ def test_only_tiles_inside_whole_words_are_learned_from(profile, board):
     assert valid_word_cells(reading, Lexicon.from_words(["ZZ"])) == set()
 
 
+@pytest.mark.parametrize("left", range(260, 320, 10))
+def test_the_squares_beside_a_window_are_read(profile, board, left):
+    """Its neighbors are under the window, and so is most of the area where covers are kept."""
+    clear = reader(profile).read(board)
+    r = reader(profile)
+    window = (left, left - 130, left + 430, left + 210)
+    covered = cover(board, *window, ["MMMMMM", "WWWWWW", "MWMWMW"])
+    looks = [r.read(covered) for _ in range(12)]
+    assert len({look.signature() for look in looks}) == 1 and not r.unchecked
+    beside = set(tiles_in(clear, 0, 0, 1e9, 1e9)) - set(tiles_in(clear, *window))
+    assert beside <= set(tiles_in(looks[-1], 0, 0, 1e9, 1e9))
+
+
+def test_a_new_picture_in_a_covered_area_is_read_when_it_stays(profile, board):
+    r = reader(profile)
+    window = (700, 500, 1130, 700)
+    covered = cover(board, *window, ["MMMMMM", "WWWWWW", "MWMWMW"])
+    for _ in range(3):
+        r.read(covered)
+    assert tiles_in(r.read(board), *window) == [] and r.unchecked
+    want = tiles_in(reader(profile).read(board), *window)
+    assert tiles_in(r.read(board), *window) == want != [] and not r.unchecked
+
+
 @pytest.mark.parametrize("looks", [1, 6])
 def test_what_a_closed_window_hid_is_read_on_a_still_picture(profile, board, looks, monkeypatch):
     clock = [100.0]
