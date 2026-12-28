@@ -20,64 +20,49 @@
             614
           ],
           "derived_from_real_frame": true,
-          "cold_read_ms": 179.0,
+          "cold_read_ms": 189.6,
           "warm_read": {
             "n": 15,
-            "median_ms": 2.11,
-            "p95_ms": 28.33,
-            "worst_ms": 28.33
+            "median_ms": 2.28,
+            "p95_ms": 21.36,
+            "worst_ms": 21.36
           },
           "locates_over_run": 1,
           "first_frame": {
             "labelled": 18,
-            "exact": 14,
-            "wrong_letter": 4,
-            "wrong_but_flagged": 4,
+            "exact": 18,
+            "wrong_letter": 0,
+            "wrong_but_flagged": 0,
             "wrong_silent": 0,
             "missed": 0,
             "false_detections": 0,
             "values_read": 0,
             "values_correct": 0,
-            "mistakes": [
-              "flagged C->C at (9, 13)",
-              "flagged D->D at (10, 14)",
-              "flagged N->N at (11, 17)",
-              "flagged U->U at (11, 20)"
-            ]
+            "mistakes": []
           },
           "raw": {
             "labelled": 18,
-            "exact": 14,
-            "wrong_letter": 4,
-            "wrong_but_flagged": 4,
+            "exact": 18,
+            "wrong_letter": 0,
+            "wrong_but_flagged": 0,
             "wrong_silent": 0,
             "missed": 0,
             "false_detections": 0,
             "values_read": 0,
             "values_correct": 0,
-            "mistakes": [
-              "flagged C->C at (9, 13)",
-              "flagged D->D at (10, 14)",
-              "flagged N->N at (11, 17)",
-              "flagged U->U at (11, 20)"
-            ]
+            "mistakes": []
           },
           "after_app_cleanup": {
             "labelled": 18,
-            "exact": 14,
-            "wrong_letter": 4,
+            "exact": 18,
+            "wrong_letter": 0,
             "wrong_but_flagged": 0,
-            "wrong_silent": 4,
+            "wrong_silent": 0,
             "missed": 0,
             "false_detections": 0,
             "values_read": 0,
             "values_correct": 0,
-            "mistakes": [
-              "SILENT C->C at (9, 13)",
-              "SILENT D->D at (10, 14)",
-              "SILENT N->N at (11, 17)",
-              "SILENT U->U at (11, 20)"
-            ]
+            "mistakes": []
           },
           "isolated_tiles_dropped": 0,
           "uncertain_cells": 0
@@ -89,12 +74,12 @@
             798
           ],
           "derived_from_real_frame": true,
-          "cold_read_ms": 209.5,
+          "cold_read_ms": 215.1,
           "warm_read": {
             "n": 15,
-            "median_ms": 2.26,
-            "p95_ms": 4.46,
-            "worst_ms": 4.46
+            "median_ms": 2.45,
+            "p95_ms": 4.49,
+            "worst_ms": 4.49
           },
           "locates_over_run": 1,
           "first_frame": {
@@ -143,12 +128,12 @@
             982
           ],
           "derived_from_real_frame": true,
-          "cold_read_ms": 203.3,
+          "cold_read_ms": 224.5,
           "warm_read": {
             "n": 15,
-            "median_ms": 2.37,
-            "p95_ms": 4.66,
-            "worst_ms": 4.66
+            "median_ms": 2.65,
+            "p95_ms": 5.1,
+            "worst_ms": 5.1
           },
           "locates_over_run": 1,
           "first_frame": {
@@ -197,12 +182,12 @@
             1228
           ],
           "derived_from_real_frame": false,
-          "cold_read_ms": 215.2,
+          "cold_read_ms": 242.5,
           "warm_read": {
             "n": 15,
-            "median_ms": 5.44,
-            "p95_ms": 11.76,
-            "worst_ms": 11.76
+            "median_ms": 6.17,
+            "p95_ms": 13.25,
+            "worst_ms": 13.25
           },
           "locates_over_run": 1,
           "first_frame": {
@@ -251,12 +236,12 @@
             1535
           ],
           "derived_from_real_frame": true,
-          "cold_read_ms": 227.0,
+          "cold_read_ms": 238.3,
           "warm_read": {
             "n": 15,
-            "median_ms": 5.7,
-            "p95_ms": 7.45,
-            "worst_ms": 7.45
+            "median_ms": 8.27,
+            "p95_ms": 9.25,
+            "worst_ms": 9.25
           },
           "locates_over_run": 1,
           "first_frame": {
@@ -305,12 +290,12 @@
             1842
           ],
           "derived_from_real_frame": true,
-          "cold_read_ms": 229.7,
+          "cold_read_ms": 256.6,
           "warm_read": {
             "n": 15,
-            "median_ms": 6.54,
-            "p95_ms": 10.44,
-            "worst_ms": 10.44
+            "median_ms": 7.95,
+            "p95_ms": 12.4,
+            "worst_ms": 12.4
           },
           "locates_over_run": 1,
           "first_frame": {
@@ -368,11 +353,11 @@
       "top3_differs_from_full_enumeration": 0,
       "solve": {
         "n": 40,
-        "median_ms": 10.03,
-        "p95_ms": 63.32,
-        "worst_ms": 65.14
+        "median_ms": 10.59,
+        "p95_ms": 65.08,
+        "worst_ms": 65.84
       },
-      "graph_build_s": 0.41,
+      "graph_build_s": 0.46,
       "scoring_vs_game": "not measured: needs the game's own score before and after a play"
     },
     {
@@ -387,7 +372,7 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 7,
-          "read_ms": 4.9,
+          "read_ms": 4.4,
           "derived_from_real_frame": true
         },
         {
@@ -397,7 +382,7 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 6,
           "values_correct": 7,
-          "read_ms": 4.4,
+          "read_ms": 4.0,
           "derived_from_real_frame": true
         },
         {
@@ -407,7 +392,7 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 6,
-          "read_ms": 4.9,
+          "read_ms": 5.3,
           "derived_from_real_frame": true
         },
         {
@@ -417,7 +402,7 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 7,
-          "read_ms": 5.4,
+          "read_ms": 5.6,
           "derived_from_real_frame": false
         }
       ]
@@ -434,7 +419,7 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 7,
-          "read_ms": 4.0,
+          "read_ms": 4.5,
           "derived_from_real_frame": true
         },
         {
@@ -444,7 +429,7 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 7,
-          "read_ms": 4.1,
+          "read_ms": 4.4,
           "derived_from_real_frame": true
         },
         {
@@ -454,7 +439,7 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 7,
-          "read_ms": 5.0,
+          "read_ms": 4.9,
           "derived_from_real_frame": true
         },
         {
@@ -464,7 +449,7 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 7,
-          "read_ms": 5.6,
+          "read_ms": 5.7,
           "derived_from_real_frame": false
         }
       ]
@@ -481,7 +466,7 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 6,
           "values_correct": 7,
-          "read_ms": 3.9,
+          "read_ms": 4.5,
           "derived_from_real_frame": true
         },
         {
@@ -501,7 +486,7 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 6,
           "values_correct": 7,
-          "read_ms": 4.9,
+          "read_ms": 6.5,
           "derived_from_real_frame": true
         },
         {
@@ -511,7 +496,7 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 6,
           "values_correct": 7,
-          "read_ms": 5.6,
+          "read_ms": 6.0,
           "derived_from_real_frame": false
         }
       ]
@@ -528,7 +513,7 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 6,
-          "read_ms": 3.8,
+          "read_ms": 4.4,
           "derived_from_real_frame": true
         },
         {
@@ -538,7 +523,7 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 6,
-          "read_ms": 4.3,
+          "read_ms": 4.5,
           "derived_from_real_frame": true
         },
         {
@@ -548,7 +533,7 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 6,
           "values_correct": 7,
-          "read_ms": 5.0,
+          "read_ms": 5.4,
           "derived_from_real_frame": true
         },
         {
@@ -558,7 +543,7 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 7,
-          "read_ms": 5.7,
+          "read_ms": 6.1,
           "derived_from_real_frame": false
         }
       ]
@@ -575,7 +560,7 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 6,
-          "read_ms": 4.0,
+          "read_ms": 4.2,
           "derived_from_real_frame": true
         },
         {
@@ -585,7 +570,7 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 6,
-          "read_ms": 4.2,
+          "read_ms": 4.4,
           "derived_from_real_frame": true
         },
         {
@@ -595,7 +580,7 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 6,
-          "read_ms": 4.7,
+          "read_ms": 5.0,
           "derived_from_real_frame": true
         },
         {
@@ -605,7 +590,7 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 7,
-          "read_ms": 5.6,
+          "read_ms": 6.5,
           "derived_from_real_frame": false
         }
       ]
@@ -622,7 +607,7 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 6,
-          "read_ms": 4.0,
+          "read_ms": 4.2,
           "derived_from_real_frame": true
         },
         {
@@ -632,7 +617,7 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 6,
-          "read_ms": 4.3,
+          "read_ms": 5.3,
           "derived_from_real_frame": true
         },
         {
@@ -642,7 +627,7 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 6,
-          "read_ms": 4.9,
+          "read_ms": 5.1,
           "derived_from_real_frame": true
         },
         {
@@ -652,7 +637,7 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 7,
-          "read_ms": 5.7,
+          "read_ms": 5.9,
           "derived_from_real_frame": false
         }
       ]

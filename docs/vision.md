@@ -182,39 +182,46 @@ recalibrate.
 
 ## Measured accuracy
 
-`uv run python benchmarks/bench_vision.py --scenes 60` on synthetic boards (Apple M5 Pro).
-Each theme is calibrated on three of its own screens and read on 60 others at the same size.
-`ember` is the held-out theme: no threshold or rule was tuned while looking at its results.
+`uv run python benchmarks/bench_vision.py --scenes 60` on synthetic boards (Apple M5 Pro,
+December 28, 2026, `872e460`; raw JSON in `benchmarks/results/vision.json`). Each theme is
+calibrated on three of its own screens and read on 60 others at the same size. `ember` is the
+held-out theme: no threshold or rule was tuned while looking at its results.
 
 | Theme | Squares correct | Squares flagged | Silent errors | Rack exact | Rack flagged | Positions fully read |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| meadow | 100% | 0% | 0 | 96.2% | 3.8% | 75.0% |
+| meadow | 100% | 0% | 0 | 98.1% | 1.9% | 88.3% |
 | slate | 99.87% | 0.13% | 0 | 97.6% | 2.4% | 63.3% |
-| candy | 100% | 0% | 0 | 98.1% | 1.9% | 86.7% |
-| paper | 100% | 0% | 0 | 88.2% | 11.8% | 41.7% |
+| candy | 100% | 0% | 0 | 100% | 0% | 100% |
+| paper | 100% | 0% | 0 | 76.9% | 23.1% | 15.0% |
+| harbor | 100% | 0% | 0 | 89.4% | 10.6% | 50.0% |
+| mosaic | 100% | 0% | 0 | 97.6% | 2.4% | 85.0% |
+| apricot | 99.95% | 0.05% | 0 | 97.6% | 2.4% | 80.0% |
 | **ember (held out)** | **100%** | **0%** | **0** | **95.7%** | **4.3%** | **75.0%** |
 
-With eight calibration screens instead of three, rack flags fall to 0% for meadow, slate and
-candy, 4.1% for paper and 2.4% for ember, still with no silent errors.
+With eight calibration screens instead of three, rack flags fall to 0% for meadow, slate, candy
+and harbor, 1.9% for apricot, 2.4% for mosaic and ember, and 4.1% for paper, still with no silent
+errors.
 
 Rack tiles are matched first against templates taken from the rack itself. A letter only seen
-on the board can still be accepted on the rack, but only with a score of at least 0.90 and a
-lead of 0.08 over the next letter. On 175 rack tiles per theme, that rule accepted 81 to 100%
-of them and none wrongly.
+on the board can still be accepted on the rack, but only with a score of at least 0.92 and a
+lead of 0.04 over the next letter. Each theme has 167 such rack tiles. The rule accepted 89 to
+100% of them in six themes, 74% in harbor and 43% in paper, and none wrongly. The others are
+flagged, and one answer teaches the letter.
 
-- Each theme has 10,140 squares, and 60 positions with 380 to 420 rack tiles.
+- Each theme has 10,140 squares, and 60 positions with 416 rack tiles.
 - "Positions fully read" means the board and rack were read with nothing flagged. Every other
   position had at least one flagged rack tile and no silent error.
 - A second run per theme with tentative tiles on the board found no tentative tile read as
   played.
-- Reading a frame takes 22 to 25 ms (median), and calibrating takes under a second.
+- Reading a frame takes 16 to 23 ms (median), and calibrating takes under a second.
 
 Because there were no silent errors, no learned classifier was added.
 
 ### What these numbers do not show
 
-- The boards come from TileLens's own renderer. No real game was measured, and real games
-  add animations, shadows, textures and fonts this renderer does not draw.
+- The boards come from TileLens's own renderer. Real games add animations, shadows, textures
+  and fonts this renderer does not draw. The few frames from a real game are in
+  [performance](performance.md).
 - Calibration and test screens share a theme and cell size. When the board is resized
   afterwards, roughly 3 to 20% of squares get flagged, plus a few silent O/G swaps at 0.85x.
   For that reason a size change now holds results until you recalibrate.

@@ -11,14 +11,14 @@
 
 > A side project for experimenting with computer vision and word search, not for competitive or ranked play (assistance tools can get accounts banned). It never clicks or places anything, and is not affiliated with any game or company.
 
-On a captured test window, the panel updated a median **572 ms** after the board settled (p95 619 ms over 20 changes). That includes three stable frames, recognition and search. [Timing method](docs/performance.md)
+On a captured test window, the panel updated a median **255 ms** after the board settled (p95 279 ms, worst 383 ms, 20 changes, measured December 28, 2026 at `872e460`). That includes three stable frames, recognition and search. [Timing method](docs/performance.md)
 
 ## Highlights
 
 - **Fast exact search.** DAWG-based move generator finds every legal placement: **1.98 ms median** on mid-game 13x13 boards with a 204k-word list. Checked against an independent brute-force solver on 400 seeded positions per test run (5,000+ more in the slow suite).
-- **Vision that knows what it doesn't know.** 99.9-100% of squares read correctly on synthetic boards across five themes (one held out from all tuning), **zero silent errors**; uncertain tiles are flagged, never guessed. On real Discord captures: 14/14 letters and values at 100%, 75% and 50% scale, with no calibration (small sample, see [limits](docs/limits.md)).
-- **Real-time pipeline.** 10 Hz capture, change detection so unchanged frames cost 22-40 ms, a separate search process, and stale results never shown.
-- **Engineered like a product.** Strict lint and format checks, 587 test functions including GUI and randomized suites, CI on macOS and Ubuntu, reproducible `uv` lockfile, benchmarks with raw JSON committed.
+- **Recognition.** On six Letter League rack captures, the top letter was correct for **42/42 tiles** at native size and at 80%, 65% and 50%. Printed values were correct for 42/42 at native size and 39/42 at each smaller size. 12 of the 42 tiles repeat an earlier tile of the same game. On synthetic boards in eight themes there were no silent errors: what the reader doubts, it flags.
+- **Live updates.** The app looks at the screen 10 times a second during play, skips recognition on unchanged frames and checks the latest capture before it shows a result.
+- **Engineered like a product.** Strict lint and format checks, 620 test functions including GUI and randomized suites, CI on macOS and Ubuntu, reproducible `uv` lockfile, benchmarks with raw JSON committed.
 - **Private.** No network requests, telemetry, accounts or cloud models. Frames stay in memory.
 
 **Stack:** Python · OpenCV · NumPy · PySide6 · PyObjC/Quartz · DAWG · multiprocessing · uv · pytest · ruff · GitHub Actions
@@ -109,19 +109,21 @@ On a 13x13 board with a 204k-word list:
 
 ### Recognition
 
-On synthetic boards across five themes, including one held out from all tuning:
+On synthetic boards across eight themes, including one held out from all tuning:
 
 - 99.9–100% of squares are read correctly, and there were zero silent errors.
-- 88–98% of rack tiles are read without help. The rest are flagged, never guessed.
+- 89–100% of rack tiles are read without help in seven themes, and 77% in `paper`, which has thin letters. The rest are flagged, never guessed.
 
-On six manually labelled Letter League rack crops, the reader ranked all 42 letters correctly at native resolution and marked one uncertain. Four racks came from a single game, so these results say little about other fonts or themes. The smaller sizes reuse the same frames.
+On six manually labelled Letter League rack crops, the reader ranked all 42 letters correctly at native resolution and marked one uncertain. Four racks came from one game. Of the 42 tiles, 12 repeat an earlier tile in the same slot of that game, leaving 30 distinct examples. The smaller sizes reuse the same frames.
 
 | Capture size | Top letter correct | Point value correct |
 | --- | ---: | ---: |
 | Native | 42 / 42 | 42 / 42 |
 | 80%, 65% and 50% (each) | 42 / 42 | 39 / 42 |
 
-[Search rerun](benchmarks/results/solver-2026-12-27.json) · [Recognition replay](benchmarks/results/real-replay.json)
+On the one labelled Letter League board, all 18 tiles, one of them a blank, were correct at every size from 50% to 150%.
+
+[Search rerun](benchmarks/results/solver-2026-12-27.json) · [Recognition replay](benchmarks/results/real-replay.json) · [Synthetic boards](benchmarks/results/vision.json)
 
 Settled-position timings and methodology: [docs/performance.md](docs/performance.md).
 
