@@ -51,9 +51,9 @@ uv run python benchmarks/bench_live.py --seconds 900 --label letter-league-game
 Starts the app with `TILELENS_TRACE`, samples CPU and resident memory of the process tree every
 second and analyzes the trace. An episode starts at the first captured frame that shows a
 change after a quiet period and ends when the overlay or panel was painted with the result
-published for it. The game changes slightly before the first frame that shows it, so these
-latencies are lower bounds by up to one capture interval (100 ms at the default 10 Hz). Episodes
-without a result are listed.
+published for it. The game changes before the first frame that shows it. After two quiet
+seconds TileLens looks four times a second, so these latencies are lower bounds by up to 250 ms.
+Episodes without a result are listed.
 
 With Discord open and no game on screen the loop is idle, and the report says so; that run
 measures idle cost, not gameplay.
