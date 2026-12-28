@@ -12,7 +12,9 @@ ground-truth labels.
   marker on each start square.
 - Tiles in three states: committed, tentative (placed but not submitted, drawn with a
   colored outline) and recently played (a highlight fill).
-- Blanks: the substituted letter is drawn in a different color, with no point value.
+- Blanks: the substituted letter is drawn in a different color, with no point value. In
+  `mosaic` and `apricot` it has the color of every other letter, and only a purple 0 in the
+  corner tells it apart.
 - Point-value marks, which can be turned off per theme. The rack may contain blanks and
   empty slots.
 - A floating tile being dragged, partially faded tiles for animations, and any cell size
@@ -26,6 +28,7 @@ ground-truth labels.
 | slate | sans, bold | dark |
 | candy | uni | rounded tiles |
 | paper | sans, light | dark tiles on white, no premium labels, no point values |
+| harbor | sans, heavy | white letters and values on dark teal tiles, values in the top corner |
 | ember | italic | **held out**: never used to tune the recognizer |
 | mosaic | sans, heavy | tiles take their square's color, labels and values in the top corners |
 | apricot | sans, black | cream board filling the window, white tiles that take premium colors, orange rack tiles with white letters, unsubmitted tiles in the rack color; used by the zoomed-view tests |

@@ -22,7 +22,9 @@ From that, TileLens learns:
   point-value mark and fragments at the tile edge are dropped, and the result is normalized to
   a 24x24 binary-shape template. Rack tiles are resampled to the board's cell resolution first,
   so rack and board glyphs pass through the same pipeline.
-- **Blank style.** It learns the ink color of blanks and whether normal tiles carry a value mark.
+- **Blank style.** It learns the ink color of blanks, whether normal tiles carry a value mark,
+  and the color of a normal value. A calibration saved before December 27, 2026 has no value
+  color. If the game draws a 0 in a color of its own on blanks, calibrate it again.
 - **Empty-square labels.** It learns the labels printed on premium squares, so a label is not
   mistaken for a tile.
 
@@ -139,8 +141,8 @@ flagged. What raised accuracy without wrong reads:
 
 - Matching board glyphs against rack or chart shapes needs a score of 0.92 and a lead of 0.04;
   board shapes kept from confirmed positions are then matched like for like.
-- A blank is told apart by its value mark: a normal value is drawn in the letter's color, so
-  its pixels lie between the letter and tile colors; a blank's mark does not.
+- A blank is told apart by its value mark: a normal value is gray or drawn in the letter's
+  color, so its pixels lie between that and the tile's color; a blank's mark does not.
 - Tile background colors are learned. Played tiles can be white, take their square's color,
   or be highlighted (the last word played). A background shared in one frame by three or more
   squares that each show a point value and a clearly matching letter is learned on the spot;
@@ -149,7 +151,8 @@ flagged. What raised accuracy without wrong reads:
 - A square is partly covered, and not read, when a corner differs from the rest of it, two
   corners differ from each other, or a band along one side has another color (a panel edge
   cutting a letter in half).
-- A blank is also recognized by a letter drawn in a color of its own instead of dark ink.
+- A blank is also recognized by a letter drawn in a color of its own instead of black or
+  white.
 - Labels are only learned from squares showing their own color.
 
 ## Reading a frame
@@ -159,13 +162,17 @@ For each square, color and glyph evidence are combined:
 - An empty-looking color with no glyph, or with the square's known label, is read as empty.
 - A glyph that is not that label is a tile. The tile's background color decides whether it is
   committed, highlighted or unknown, and the glyph is matched against every template by
-  correlation.
+  correlation. A tile that is nearer to the rack's color than to the color of played tiles is
+  unknown: it is on the board but not submitted.
 - A letter is accepted only when its best score is at least 0.8 and clearly ahead of the
   runner-up. If some letters have no template yet, the bar rises to 0.95 so an unseen letter
   is not read as a lookalike.
-- The blank decision combines the missing value mark with the ink color. If those cues
-  disagree, or a blank style was never seen, the square is flagged rather than treated as a
-  normal letter.
+- The blank decision combines three cues: a missing value mark, the color of the letter, and
+  the color of the value mark. Small digits mix with the tile's color, so a normal mark lies on
+  the line between the tile's color and the color of normal values or of the letter. A mark well
+  off that line is a blank, also when its letter looks like every other letter. If the cues
+  disagree, a mark is only a little off, or a blank style was never seen, the square is flagged
+  rather than treated as a normal letter.
 
 Anything uncertain goes to the correction grid: a tile in an unknown color, an unclear letter,
 a possible blank, a square that matches nothing, or more copies of a letter than the set
