@@ -143,13 +143,17 @@ def settle(reading: Reading, lexicon: Lexicon) -> LexResult:
             continue
         for (r, c), letter in winner.items():
             cell = reading.cells[r][c]
-            if cell.letter != letter or cell.uncertain:
+            # A valid word settles the letter but cannot establish the tile's value.
+            possible_blank = cell.blank and cell.uncertain
+            if possible_blank:
+                result.unresolved.append((r, c))
+            if cell.letter != letter or (cell.uncertain and not possible_blank):
                 result.changed.append((r, c, cell.letter or "", letter))
                 reading.cells[r][c] = replace(
                     cell,
                     letter=letter,
-                    uncertain=False,
-                    reason="",
+                    uncertain=possible_blank,
+                    reason=cell.reason if possible_blank else "",
                     state=cell.state if cell.state in (COMMITTED, RECENT) else COMMITTED,
                 )
     return result

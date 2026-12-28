@@ -74,3 +74,14 @@ def test_tile_beside_unseen_square_is_kept():
 
     r = reading(["WEB..", ".....", "...#X"])
     assert drop_isolated(r) == []
+
+
+def test_word_cannot_settle_a_possible_blank():
+    for guess in ("O", "S"):
+        r = reading(["JOB", "..."])
+        r.cells[0][1] = CellRead(guess, True, COMMITTED, True, "blank?", 0.5, (guess, "O"))
+        out = settle(r, LEX)
+        tile = r.cells[0][1]
+        assert tile.letter == "O" and tile.blank
+        assert tile.uncertain and tile.reason == "blank?"
+        assert out.unresolved == [(0, 1)]
