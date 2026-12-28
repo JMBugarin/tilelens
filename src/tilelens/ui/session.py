@@ -460,6 +460,7 @@ class LiveSession(QObject):
     def _tick(self) -> None:
         if self.controller is None:
             return
+        started = time.monotonic()
         self.controller.tick()
         self._sample_backdrop()
         self._check_values()
@@ -474,7 +475,9 @@ class LiveSession(QObject):
             self.refresh_overlay()
         if self.panel.isVisible() and snap.published_at is not None:
             self.panel.set_age(self.controller.clock() - snap.published_at)
-        self.timer.start(int(self.controller.interval() * 1000))
+        # Count capture and recognition toward the frame period, including on Retina.
+        remaining = self.controller.interval() - (time.monotonic() - started)
+        self.timer.start(max(1, round(remaining * 1000)))
 
     def adopt_values(self, learned: dict[str, int]) -> None:
         """Use tile values read from the game itself: save them beside the profile and
