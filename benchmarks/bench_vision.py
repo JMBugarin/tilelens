@@ -78,6 +78,7 @@ COUNTS = (
     "tiles_doubted_by_the_reader",
     "tiles_asked_about",
     "tiles_wrong_without_a_question",
+    "tiles_shown_as_empty_squares",
     "blanks",
     "blanks_doubted_by_the_reader",
     "blanks_asked_about",
@@ -125,9 +126,9 @@ def run_views(theme: str, views: int) -> dict:
         asked = {where for kind, where, *_ in shown.unsure if kind == "cell"}
         for r, row in enumerate(labels["board"]):
             for c, tile in enumerate(row):
-                now = None if shown.board.is_unknown(r, c) else shown.board.cells[r][c]
+                now = "unknown" if shown.board.is_unknown(r, c) else shown.board.cells[r][c]
                 if tile is None:
-                    n["empty_squares_shown_as_tiles"] += now is not None
+                    n["empty_squares_shown_as_tiles"] += now not in (None, "unknown")
                     continue
                 read = first.cells[r][c]
                 if read.state == UNSEEN:
@@ -136,9 +137,10 @@ def run_views(theme: str, views: int) -> dict:
                     n[kind] += 1
                     n[f"{kind}_doubted_by_the_reader"] += read.uncertain
                     n[f"{kind}_asked_about"] += (r, c) in asked
-                if now is not None:
+                if now != "unknown":
                     n["tiles_wrong_without_a_question"] += now != (tile["letter"], tile["blank"])
-                    n["blanks_shown_as_normal_tiles"] += tile["blank"] and not now[1]
+                    n["tiles_shown_as_empty_squares"] += now is None
+                    n["blanks_shown_as_normal_tiles"] += tile["blank"] and not (now and now[1])
     return n
 
 
