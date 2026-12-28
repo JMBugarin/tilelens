@@ -3,7 +3,8 @@
     uv run python benchmarks/bench_live.py --seconds 300 --label discord-idle
     uv run python benchmarks/bench_live.py --seconds 900 --label letter-league-game
 
-TileLens is started as a child process with TILELENS_TRACE set. Every second the process tree's
+TileLens is started as a child process with TILELENS_TRACE set, on a copy of the app's data
+folder, so a run changes neither the settings nor the calibration. Every second the process tree's
 CPU and resident memory are sampled with `ps`. At the end the trace is analyzed
 (analyze_trace.py) and everything is written to benchmarks/results/live-<label>.json.
 
@@ -18,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 import statistics
 import subprocess
 import sys
@@ -29,7 +31,21 @@ sys.path.insert(0, str(Path(__file__).parent))
 from analyze_trace import load, summarize
 from bench_solver import hardware
 
+from tilelens.paths import data_dir
+
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def copy_home(target: Path) -> None:
+    source = data_dir()
+    if not source.is_dir():
+        return
+    skip = shutil.ignore_patterns("debug_dumps", "events.log")
+    shutil.copytree(source, target, dirs_exist_ok=True, ignore=skip)
+    settings = target / "settings.json"
+    if settings.is_file():
+        # the settings name the calibration and the profile by their full path
+        settings.write_text(settings.read_text().replace(str(source), str(target)))
 
 
 def sample(pid: int) -> tuple[float, float] | None:
@@ -57,9 +73,15 @@ def main() -> None:
     ap.add_argument("--out", type=Path)
     args = ap.parse_args()
 
+    with tempfile.TemporaryDirectory(prefix="tilelens-live-") as home:
+        copy_home(Path(home))
+        measure(args, Path(home))
+
+
+def measure(args: argparse.Namespace, home: Path) -> None:
     trace = Path(tempfile.gettempdir()) / f"tilelens-trace-{os.getpid()}.jsonl"
     trace.unlink(missing_ok=True)
-    env = dict(os.environ, TILELENS_TRACE=str(trace))
+    env = dict(os.environ, TILELENS_TRACE=str(trace), TILELENS_HOME=str(home))
     proc = subprocess.Popen(
         [sys.executable, "-c", "from tilelens.app import main; main()"],
         cwd=ROOT,
