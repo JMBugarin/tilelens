@@ -1,5 +1,6 @@
 import hashlib
 import json
+from collections import Counter
 from pathlib import Path
 
 import cv2
@@ -7,6 +8,7 @@ import numpy as np
 import pytest
 
 from tilelens.rules.profile import demo_profile
+from tilelens.synth.game import FakeGame
 from tilelens.synth.render import COMMITTED, RECENT, TENTATIVE, Scene, layout, render
 from tilelens.synth.scenes import random_scene, write_fixtures
 from tilelens.synth.themes import DEV_THEMES, HELD_OUT_THEMES, THEMES
@@ -148,3 +150,14 @@ def test_committed_fixtures_regenerate(png):
     stored = cv2.imread(str(png))
     assert stored.shape == img.shape
     assert np.abs(stored.astype(int) - img.astype(int)).mean() < 2.0
+
+
+def test_the_fake_game_puts_a_tile_back_that_misses_the_board():
+    game = FakeGame(seed=5, opening_turns=0)
+    game.rack = list("CATSEE?")
+    x, y, w, h = game.geometry.rack_slots[2]
+    game.press(x + 5, y + 5)
+    game.carry(3, 3)
+    assert game.rack[2] is None and game.position()[1] == Counter("CATSEE?")
+    game.release(3, 3)
+    assert game.rack == list("CATSEE?") and not game.tentative
