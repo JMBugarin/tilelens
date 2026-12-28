@@ -308,8 +308,9 @@ def main() -> None:
             report["cases"].append(run_moves(case, args.racks, args.seed))
         else:
             report["cases"].append(run_rack(case, args.scales))
-    args.out.write_text(json.dumps(report, indent=2))
-    print(json.dumps(report, indent=2))
+    text = json.dumps(report, indent=2)
+    args.out.write_text(text + "\n")
+    print(text)
 
 
 if __name__ == "__main__":
