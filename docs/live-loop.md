@@ -10,8 +10,8 @@ older position is never shown.
 | Reading | The board changed and is being re-read, or it has not stopped changing yet. "Waiting for board" means tiles are placed but not submitted, or a tile is being dragged. "Aligning" means the board moved (zoom, pan, resize) and is being found again. |
 | Solving | The position is stable and confirmed; the search runs in the worker process. |
 | Ready | The cards show the top placements for exactly the position on screen. A **banner** under the cards says when a tile is unsure or a letter was settled by the word list; the cards stay live. |
-| Holding | You clicked a card (or chose it with Ctrl+Shift+1, 2 or 3). The suggestion and its ghost tiles stay frozen while you place your tiles, and tracking resumes by itself when the rack refills. |
-| Check tiles | Only for what cannot be worked around: a board size change, a rack tile with no readable letter, more copies of a letter than the set holds. The check dialog lists the squares that need an answer. |
+| Holding | You clicked a card (or chose it with Ctrl+Shift+1, 2 or 3). The suggestion and its ghost tiles stay frozen while you place your tiles. Tracking resumes by itself when the view shows another position, for example after the rack refills. |
+| Check tiles | Only for what cannot be worked around: a board size change, a rack tile with no readable letter, more copies of a letter than the set holds. The check dialog lists the squares that need an answer. The answers count only for the position that the dialog shows: if the position changed while it was open, nothing is applied. |
 | Paused | Capturing is stopped and the search is cancelled. |
 | Game not visible | Capture failed (often a missing permission) or the board is not in view. |
 
@@ -23,12 +23,16 @@ only thing that animates, and only while a read or search has no result to show.
 
 When a tile is unclear the loop works in this order before it asks anything:
 
-1. **Remembered tiles.** Played tiles never change, so a remembered square settles an unclear
-   read of the same square, and a confirmed rack tile settles a later unclear read of the same
-   glyph.
+1. **Remembered tiles.** Played tiles never change, so a remembered tile settles an unclear
+   read of its square if the shape there can be its letter. A confirmed rack tile settles a
+   later unclear read of the same glyph.
 2. **Word list.** Every run of two or more tiles is a word. For unclear squares (and weakly
-   read letters inside a word that is not in the list) the next-best letters are tried until
-   all words through the square are valid. A letter settled this way is reported in a notice.
+   read letters inside a word that is not in the list) the next-best letters are tried. A letter
+   is settled if it is the only one that makes all words through the square valid. If another
+   candidate does so too, the tile stays unclear, unless its shape matches the letter well.
+   If only the blank is in doubt, a well-read letter stays as it is.
+   A letter settled this way is reported in a notice. It is not remembered: the next look
+   decides again.
 3. **Neighbors.** A tile always joins the others, so a lone unclear square with no tile beside
    it is part of the game's interface and is ignored without asking.
 4. **Walls and questions.** What is still unclear after about 0.6 s (so animations and hover
@@ -37,17 +41,29 @@ When a tile is unclear the loop works in this order before it asks anything:
    without an unclear rack tile do not wait for the 0.6 s. The panel shows the best candidates
    as letter buttons, a small letter for a blank, and the overlay rings that tile in amber; the
    compact panel shows an amber dot. One tap teaches the tile, and the next look at the same
-   picture uses it. Nothing is asked while a play is held.
+   picture uses it. Nothing is asked while a play is held. A question belongs to the position on
+   show. When that position goes, the question goes with it, and the loop asks again if the
+   tile is still unclear.
 
 ## Holding a suggestion
 
 Clicking a card selects it and holds it (`LiveController.hold_move`). While held, the loop only
-follows the board's position so the ghost tiles stay aligned; it does not recompute. It lets go
-only when all of these hold: the rack was seen short for three frames (tiles were placed), it is
-full again, and at least one tile is not in the rack that was held, for three frames in a row.
-Things that do not release it: a shuffle, a flicker or misread of one tile, a hand or dragged
-tile hiding the board (the last alignment is kept for four seconds), taking tiles back, or a
-newly learned tile value. Clicking the held card again, Rescan or Pause also releases it.
+follows the board's position so the ghost tiles stay aligned; it does not recompute.
+
+The hold ends when the view shows another position for three looks in a row. A picture that does
+not change counts as a new look each time. These things show another position:
+
+- The rack is full and has a new letter. If the rack was never seen short, it must have two new
+  letters, because one can be a misread.
+- A tile left the board or changed, or the board has a new tile that you did not place.
+- Something that is hard to read does not fit the held position: an unclear new tile on the
+  board, an unclear rack tile that cannot be the old one, or a new tile while your own tiles are
+  out of the rack. This must stay for 5 seconds.
+
+These things do not end it: a shuffle, a flicker or misread of one tile, a hand or dragged tile
+that hides the board, tiles that you take back, or a newly learned tile value. If the board stays
+hidden for more than four seconds, the ghost tiles go and the hold stays. Clicking the held card
+again, Rescan or Pause also releases it.
 
 Every start and release is written, with its reason, to `events.log` in the data folder
 (`~/Library/Application Support/tilelens/` on macOS), so an unexpected release can be traced.
@@ -62,8 +78,14 @@ Every start and release is written, with its reason, to `events.log` in the data
    never written to disk.
 2. **Change check.** A cheap pixel diff runs over the board and rack only. The timer, chat and
    anything else outside them never matter, and masked rectangles inside them are ignored
-   too. The diff is taken from the last frame that counted as changed, so the small steps of a
-   slow fade add up. If nothing changed and the state has settled, nothing else happens.
+   too. The watched area is set again for a frame of another size, for example after you select
+   another region or change the resolution of the display. The diff is taken from the last frame
+   that counted as changed, so the small steps of a slow fade add up. If nothing changed and the
+   state has settled, nothing else happens, with two exceptions for a board that TileLens finds
+   itself. Where a window or panel lies over the board, or was a moment ago, a changed square is
+   read only when its new picture stays for a second look, so the loop looks once more. And 0.8
+   seconds after the last change it looks again, because the edges of a growing board are
+   measured only every 0.7 seconds.
 3. **Read.** The recognizer reads the board and rack. If what it reads differs from the
    position currently shown, the preview is cleared on that same frame. While a position
    settles, the calibrated reader does not read a frame again that is equal in every pixel to
@@ -75,18 +97,25 @@ Every start and release is written, with its reason, to `events.log` in the data
    frames of a new position, so they seldom start a search.
 5. **Decision.**
    - Tentative tiles (a learned tentative color, or an unknown tile color while the rack has
-     shrunk) show "Waiting for board".
+     shrunk) show "Waiting for board". The loop does not search the board without them, also if
+     one of them is unclear, or if the player says in the check dialog that a tile is not
+     submitted.
    - A rack with fewer tiles than the confirmed one also shows "Waiting for board" if nothing
      else changed. When the missing tiles are on the board, the loop waits until they are
-     submitted or taken back. When they are not there, they are in the player's hand; after 5
-     seconds the loop accepts the short rack. Unclear rack tiles count too.
+     submitted or taken back. When they are not there, or one of them lies over a played tile,
+     they are in the player's hand; after 5 seconds the loop accepts the short rack. Unclear rack
+     tiles count too.
+   - A new tile on the board counts as a missing one only if it shows a letter that left the
+     rack. A blank or an unclear tile, on the board or in the rack, can be any letter. A new tile
+     that does not match is someone else's move, so the old plays go on that same frame.
    - When the bag is empty, the rack stays short after a submit. The position then moves on if
      the new tiles, and no others, have the highlight of the last move.
    - Anything uncertain is worked around as described above; only what cannot be goes to
      Check tiles.
    - Otherwise the position is confirmed.
-6. **Identify.** The position ID is a hash of the board letters and blank flags, the rack
-   multiset, the profile fingerprint and the word-list version. Complete results are cached by
+6. **Identify.** The position ID is a hash of the board letters and blank flags, the printed
+   numbers that change a score, the board's edges, the rack multiset, the letter values, the
+   profile fingerprint and the word-list version. Complete results are cached by
    that ID, so recalling tiles or shuffling the rack shows the cached result again without a
    new search.
 7. **Search.**
@@ -101,14 +130,17 @@ Every start and release is written, with its reason, to `events.log` in the data
 With a profile that has an `[appearance]` section and an automatic calibration, the board is
 found by color on every frame where it moved. No region is used: the whole display that shows
 the board is captured (calibration tries each display and keeps the one where the board is
-found), and the rack is looked for across the lower part of it. The change check then covers the whole capture.
+found), and the rack is looked for across the lower part of it. If the board is on no display,
+TileLens stays on the display that it used. The change check then covers the whole capture.
 
 - **Squares out of view** are remembered from earlier views and kept while nothing can have
   changed where you cannot see:
   - after your own move (the rack changed), the others move next, possibly out of view, so
     remembered squares are dropped;
   - a change in view that you did not make starts a new record, and panning or zooming fills
-    it in.
+    it in;
+  - an unclear new tile is such a change too. Its square stays a wall, also when it was empty
+    the last time.
 - **Coverage** is shown with every result. The overlay's brackets flash when the board is
   found and stay only while the view is partial:
   - *whole board in view*: nothing to say; the brackets fade out.
@@ -128,9 +160,49 @@ found), and the rack is looked for across the lower part of it. The change check
   only those, the search runs again in the background and the old result stays until the new
   one is ready.
 - **Remembered tiles** settle a read of the same square when it is unclear, or when it is a
-  lookalike whose runner-up candidates include the remembered letter (G read as O after a
-  zoom). The glyph is then learned as the remembered letter at the new zoom. Tiles removed
-  from the board mean a new game: memory and square-level corrections are cleared.
+  lookalike at another zoom (G read as O). The remembered letter must then be one of the
+  candidates, and the look that remembered it must have matched it better. At the same zoom a
+  clear other letter is another tile. A clear lookalike can also belong to another game. It
+  counts as unclear, unless more tiles in view look as before than differ. Then the word list
+  decides, or the panel asks which of the two letters it is.
+- **Printed numbers.** A played tile shows what it scored, and that number counts when the tile
+  is used again. From afar it is too small to read. When a zoom makes it readable, the scores
+  change, so the loop searches again and shows "Updating" until the new plays are there. This
+  search goes on while you place your tiles. A number that was read once stays with its tile
+  while it cannot be read, but not when the tile is in doubt. A number must fit the
+  value of its letter. When TileLens learns another value from the rack, it reads the numbers
+  again, and squares out of view are unknown until you show them.
+
+## Another game
+
+A played tile never leaves its square, and its letter and its number never change. The loop
+compares each look with the tiles that it knows, before those tiles settle anything. It takes the
+board for another one (a new game, or a play that was taken back) when three looks in a row show
+one of these:
+
+- A known tile's square is empty, or the tile there is not submitted.
+- A tile clearly shows another letter or another number. A tile that may be a blank counts too,
+  if its letter is clear.
+- At least as many tiles differ from the known ones as are the same. This also counts signs that
+  prove nothing alone:
+  - an unclear shape that cannot be the known letter
+  - a similar letter at another zoom
+  - the square of an unclear tile, if it is empty now or clearly shows a letter that the tile
+    could not be
+
+The loop then forgets the known tiles, the answers for squares, the numbers and the open question.
+It reads the same picture again without them. While a tile is out of the rack, a changed square
+can be under the player's hand, so it is no proof. An unclear shape proves nothing then, also if
+an opponent plays at the same time. A tile is out while the rack has fewer tiles than the fullest
+rack of this game.
+
+The board of Letter League repeats its pattern, so the tiles of the old game can put an empty new
+board in the wrong place. The [star on the start square](vision.md) shows this. The next look then
+finds the board without the old tiles.
+
+Answers and numbers also go when a confirmed look shows their square empty. Numbers can come from
+looks that were never confirmed, for example of a board that was in view for a moment. They go as
+soon as one of their tiles is gone.
 
 ## Guarantees and how they are tested
 
@@ -154,6 +226,28 @@ after every tick, and fails if a shown result's ID differs from the ID of what i
   rescan and capture-rate limits.
 - **Worker process:** submitting three positions back to back delivers only the newest.
 
+`tests/test_random_events.py` plays random games without pictures (`tests/livegame.py`). The
+events are plays by both sides, draws, exchanges, undos, lifted tiles, held cards, answers, zooms,
+unclear tiles, a covered board, pauses and new games. The games run with changing and with equal
+frames, and with both kinds of reader. For the calibrated reader, the board also changes its size,
+and the check dialog is open while the game goes on. After each game the view stays still until the
+loop must have settled. Then the player must see what a new loop shows that only saw the last view.
+The test permits only these differences:
+
+- An answer of the player that still applies, and a tile or number that was read clearly in
+  another view of the same board. After a play is taken back, the loop can have forgotten those
+  tiles and numbers.
+- An unclear tile that is taken for the known one, while nothing in view tells the games apart.
+- A question about a clear tile that can also be the known one, seen at another zoom.
+- The plays from before, while the player's tiles are out of the rack and on the board.
+- A held play, while the view fits its position.
+- A question that is asked again although it was answered, if a new loop would ask it too.
+- A position that the player checked, while the reader still warns about it.
+
+`tests/test_hold.py` has one test for each rule above, `tests/test_check_window.py` tests the
+check dialog, and `tests/test_real_board.py` tests the numbers and answers on a picture of the
+real game.
+
 `tests/test_tracking.py` covers memory rules, zooming in on a confirmed board (same result, no
 new search), a pan and zoom path during which the result never leaves Ready, a new tile in
 view clearing the result at once, a change while zoomed in (moves only on squares in view),
@@ -163,7 +257,19 @@ placement keeping the suggestion, and corrections that stick.
 
 - A game that draws tentative tiles exactly like played ones gives no color difference to
   detect. Such tiles are treated as played until the rack shrinks without a color change.
-- After the game window is resized, results are held with "Board size changed; recalibrate"
-  until you recalibrate. Recalibration starts from the last confirmed position.
+- With a calibration by hand, no result shows after the game window is resized. The panel says
+  "Board size changed; recalibrate" until you recalibrate or the window has its old size again.
+  Recalibration starts from the last confirmed position.
+- An unclear tile that can be the known one is taken for it. So is a clear lookalike at another
+  zoom, if more tiles in view look as before than differ. A blank and a normal tile with the same
+  letter are lookalikes too. If another game has such a tile on the same square, and nothing else
+  in view differs, the loop cannot tell the games apart.
+- An opponent can play the same letter that you hold in your hand. If the game does not
+  highlight the last move, the loop takes the new tile for yours. The old plays stay until your
+  tile is back in the rack.
+- A letter that looks like another letter from afar, without a doubt, ends a held play after 5
+  seconds.
+- With more than two players, someone can play out of view after the move that you saw. The panel
+  can then say "Partial view, tracking" although a square out of view changed.
 - The cursor is not part of macOS screen captures. If it ever is, hovering over a square for
   more than three frames could send that square to Check tiles.
