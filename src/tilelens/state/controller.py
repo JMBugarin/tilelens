@@ -814,9 +814,11 @@ class LiveController:
         return snap.status == Status.READY and snap.result is not None and snap.board is not None
 
     def _wait_for_submit(self) -> None:
-        """Tiles are being placed: keep the suggestion in view until they are submitted."""
-        self._cancel_search()
-        self._refining = None
+        """Tiles are being placed: keep the suggestion in view until they are submitted. A search
+        for that same position with better known numbers goes on."""
+        if self._refining is None or not self._showing():
+            self._refining = None
+            self._cancel_search()
         if self._showing():
             snap = self._snapshot
             self._set(
@@ -928,6 +930,7 @@ class LiveController:
         board, coverage = self.memory.update(board, rack, doubted)
         self.last_confirmed = (board, Counter(rack), order)
         self._confirmed_at = now
+        self._refining = None
         pid = position_id(board, rack, self.profile, self.lexicon_version)
         base = dict(pid=pid, board=board, rack=Counter(rack), confirmed_at=now, coverage=coverage)
         if pid in self.cache:
@@ -954,7 +957,6 @@ class LiveController:
                 **self._keep(snap),
             )
             return
-        self._refining = None
         self._set(Status.SOLVING, "Solving", **base)
 
     def _search(self, pid: str, board: Board, rack: Counter) -> None:
@@ -1025,13 +1027,13 @@ class LiveController:
             refining = self._refining
             if refining is not None and outcome.pid == refining[0]:
                 self._refining = None
-                if snap.status == Status.READY and snap.detail == "Updating":
+                if snap.status == Status.READY and snap.detail in ("Updating", WAITING):
                     if res is None:
                         self._set(Status.CHECK, f"Search failed: {outcome.error}", **refining[1])
                         continue
                     self._set(
                         Status.READY,
-                        "",
+                        WAITING if snap.detail == WAITING else "",
                         result=res,
                         published_at=now,
                         solve_ms=res.elapsed * 1000,

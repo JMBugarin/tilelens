@@ -591,6 +591,44 @@ def test_a_changed_number_ends_the_old_plays():
     assert [(m.tiles, m.score) for m in ctrl.snapshot.result.moves] == fresh_plays(rec)
 
 
+def slow_search(ctrl):
+    """The answers of the solver wait in the list until its poll returns them."""
+    late, poll = [], ctrl.solver.poll
+    ctrl.solver.poll = lambda: late.extend(poll()) or []
+    return late
+
+
+@pytest.mark.parametrize("taken_back", [False, True])
+def test_a_search_ends_after_the_player_placed_a_tile(taken_back):
+    """It counts if it is for the position before that tile, and not for an older one."""
+    rec, ctrl, tick = make("CATSO")
+    first, second = {(6, 6): "A", (6, 7): "T"}, {(6, 6): "A", (6, 7): "T", (6, 5): "C"}
+    rec.current = reading("CATSO", first)
+    tick(12)
+    plays = ctrl.snapshot.result
+    rec.current = reading("CATSO", second)
+    tick(12)
+    late = slow_search(ctrl)
+    rec.current = reading("CATSO", second)
+    rec.current.cells[6][5] = played("C", value=9)  # its number can be read now
+    tick(6)
+    assert ctrl.snapshot.detail == "Updating" and late
+    board = first if taken_back else second
+    if taken_back:
+        rec.current = reading("CATSO", first)
+        tick(12)
+        assert ctrl.snapshot.result is plays
+    rec.current = reading("CATS", {**board, (7, 7): "O"})
+    tick(3)
+    assert ctrl.snapshot.detail == WAITING and not ctrl.snapshot.board.stamps
+    ctrl.solver.poll = lambda: late
+    tick()
+    snap = ctrl.snapshot
+    assert snap.detail == WAITING and snap.rack == Counter("CATSO")
+    assert (snap.result is plays) == taken_back
+    assert snap.board.stamps == ({} if taken_back else {(6, 5): 9})
+
+
 def test_a_tile_that_covers_a_played_one_does_not_wait_forever():
     rec, ctrl, tick = make("CATSO")
     rec.current = reading("CATSO", board={(6, 6): "A", (6, 7): "T"})
