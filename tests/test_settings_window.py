@@ -15,6 +15,7 @@ from tilelens.platforms.base import Region  # noqa: E402
 from tilelens.state.controller import Snapshot, Status  # noqa: E402
 from tilelens.state.memory import Coverage  # noqa: E402
 from tilelens.synth.game import FakeGame  # noqa: E402
+from tilelens.ui import main_window  # noqa: E402
 from tilelens.ui.design import (  # noqa: E402
     DARK,
     reduce_motion,
@@ -34,6 +35,7 @@ from tilelens.ui.settings import (  # noqa: E402
     Settings,
     clean_offset,
 )
+from tilelens.vision.recognizer import CellRead, Reading  # noqa: E402
 
 WORDS = Path(__file__).resolve().parents[1] / "profiles" / "demo_words.txt"
 
@@ -527,3 +529,35 @@ def test_gallery_states_register():
     names = set(registry.REGISTRY)
     assert {"window/main-setup-manual", "window/main-ready", "settings/populated"} <= names
     assert {f"toast/{k}" for k in ("info", "success", "warning", "error")} <= names
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_the_check_window_says_why_nothing_was_applied(window, monkeypatch, moved):
+    """The live loop goes on while the window is open, so another position can be there by now."""
+    asked = Reading([[CellRead("A", state="committed", uncertain=True)]], [], None, True, 0.0)
+    snaps = [Snapshot(Status.CHECK, "1 square to check", reading=asked)]
+    calls = []
+
+    class Loop:
+        snapshot = property(lambda self: snaps[-1])
+
+        def apply_corrections(self, fixes, rack=None, asked=None):
+            calls.append((fixes, rack, asked))
+            return False
+
+    class Filled:
+        def __init__(self, reading):
+            self.reading, self.fixes, self.rack = reading, {(0, 0): None}, "CATS"
+
+        def exec(self):
+            if moved:
+                snaps.append(Snapshot(Status.READING, "Reading"))
+            return True
+
+    monkeypatch.setattr(main_window, "CorrectionDialog", Filled)
+    monkeypatch.setattr(window.session, "controller", Loop())
+    monkeypatch.setattr(window.session, "adapter", None)
+    window.open_corrections()
+    assert calls == [({(0, 0): None}, "CATS", asked)]
+    assert ("position changed" in window.banner.text()) == moved
+    assert ("still unclear" in window.banner.text()) != moved

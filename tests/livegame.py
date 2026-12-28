@@ -23,8 +23,10 @@ from tilelens.vision.grid import Grid
 from tilelens.vision.recognizer import (
     COMMITTED,
     RECENT,
+    SCALE_CHANGED,
     TENTATIVE,
     UNSEEN,
+    CellFix,
     CellRead,
     RackRead,
     Reading,
@@ -98,6 +100,7 @@ class View:
     far: bool = False
     window: tuple = (0, 0, H - 1, W - 1)
     hidden: bool = False
+    resized: bool = False
 
     def sees(self, square):
         r0, c0, r1, c1 = self.window
@@ -127,6 +130,8 @@ class Reader:
         self.locates = 0
         self.taught = set()
         self.numbers = set()  # the tiles whose printed number was read
+        self.most = None  # copies of a letter in the set; more of them need a check
+        self.says = None  # or the warnings that another reader gave
 
     def view(self, frame):
         return self.shots[int(frame[0, 0, 0]) * 256 + int(frame[0, 0, 1])]
@@ -150,6 +155,13 @@ class Reader:
                 cells[r][c] = CellRead("X", False, COMMITTED, True, "unclear", 0.5, ("X", "S"))
         for i, tile in enumerate(view.rack):
             out.rack.append(self.slot(view, i, tile))
+        if self.says is not None:
+            out.warnings = self.says
+        elif self.most is not None:
+            letters = Counter(c.letter for row in cells for c in row if c.letter)
+            letters += Counter(t.letter for t in out.rack if t.letter)
+            out.warnings = [f"too many {ch}" for ch, n in letters.items() if n > self.most]
+            out.warnings += [SCALE_CHANGED] * view.resized
         return out
 
     def cell(self, view, square, tile, submitted):
@@ -274,12 +286,17 @@ def shown(snap):
 
 
 class Game:
-    """Plays random events on a table and shows each one to a controller."""
+    """Plays random events on a table and shows each one to a controller. With checks, the reader
+    warns about some positions, so the player has to use the check window."""
 
-    def __init__(self, seed, follows, equal_frames=0.5):
+    def __init__(self, seed, follows, equal_frames=0.5, checks=False):
         self.rng = random.Random(seed)
         self.follows = follows
         self.equal_frames = equal_frames
+        self.checks = checks
+        self.resized = False
+        self.checking = None, None  # a reading that needs a check, and its view
+        self.checked = ()  # the position that the player checked, then and when it was applied
         self.log = []
         self.shots = []
         self.time = 100.0
@@ -303,6 +320,7 @@ class Game:
         self.far, self.window, self.hidden = False, View.window, False
         self.rack, self.last_play = self.deal(RACK), None
         self.reader = (ViewReader if follows else Reader)(self.shots)
+        self.reader.most = 3 if checks else None
         self.ctrl = self.controller(self.reader, self.rng.choice((0, 0, 1, 3)))
 
     def controller(self, reader, delay=0):
@@ -350,6 +368,7 @@ class Game:
             self.far,
             self.window,
             self.hidden,
+            self.resized,
         )
 
     def moves(self, rack):
@@ -383,6 +402,8 @@ class Game:
     def note(self, view):
         """What the loop may keep: tiles it showed rightly, and numbers it could read."""
         ctrl, snap = self.ctrl, self.ctrl.snapshot
+        if snap.reading is not self.checking[0]:
+            self.checking = snap.reading, view
         if not view.hidden and not ctrl.paused:
             now = {t.id for _, t, submitted in view.tiles if submitted}
             if self.on_board - now:
@@ -472,6 +493,8 @@ class Game:
         ]
         if self.follows:
             events.append((self.zoom, 4))
+        if self.checks:
+            events += [(self.check, 20), (self.resize, 3)]
         event = self.rng.choices([e for e, _ in events], [w for _, w in events])[0]
         self.log.append(event.__name__)
         event()
@@ -610,6 +633,33 @@ class Game:
                 self.lately.add(where)
         self.show()
 
+    def check(self):
+        """The player fills in the check window. The game can go on while it is open."""
+        asked, view = self.checking
+        if asked is None:
+            return
+        there = {sq: (t, submitted) for sq, t, submitted in view.tiles}
+        unclear = {sq: there.get(sq) for sq in asked.uncertain_cells}
+        rack = "".join(t.letter for t in view.rack)
+        for _ in range(self.rng.choice((0, 0, 1, 2))):
+            self.step()
+        if self.hand:  # it has to be free to type
+            self.recall()
+            self.show()
+        typed = {sq: x and CellFix(*face(x[0]), played=x[1]) for sq, x in unclear.items()}
+        if self.ctrl.apply_corrections(typed, rack=rack, asked=asked):
+            self.checked = like(view), like(self.view())
+            for sq, (tile, submitted) in ((sq, x) for sq, x in unclear.items() if x):
+                self.answered[tile.id] = self.epoch
+                if submitted:
+                    self.old[sq] = tile, None
+                    self.lately.add(sq)
+        self.show()
+
+    def resize(self):
+        self.resized = not self.resized
+        self.show()
+
     def blur(self):
         """A tile is hard to read for a moment."""
         tiles = [*self.rack, *self.board.values()]
@@ -699,6 +749,10 @@ class Game:
             return [*self.faults, "a hold ended"]
         if got == want or self.waits(view, got) or self.holds(view, got):
             return self.faults
+        if like(view) in self.checked:
+            sure = self.fresh_look(view, warned=False)
+            if got == {**sure, "notice": got["notice"]}:
+                return self.faults  # the player said that this position is right
         if got == self.fresh_look(view, lately=True):
             return self.faults  # the loop forgets the tiles when a play is taken back
         if got == self.fresh_look(view, known=False):
@@ -707,7 +761,7 @@ class Game:
         wrong = [f"{k}: shows {got[k]!r}, not {want[k]!r}" for k in got if got[k] != want[k]]
         return self.faults + wrong
 
-    def fresh_look(self, view, known=True, lately=False):
+    def fresh_look(self, view, known=True, lately=False, warned=True):
         """What a new controller shows for this view, with what the loop may know: the player's
         answers, and the tiles and numbers from other views of this board. An unclear tile that
         can be the known one can be taken for it, also if that one is another game's, as long as
@@ -715,6 +769,8 @@ class Game:
         snap = self.ctrl.snapshot
         board = snap.board or Board.empty_like(PROFILE)
         asks = {where for kind, where, *_ in snap.unsure if kind == "cell"}
+        if snap.reading is not None:
+            board, asks = snap.reading.placed(), set(snap.reading.uncertain_cells)
         old = self.old if known and not self.other_board(view) else {}
         old = {sq: x for sq, x in old.items() if sq in self.lately or not lately}
         tiles, numbers = [], {}
@@ -735,7 +791,7 @@ class Game:
             tiles.append((sq, tile, submitted))
         rack = tuple(replace(t, doubt="") if t.id in self.reader.taught else t for t in view.rack)
         view = replace(view, tiles=tuple(tiles), rack=rack)
-        return shown(self.watch(view, numbers))
+        return shown(self.watch(view, numbers, warned))
 
     def other_board(self, view):
         """A square that showed a tile clearly is empty now, or clearly shows another tile or
@@ -752,9 +808,12 @@ class Game:
                 return True
         return False
 
-    def watch(self, view, numbers=None):
+    def watch(self, view, numbers=None, warned=True):
         shots, frame, time = [view], self.frame, self.time
         reader = type(self.reader)(shots)
+        if self.checks:
+            # the reader warns about what it reads, before the loop puts a known tile there
+            reader.says = self.reader.read(frame).warnings if warned else []
         if self.follows:
             reader.stamps.update(numbers or {})
         self.frame = np.zeros((16, 16, 3), np.uint8)
@@ -813,6 +872,12 @@ class Game:
 
 def face(tile):
     return tile.letter, tile.blank
+
+
+def like(view):
+    """What the player checks: the board, the rack and the size."""
+    tiles = {sq: (face(t), submitted) for sq, t, submitted in view.tiles}
+    return tiles, sorted(t.letter for t in view.rack), view.resized
 
 
 def gone(cell, letter):

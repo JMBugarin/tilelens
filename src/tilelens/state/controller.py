@@ -68,6 +68,11 @@ def _answers(cell: CellRead) -> tuple[str, tuple[str, ...]]:
     return (out[0] if out else ""), out
 
 
+def _look(reading: Reading) -> tuple:
+    """All of a reading that decides what the player is shown and asked."""
+    return reading.signature(), reading.guesses()
+
+
 def _pair_up(some: list[set], others: list[set]) -> bool:
     """Each set of the first list can have a partner of its own that shares an item with it."""
     if not some:
@@ -217,7 +222,8 @@ class LiveController:
         self._publish(Snapshot(status, detail, **kw))
 
     def _publish(self, snap: Snapshot) -> None:
-        if snap != self._snapshot:
+        # the check window opens with the reading, so it has to be the last one
+        if snap != self._snapshot or snap.reading is not self._snapshot.reading:
             self._snapshot = snap
             if self.on_update:
                 self.on_update(snap)
@@ -1063,18 +1069,31 @@ class LiveController:
         board_fixes: dict[tuple[int, int], CellFix | tuple[str, bool] | None],
         rack: str | None = None,
         rack_fixes: dict[int, str] | None = None,
+        asked: Reading | None = None,
     ) -> bool:
-        """Apply the correction grid. Returns True when the position could be confirmed."""
+        """Apply the correction grid, which was filled in for the reading `asked`. Returns True
+        when the position could be confirmed. It cannot if the loop sees another one by now."""
         reading = self._check_reading
-        if reading is None or self._stable_frame is None:
+        if reading is None or self._snapshot.status != Status.CHECK:
+            return False
+        if asked is not None and _look(asked) != _look(reading):
             return False
         frame = self._stable_frame
+        letters = [BLANK if t.blank else t.letter for t in reading.rack]
+        if rack is not None:
+            typed = [ch.upper() for ch in rack if not ch.isspace()]
+            if len(typed) == len(letters):
+                rack_fixes = {
+                    i: ch
+                    for i, (t, ch) in enumerate(zip(reading.rack, typed, strict=True))
+                    if t.uncertain or ch != letters[i]
+                }
         self.recognizer.learn_from_corrections(frame, reading, board_fixes, rack_fixes)
         consolidate = getattr(self.recognizer, "consolidate", None)
         if consolidate is not None:
             consolidate(reading, confirmed=True)
         fixes = {k: as_fix(v) for k, v in board_fixes.items()}
-        cells = []
+        cells, submitted = [], True
         for r, row in enumerate(reading.cells):
             out = []
             for c, cell in enumerate(row):
@@ -1083,18 +1102,23 @@ class LiveController:
                     out.append(WALL_CELL)
                 elif fix is not None:
                     out.append((fix.letter, fix.blank) if fix.letter and fix.played else None)
+                    submitted &= fix.played or not fix.letter
                 elif cell.uncertain:
                     return False
                 else:
                     played = cell.letter and cell.state not in ("tentative", "unknown")
                     out.append((cell.letter, cell.blank) if played else None)
+                    submitted &= played or not cell.letter
             cells.append(out)
+        if not submitted:
+            self._check_reading = self._read = None
+            self._drop_plays(WAITING)
+            return True
         placed = reading.placed()
         board = Board(len(cells[0]), len(cells), cells, placed.stamps, placed.bounds)
         if rack is not None:
-            letters = [ch.upper() if ch != BLANK else BLANK for ch in rack if not ch.isspace()]
+            letters = typed
         else:
-            letters = [BLANK if t.blank else t.letter for t in reading.rack]
             for i, ch in (rack_fixes or {}).items():
                 if i < len(letters):
                     letters[i] = ch
@@ -1104,7 +1128,7 @@ class LiveController:
             return False
         rack_counter = Counter(letters)
         self._rack_tiles = len(reading.rack)
-        self._check_reading = None
+        self._check_reading = self._read = None
         again = self.recognizer.read(frame)
         if again.confident and again.placed() == board and again.rack_counter() == rack_counter:
             self._stable_sig = again.signature()

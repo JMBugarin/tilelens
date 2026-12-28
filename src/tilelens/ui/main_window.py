@@ -1328,11 +1328,15 @@ class MainWindow(GlassWindow):
         if self.session.adapter is not None:
             self.session.adapter.show_on_all_spaces(int(dlg.winId()))
         if dlg.exec():
-            ok = self.session.controller.apply_corrections(dlg.fixes, rack=dlg.rack)
+            controller = self.session.controller
+            ok = controller.apply_corrections(dlg.fixes, rack=dlg.rack, asked=dlg.reading)
             self.session.wake()
             if not ok:
                 self.show_message(
-                    "Some squares are still unclear; fill in every highlighted square.", "warning"
+                    "Some squares are still unclear; fill in every highlighted square."
+                    if controller.snapshot.reading is dlg.reading
+                    else "The position changed while you checked it, so nothing was applied.",
+                    "warning",
                 )
         return dlg
 

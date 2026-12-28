@@ -427,10 +427,13 @@ class Reading:
         return (cells, rack, unclear, self.bounds)
 
     def guesses(self) -> tuple:
-        """What the unclear tiles look like."""
+        """What the unclear tiles look like, and the warnings, which can come from a guess."""
         unclear = [c for row in self.cells for c in row if c.uncertain]
         unclear += [t for t in self.rack if t.uncertain]
-        return tuple((t.letter, t.blank, t.candidates) for t in unclear)
+        looks = [
+            (t.letter, t.blank, t.candidates, getattr(t, "blank_unsure", False)) for t in unclear
+        ]
+        return (*looks, *self.warnings)
 
 
 _PRIORS: tuple[list[str], np.ndarray] | None = None
