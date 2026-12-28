@@ -35,6 +35,7 @@ LETTER_MARGIN = 0.05
 INK_SPLIT = 12.0
 BLANK_OFF_LINE = 15.0  # the color of a normal value stays within this of a mix with the tile's
 BLANK_COLOR = 25.0
+RACK_LEAD = 5.0
 MAX_TEMPLATES = 8
 
 
@@ -567,6 +568,12 @@ class Recognizer:
             return True
         return any(float(t @ glyph.vec) > EMPTY_MATCH for t in self.cal.empty_glyphs.get(key, ()))
 
+    def _from_rack(self, v: np.ndarray, played: Proto) -> bool:
+        """The tile has the color of the rack's tiles rather than that of a played one. Where the
+        two differ, it is on the board but not submitted yet."""
+        rack = float(np.linalg.norm(v[:3] - self.cal.rack_proto.mean[:3]))
+        return rack + RACK_LEAD < float(np.linalg.norm(v[:3] - played.mean[:3]))
+
     def _blank_decision(self, glyph: Glyph, background: np.ndarray) -> tuple[bool, bool, str]:
         """Return (is_blank, uncertain, reason)."""
         dn = float(np.linalg.norm(glyph.ink - self.cal.normal_ink))
@@ -630,7 +637,8 @@ class Recognizer:
                         cell.uncertain, cell.reason = True, "unrecognized square"
                     row.append(cell)
                     continue
-                cell.state = tp.state if d_tile < MATCH else UNKNOWN
+                played = d_tile < MATCH and not self._from_rack(v, tp)
+                cell.state = tp.state if played else UNKNOWN
                 if cell.state == UNKNOWN:
                     cell.uncertain, cell.reason = True, "tile color not seen during calibration"
                 letter, s1, s2, cands, same = self.match(glyph, "board")
@@ -688,7 +696,9 @@ class Recognizer:
                     self.cal.add_empty_glyph(key, glyph.vec)
                 continue
             state = RECENT if fix.played else TENTATIVE
-            near = [p for p in self.cal.tiles if p.distance(v) < MATCH]
+            near = [
+                p for p in self.cal.tiles if p.distance(v) < MATCH and not self._from_rack(v, p)
+            ]
             if not near:
                 self.cal.tiles.append(Proto(v.copy(), 8.0, state))
             elif not fix.played:

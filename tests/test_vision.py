@@ -92,7 +92,7 @@ def test_held_out_theme(profile, calibrations):
     assert s["position_silent_error_pct"] == 0
 
 
-@pytest.mark.parametrize("theme", ["meadow", "candy", "ember"])
+@pytest.mark.parametrize("theme", ["meadow", "candy", "ember", "mosaic", "apricot"])
 def test_tentative_tiles_are_never_read_as_played(theme, profile, calibrations):
     rec = recognizer_for(theme, profile, calibrations)
     for seed in range(8):
