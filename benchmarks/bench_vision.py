@@ -1,6 +1,6 @@
 """Recognition accuracy on synthetic boards.
 
-Usage: uv run python benchmarks/bench_vision.py [--scenes N] [--views N] [--out FILE]
+Usage: uv run python benchmarks/bench_vision.py [--scenes N] [--views N] [--racks N] [--out FILE]
 
 Each theme is calibrated on three of its own screens (as a user would calibrate on their own
 game) and then read on N other screens. "ember" is the held-out theme: no recognizer parameter
@@ -9,6 +9,9 @@ was tuned while looking at it.
 The second part shows zoomed views with panels over the board to the live loop, with an automatic
 calibration. It counts what the reader doubts, what the loop asks the player about after its
 word list has settled what it can, and what is wrong without a question.
+
+The third part types one rack and then reads the racks of other views. Each question is answered,
+as a player would, so it also shows what the answers do to the next racks.
 """
 
 from __future__ import annotations
@@ -27,7 +30,7 @@ sys.path.insert(0, str(Path(__file__).parent))
 from bench_solver import hardware
 
 from tilelens.capture.source import CallableSource
-from tilelens.rules.profile import demo_profile
+from tilelens.rules.profile import BLANK, demo_profile
 from tilelens.state.controller import LiveController
 from tilelens.synth.render import render
 from tilelens.synth.scenes import demo_engine, random_scene
@@ -140,7 +143,49 @@ def run_views(theme: str, views: int) -> dict:
                 if now != "unknown":
                     n["tiles_wrong_without_a_question"] += now != (tile["letter"], tile["blank"])
                     n["tiles_shown_as_empty_squares"] += now is None
-                    n["blanks_shown_as_normal_tiles"] += tile["blank"] and not (now and now[1])
+                    n["blanks_shown_as_normal_tiles"] += bool(tile["blank"] and now and not now[1])
+    return n
+
+
+RACK_COUNTS = ("tiles", "asked_about", "wrong_without_a_question", "first_racks_not_read")
+
+
+def tile_at(labels: dict, rect) -> str | None:
+    """What the rack slot under the middle of a found tile really holds."""
+    x, y = rect[0] + rect[2] / 2, rect[1] + rect[3] / 2
+    for (sx, sy, w, h), tile in zip(labels["view"]["rack_slots"], labels["rack"], strict=True):
+        if tile and sx <= x <= sx + w and sy <= y <= sy + h:
+            return BLANK if tile["blank"] else tile["letter"]
+    return None
+
+
+def run_racks(theme: str, views: int) -> dict:
+    profile = with_appearance(demo_profile("demo_garden"), theme)
+    n = dict.fromkeys(RACK_COUNTS, 0)
+    for first in (1000, 1001, 1002, 1003):
+        scene = random_scene(first, theme=theme, cell=40, tentative=False, min_turn=8)
+        img, labels = render_view(scene, ViewSpec())
+        try:
+            reader = ViewReader(calibrate_auto(img, profile, truth_rack(labels)), profile)
+        except CalibrationError:
+            n["first_racks_not_read"] += 1
+            continue
+        for seed in range(views):
+            scene = random_scene(seed, theme=theme, cell=48, tentative=False, min_turn=8)
+            img, labels = render_view(scene, random_view(random.Random(seed), VIEW_SIZES[seed % 3]))
+            reading = reader.read(img)
+            answers = {}
+            for i, tile in enumerate(reading.rack):
+                truth = tile_at(labels, tile.rect)
+                if truth is None:
+                    continue
+                n["tiles"] += 1
+                if tile.uncertain:
+                    answers[i] = truth
+                elif (BLANK if tile.blank else tile.letter) != truth:
+                    n["wrong_without_a_question"] += 1
+            n["asked_about"] += len(answers)
+            reader.learn(img, reading, {}, answers)
     return n
 
 
@@ -148,6 +193,7 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--scenes", type=int, default=60)
     ap.add_argument("--views", type=int, default=60)
+    ap.add_argument("--racks", type=int, default=20)
     ap.add_argument("--cell", type=int, default=36)
     ap.add_argument("--out", type=Path)
     args = ap.parse_args()
@@ -172,9 +218,13 @@ def main() -> int:
     report["zoomed_views_per_theme"] = args.views
     with multiprocessing.Pool(4) as pool:
         counts = pool.starmap(run_views, [(name, args.views) for name in THEMES], chunksize=1)
+        racks = pool.starmap(run_racks, [(name, args.racks) for name in THEMES], chunksize=1)
     report["zoomed_views"] = dict(zip(THEMES, counts, strict=True))
     report["zoomed_views_total"] = {k: sum(n[k] for n in counts) for k in COUNTS}
     print("zoomed views", report["zoomed_views_total"], file=sys.stderr)
+    report["racks_after_one_typed_rack"] = dict(zip(THEMES, racks, strict=True))
+    report["racks_after_one_typed_rack_total"] = {k: sum(n[k] for n in racks) for k in RACK_COUNTS}
+    print("racks", report["racks_after_one_typed_rack_total"], file=sys.stderr)
     text = json.dumps(report, indent=2)
     if args.out:
         args.out.parent.mkdir(parents=True, exist_ok=True)
