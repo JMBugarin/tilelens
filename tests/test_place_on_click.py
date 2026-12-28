@@ -2,7 +2,6 @@
 
 import copy
 import time
-from functools import partialmethod
 
 import pytest
 
@@ -18,7 +17,6 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 from tilelens.capture.source import CallableSource  # noqa: E402
 from tilelens.placing.hand import Hand  # noqa: E402
 from tilelens.platforms.base import Region  # noqa: E402
-from tilelens.solver.movegen import MoveGenerator  # noqa: E402
 from tilelens.state.controller import Status  # noqa: E402
 from tilelens.synth.game import FakeGame, calibration_samples  # noqa: E402
 from tilelens.ui.fakegame import FakeGameWindow  # noqa: E402
@@ -177,8 +175,7 @@ def test_from_the_pointer_over_a_card_to_the_next_turn(start, closes):
     assert session.snapshot.held is None and overlay.move_shown is p.moves[0]
 
 
-def test_a_play_of_a_later_page_is_shown_and_placed(start, monkeypatch):
-    monkeypatch.setattr(MoveGenerator, "solve", partialmethod(MoveGenerator.solve, top_k=9))
+def test_a_play_of_a_later_page_is_shown_and_placed(start):
     p = start()
     p.panel.pager.next.click()
     card = p.panel.cards[1]
