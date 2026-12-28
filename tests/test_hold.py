@@ -3,6 +3,7 @@ import copy
 import numpy as np
 import pytest
 
+from tilelens.capture.source import CallableSource
 from tilelens.rules.lexicon import Lexicon
 from tilelens.rules.profile import demo_profile
 from tilelens.solver.movegen import MoveGenerator
@@ -120,6 +121,34 @@ def test_unsure_rack_tile_does_not_stop_suggestions():
     assert ctrl.confirm_tile("rack", 4, "O")
     assert not ctrl.snapshot.unsure
     assert not ctrl.confirm_tile("rack", 4, "O")
+
+
+@pytest.mark.parametrize("moved", [False, True])
+def test_an_answer_counts_at_once_only_while_the_picture_stays(moved):
+    rec, ctrl, tick = make("CATSO")
+    picture = np.zeros((100, 100, 3), np.uint8)
+    ctrl.source = CallableSource(lambda: picture)
+
+    def two_unclear(rack=()):
+        r = reading("CATSO", board={(4, 4): "T"}, uncertain_rack=rack)
+        r.cells[4][5] = CellRead("S", False, COMMITTED, True, "unclear", 0.5, ("X", "S"))
+        return r
+
+    rec.current = two_unclear(rack=(4,))
+    tick(10)
+    assert [kind for kind, *_ in ctrl.snapshot.unsure] == ["rack", "cell"]
+    assert ctrl.confirm_tile("rack", 4, "O")
+    rec.current = two_unclear()
+    if moved:
+        picture = np.full((100, 100, 3), 200, np.uint8)
+        tick(8)
+        assert ctrl.snapshot.status == Status.READING
+        tick(2)
+    else:
+        tick()
+    snap = ctrl.snapshot
+    assert snap.status == Status.READY and snap.rack["O"] == 1
+    assert [kind for kind, *_ in snap.unsure] == ["cell"]
 
 
 def test_unsure_board_square_becomes_a_wall_and_suggestions_continue():

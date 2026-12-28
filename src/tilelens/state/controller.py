@@ -174,6 +174,7 @@ class LiveController:
         self.unsure: tuple = ()
         self.hold: HeldPlay | None = None
         self._asked: tuple[Reading, np.ndarray] | None = None
+        self._answered = False
 
     @property
     def snapshot(self) -> Snapshot:
@@ -235,6 +236,7 @@ class LiveController:
         self._check_reading = None
         self._searching = None
         self._read = None
+        self._answered = False
 
     def _watch_regions(self, frame) -> ChangeDetector:
         if self._change is None:
@@ -345,6 +347,11 @@ class LiveController:
             self._candidate_sig = sig
             self._count = 1
             self._searching = None
+        if self._answered and not changed:
+            # the answer changed the reading, not the picture, which was stable already
+            self._count = self.stable_frames
+            self._soft_sig, self._soft_since = sig, float("-inf")
+        self._answered = False
         if sig == self._stable_sig and not self._force and self._snapshot.status != Status.READING:
             return
         if self._count >= self.stable_frames:
@@ -606,7 +613,9 @@ class LiveController:
         # The rescan publishes Reading immediately. Do not ask about the same tile twice.
         self.notice, self.unsure = "", ()
         self._asked = None
+        still = self.hold is None and self._candidate_sig == self._stable_sig is not None
         self.rescan()
+        self._answered = still
         return True
 
     def _confirm_remembered(self, reading: Reading, frame=None) -> None:
