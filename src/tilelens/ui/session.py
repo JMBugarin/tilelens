@@ -680,9 +680,9 @@ class LiveSession(QObject):
             self.controller.release_hold()
         self.refresh_overlay()
 
-    def confirm_tile(self, kind: str, where, letter: str) -> None:
+    def confirm_tile(self, kind: str, where, answer: str) -> None:
         if self.controller is not None:
-            self.controller.confirm_tile(kind, where, letter)
+            self.controller.confirm_tile(kind, where, answer)
 
     def next_card(self) -> None:
         snap = self.snapshot

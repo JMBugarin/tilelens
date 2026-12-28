@@ -417,16 +417,25 @@ class LetterKey(KeyCap):
 
     HEIGHT = 30
 
-    def __init__(self, text: str, parent: QWidget | None = None):
-        super().__init__(text, parent)
+    def __init__(self, answer: str = "", parent: QWidget | None = None):
+        super().__init__(answer, parent)
         self._scale = 1.0
         self._hover = FloatAnimator(self, 0.0, duration=Motion.FAST)
         self._press = FloatAnimator(self, 0.0, duration=Motion.FAST)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setAccessibleName(f"Letter {text}")
         self.setAccessibleDescription("Use this letter for the tile")
+        self.set_answer(answer)
         self.set_scale(1.0)
+
+    def set_answer(self, answer: str) -> None:
+        """A small letter is a blank tile that shows that letter."""
+        self.answer = answer
+        blank = answer.islower()
+        self._text = f"{answer.upper()} blank" if blank else answer
+        self.setAccessibleName(f"Letter {answer.upper()}" + (", a blank tile" if blank else ""))
+        self.updateGeometry()
+        self.update()
 
     def set_scale(self, scale: float) -> None:
         self._scale = scale

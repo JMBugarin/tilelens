@@ -45,6 +45,15 @@ class BoardMemory:
         self.rack = None
         self.open = False
 
+    def remember(self, row: int, col: int, tile: tuple[str, bool]) -> None:
+        """Keep a tile the player named, as if it had been read there."""
+        mem = self.board
+        if mem is None:
+            return
+        cells = [list(line) for line in mem.cells]
+        cells[row][col] = tile
+        self.board = Board(mem.width, mem.height, cells, mem.stamps, mem.bounds)
+
     def update(self, seen: Board, rack: Counter) -> tuple[Board, Coverage]:
         """Combine a confirmed reading with what is remembered.
 

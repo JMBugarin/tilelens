@@ -1,6 +1,7 @@
 import copy
 
 import numpy as np
+import pytest
 
 from tilelens.rules.lexicon import Lexicon
 from tilelens.rules.profile import demo_profile
@@ -131,6 +132,34 @@ def test_unsure_board_square_becomes_a_wall_and_suggestions_continue():
     assert snap.status == Status.READY
     assert snap.board.is_unknown(4, 5)
     assert snap.unsure[0][0] == "cell"
+
+
+@pytest.mark.parametrize("answer, tile", [("A", ("A", False)), ("a", ("A", True))])
+def test_a_possible_blank_is_asked_about_once(answer, tile):
+    rec, ctrl, tick = make("CATSO")
+    r = reading("CATSO", board={(4, 3): "C", (4, 5): "T"})
+    r.cells[4][4] = CellRead(
+        "A", True, COMMITTED, True, "possible blank", 0.99, ("A", "O"), blank_unsure=True
+    )
+    rec.current = r  # and it reads the same after the answer
+    tick(10)
+    snap = ctrl.snapshot
+    assert snap.board.is_unknown(4, 4) and "may be a blank" in snap.notice
+    assert snap.unsure == (("cell", (4, 4), "A", ("A", "a")),)
+    assert ctrl.confirm_tile("cell", (4, 4), answer)
+    tick(10)
+    snap = ctrl.snapshot
+    assert snap.status == Status.READY and not snap.unsure
+    assert snap.board.get(4, 4) == tile
+
+
+def test_an_unclear_letter_on_a_certain_blank_is_answered_as_a_blank():
+    rec, ctrl, tick = make("CATSO")
+    r = reading("CATSO", board={(4, 4): "T"})
+    r.cells[4][5] = CellRead("S", True, COMMITTED, True, "letter is unclear", 0.5, ("X", "S"))
+    rec.current = r
+    tick(10)
+    assert ctrl.snapshot.unsure == (("cell", (4, 5), "s", ("s", "x")),)
 
 
 def test_word_list_settles_the_letter_without_asking():

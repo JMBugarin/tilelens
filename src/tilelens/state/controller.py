@@ -53,6 +53,16 @@ WAITING = "Waiting for board"
 HELD = "Holding this suggestion"
 
 
+def _answers(cell: CellRead) -> tuple[str, tuple[str, ...]]:
+    """The best guess for an unclear square, and all it can be. A small letter is a blank."""
+    letters = dict.fromkeys(ch for ch in (cell.letter, *cell.candidates) if ch)
+    if cell.blank_unsure:
+        out = tuple(shown for ch in letters for shown in (ch, ch.lower()))[:4]
+    else:
+        out = tuple(ch.lower() if cell.blank else ch for ch in letters)
+    return (out[0] if out else ""), out
+
+
 @dataclass(frozen=True)
 class Snapshot:
     status: Status
@@ -160,7 +170,7 @@ class LiveController:
         self._walled: list = []
         self.unsure: tuple = ()
         self.hold: HeldPlay | None = None
-        self._unsure_reading: Reading | None = None
+        self._asked: tuple[Reading, np.ndarray] | None = None
 
     @property
     def snapshot(self) -> Snapshot:
@@ -485,7 +495,7 @@ class LiveController:
                 # an animation or a hover can look unclear for a moment; give it time to settle
                 self._set(Status.READING, "Reading")
                 return
-            soft = self._soften(reading, fixed)
+            soft = self._soften(reading, frame)
             if soft is None:
                 self._hard_check(reading)
                 return
@@ -511,17 +521,17 @@ class LiveController:
         self.solver.cancel()
         self._set(Status.CHECK, self._check_detail(reading), reading=reading)
 
-    def _soften(self, reading: Reading, fixed) -> Counter | None:
+    def _soften(self, reading: Reading, frame) -> Counter | None:
         """Carry on with what is clear: unclear squares become walls, an unclear rack tile
         is left out. None when something cannot be worked around."""
         if reading.warnings or any(t.letter is None and not t.blank for t in reading.rack):
             return None
-        self._unsure_reading = reading
+        self._asked = (reading, frame)
         asked = []
         for r, c in reading.uncertain_cells:
             cell = reading.cells[r][c]
             if self._touches_tile(reading, r, c):
-                asked.append((r, c, cell.letter, cell.candidates))
+                asked.append((r, c, *_answers(cell)))
         self._walled = asked
         for r, c in reading.uncertain_cells:
             reading.cells[r][c] = CellRead(state=UNSEEN)
@@ -554,14 +564,13 @@ class LiveController:
         self._walled = []
         notice = ""
         if unsure:
-            kind, where, guess, _ = unsure[0]
-            name = f"rack tile {where + 1}" if kind == "rack" else f"square {square_name(*where)}"
+            kind, where, guess, answers = unsure[0]
+            name = f"Rack tile {where + 1}" if kind == "rack" else f"Square {square_name(*where)}"
             more = f" (+{len(unsure) - 1} more)" if len(unsure) > 1 else ""
-            guess_text = f"looks like {guess}" if guess else "is unclear"
-            notice = (
-                f"{name[0].upper()}{name[1:]} {guess_text}; "
-                f"plays leave it out until you tap its letter{more}"
-            )
+            says, tap = f"looks like {guess.upper()}" if guess else "is unclear", "its letter"
+            if any(ch.isupper() for ch in answers) and any(ch.islower() for ch in answers):
+                says, tap = f"shows {guess.upper()} but may be a blank", "which it is"
+            notice = f"{name} {says}; plays leave it out until you tap {tap}{more}"
         elif fixed is not None and any(was != now for _, _, was, now in fixed.changed):
             r, c, was, now = next(x for x in fixed.changed if x[2] != x[3])
             notice = f"Read {was or '?'} at {square_name(r, c)} as {now}: only {now} makes a word"
@@ -570,18 +579,20 @@ class LiveController:
             notice = self._assumed[0]
         self.notice, self.unsure = notice, tuple(unsure)
 
-    def confirm_tile(self, kind: str, where, letter: str) -> bool:
-        """The player named an unclear tile: learn it, then read again."""
-        reading, frame = self._unsure_reading, self._stable_frame
-        if reading is None or frame is None:
+    def confirm_tile(self, kind: str, where, answer: str) -> bool:
+        """The player named an unclear tile (a small letter is a blank): learn it, read again."""
+        if self._asked is None:
             return False
+        reading, frame = self._asked
         if kind == "rack":
-            self.recognizer.learn_from_corrections(frame, reading, {}, {where: letter})
+            self.recognizer.learn_from_corrections(frame, reading, {}, {where: answer})
         else:
-            self.recognizer.learn_from_corrections(frame, reading, {where: (letter, False)})
+            tile = (answer.upper(), answer.islower())
+            self.recognizer.learn_from_corrections(frame, reading, {where: tile})
+            self.memory.remember(*where, tile)
         # The rescan publishes Reading immediately. Do not ask about the same tile twice.
         self.notice, self.unsure = "", ()
-        self._unsure_reading = None
+        self._asked = None
         self.rescan()
         return True
 
