@@ -59,7 +59,9 @@ Every start and release is written, with its reason, to `events.log` in the data
    anything else outside them never matter, and masked rectangles inside them are ignored
    too. If nothing changed and the state has settled, nothing else happens.
 3. **Read.** The recognizer reads the board and rack. If what it reads differs from the
-   position currently shown, the preview is cleared on that same frame.
+   position currently shown, the preview is cleared on that same frame. While a position
+   settles, the calibrated reader does not read a frame again that is equal in every pixel to
+   the one before it; its reading would be the same.
 4. **Stability.** The same reading must appear on three consecutive frames before anything is
    decided or shown. When the second one agrees and every tile is clear, the search starts
    early, so its result is usually there when the third frame confirms the position. If the

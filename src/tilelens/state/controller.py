@@ -149,6 +149,7 @@ class LiveController:
         self._force = False
         self._confirmed_rack_size: int | None = None
         self._searching: str | None = None  # the position the solver works on for us
+        self._read: tuple[np.ndarray, Reading] | None = None  # reused for an identical frame
         self._confirmed_at: float | None = None
         self.last_confirmed: tuple[Board, Counter, list[str]] | None = None
         self.last_grid = None
@@ -229,6 +230,7 @@ class LiveController:
         self._stable_sig = None
         self._check_reading = None
         self._searching = None
+        self._read = None
         if self._change:
             self._change.reset()
 
@@ -294,7 +296,10 @@ class LiveController:
             self.last_grid = None
             if self.on_misaligned:
                 self.on_misaligned()
-        reading = self.recognizer.read(frame)
+        same = not changed and self._read is not None and np.array_equal(frame, self._read[0])
+        reading = self._read[1] if same else self.recognizer.read(frame)
+        if not getattr(self.recognizer, "tracks_view", False):
+            self._read = (frame, reading)
         if getattr(self.recognizer, "locates", 0) != locates:
             self._aligned_at = now
             self._relocated.append(now)
@@ -307,7 +312,7 @@ class LiveController:
         self.last_grid = reading.grid
         self.last_frame_size = (frame.shape[1], frame.shape[0])
         self.last_read_ms = reading.elapsed * 1000
-        if telemetry.enabled():
+        if telemetry.enabled() and not same:
             telemetry.emit(
                 "read",
                 read_ms=round(self.last_read_ms, 2),
@@ -464,6 +469,7 @@ class LiveController:
         self._stable_sig = sig
         self._stable_frame = frame
         self._check_reading = None
+        self._read = None
         rack = reading.rack_counter()
         if self._placing(reading, rack):
             self._wait_for_submit()

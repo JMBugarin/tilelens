@@ -222,6 +222,24 @@ def test_the_search_starts_one_frame_before_its_result_may_show(calibration):
     assert not h.violations
 
 
+def test_an_identical_frame_is_not_read_again_while_a_position_settles(calibration):
+    h = Harness(calibration)
+    h.settle()
+    for _ in h.game.opponent_move(frames=4):
+        pass
+    frame = h.game.frame()
+    h.ctrl.source = CallableSource(lambda: frame.copy())
+    reads = h.reads
+    h.tick()
+    h.tick()
+    assert h.reads == reads + 1
+    x, y, w, h_px = h.recognizer.cal.grid.rect
+    frame[round(y + h_px / 2), round(x + w / 2)] ^= 1
+    h.tick()
+    assert h.reads == reads + 2
+    assert h.ctrl.snapshot.status == Status.READY and h.ctrl.snapshot.pid == h.truth_pid()
+
+
 def test_a_search_started_early_is_never_shown_when_the_board_moves_on(calibration):
     h = Harness(calibration, solver_delay=2)
     h.settle()
