@@ -790,8 +790,9 @@ class LiveController:
             else:
                 odd += not self._misread(reading, cell, known)
         # a tile in the player's hand can lie over a played one
+        out = self.last_confirmed is not None and len(reading.rack) < self._confirmed_rack_size
         in_hand, _ = self._moved(reading) or (0, ())
-        return (changed or odd >= max(1, same)) and not in_hand
+        return (changed and not in_hand) or (odd >= max(1, same) and not out)
 
     def _start_over(self, reading: Reading, frame) -> Reading:
         """Forget what belonged to the squares of the old board, and read the picture without it."""

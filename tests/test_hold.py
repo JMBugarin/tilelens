@@ -617,6 +617,22 @@ def test_an_old_answer_is_not_used_where_another_tile_cannot_be_the_old_one():
     assert ctrl.snapshot.board.get(6, 6) == ("A", False)
 
 
+def test_known_tiles_under_a_lifted_one_are_not_another_game():
+    """The opponent plays at the same time, so the view does not fit the last position."""
+    rec, ctrl, tick = game_with_an_answered_blank(6)
+    board = {(6, 5): "C", (6, 7): "T", (6, 8): "S", (7, 7): "O"}
+    rec.current = reading("CTSO", board)
+    for r, c in ((5, 5), (5, 6), (6, 5), (6, 6)):
+        look = {"letter_score": 0.5, "candidates": ("X", "K")}
+        rec.current.cells[r][c] = played("X", uncertain=True, **look)
+    tick(12)
+    rec.current = reading("CATSO", board)
+    rec.current.cells[6][6] = played("A", blank=True, uncertain=True, blank_unsure=True)
+    tick(12)
+    snap = ctrl.snapshot
+    assert snap.board.get(6, 6) == ("A", True) and not snap.unsure
+
+
 def test_another_game_is_seen_after_a_partial_view():
     rec, ctrl, tick = game_with_an_answered_blank(10)
     part = zoomed("CATSX", {(4, 4): "A", (4, 5): "T"}, 20)

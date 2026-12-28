@@ -5,7 +5,7 @@ from livegame import Game
 
 # the first 300, and those that show a new game taken for the old one (330, 1506), another tile
 # taken for the lifted one (535, 624), and numbers that appear without a new search (2021, 3957)
-SEEDS = [*range(300), 330, 535, 624, 1506, 2021, 3957]
+SEEDS = [*range(300), 330, 535, 624, 1506, 2021, 3957, 4146]
 
 
 @pytest.mark.parametrize("follows", [False, True], ids=["calibrated", "found"])
