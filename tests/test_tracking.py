@@ -64,6 +64,14 @@ def test_memory_does_not_take_an_unclear_new_tile_for_an_empty_square():
     assert board.is_unknown(0, 1) and board.is_unknown(0, 2)
 
 
+def test_memory_does_not_put_an_old_tile_where_the_view_shows_an_unclear_one():
+    mem = BoardMemory()
+    mem.update(rows_board(["A..", "B..", "..."]), Counter("XYZ"))
+    seen = rows_board(["A.#", "#.#", "###"])
+    board, coverage = mem.update(seen, Counter("XYZ"), doubted=[(1, 0)])
+    assert board == rows_board(["A..", "#..", "..."]) and coverage == Coverage.PARTIAL
+
+
 def test_memory_own_blank_play_with_identical_refill_stays_partial():
     mem = BoardMemory()
     rack = Counter("XY?")

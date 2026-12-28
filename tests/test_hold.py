@@ -320,6 +320,23 @@ def test_a_new_game_does_not_inherit_an_answered_blank(late):
     assert [(m.tiles, m.score) for m in snap.result.moves] == fresh_plays(rec)
 
 
+def test_the_reader_forgets_its_answers_when_another_game_starts():
+    """The readers keep an answer with its square, so they must hear of the new game too."""
+    rec, ctrl, tick = game_with_an_answered_blank(6)
+    answers, read = {(6, 6): "A"}, rec.read
+
+    def with_answers(frame):
+        out = read(frame)
+        for (r, c), letter in answers.items():
+            out.cells[r][c] = played(letter, blank=True)
+        return out
+
+    rec.read, rec.new_game = with_answers, answers.clear
+    rec.current = reading("SOAXT", board={(6, 6): "A", (6, 7): "T"})
+    tick(12)
+    assert not answers and ctrl.snapshot.board.get(6, 6) == ("A", False)
+
+
 def test_a_known_tile_does_not_replace_a_shape_that_it_cannot_be():
     rec, ctrl, tick = make("CATSO")
     rec.current = reading("CATSO", board={(6, 5): "C", (6, 6): "A", (6, 7): "T"})
@@ -358,20 +375,38 @@ def test_an_opponents_move_is_not_taken_for_a_lifted_tile(new):
     [
         ("L", played("L")),
         ("?", played("C", blank=True)),
+        ("?", played("C")),  # a game can draw a placed blank like any tile
+        ("unclear", played("C")),
         ("L", played("I", uncertain=True, letter_score=0.5, candidates=("I", "T"))),
     ],
 )
 def test_the_plays_stay_while_the_new_tile_can_be_the_lifted_one(lifted, new):
-    rec, ctrl, tick = make("TAXE" + lifted)
-    rec.current = reading("TAXE" + lifted, board={(6, 6): "A", (6, 7): "T"})
+    rec, ctrl, tick = make("TAXEL")
+    rec.current = reading("TAXEL", board={(6, 6): "A", (6, 7): "T"})
     if lifted == "?":
         rec.current.rack[4] = RackRead(None, True)
+    elif lifted == "unclear":
+        rec.current.rack[4].uncertain = True
     tick(12)
     shown = ctrl.snapshot.result
     rec.current = reading("TAXE", board={(6, 6): "A", (6, 7): "T"})
     rec.current.cells[6][8] = new
     tick(80)
     assert ctrl.snapshot.result is shown and ctrl.snapshot.detail == WAITING
+
+
+@pytest.mark.parametrize("looks, stays", [(1, True), (2, True), (3, False)])
+def test_a_hold_ends_only_if_the_other_position_lasts(looks, stays):
+    rec, ctrl, tick = make("CATSO")
+    held = rec.current = reading("CATSO", board={(6, 6): "A", (6, 7): "T"})
+    tick(12)
+    assert ctrl.hold_move(0)
+    tick(2)
+    rec.current = reading("CATSO", board={(6, 6): "A", (6, 7): "T", (6, 8): "S"})
+    tick(looks)
+    rec.current = held
+    tick(1)
+    assert (ctrl.hold is not None) == stays
 
 
 @pytest.mark.parametrize("equal_frames", [False, True])

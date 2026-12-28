@@ -112,6 +112,25 @@ def test_no_digit_is_left_out(number, base, digit, inset):
     assert read(worn_tile(number, digit, faint)) in (None, int(number))
 
 
+@pytest.mark.parametrize(
+    ("place", "ink", "whole"),
+    [
+        (np.s_[8:24, 64:72], 0.0, True),
+        (np.s_[8:24, 64:72], 20.0, False),  # strokes that are too faint for a shape
+        (np.s_[14:17, 66:69], 40.0, False),  # a small part of a digit
+        (np.s_[14:17, 40:43], 40.0, True),  # too far away
+        (np.s_[8:24, 90:93], 90.0, True),  # the edge of the tile
+        (np.s_[20:44, 61:67], 40.0, True),  # the letter goes on below
+    ],
+)
+def test_ink_beside_a_digit_belongs_to_the_number(place, ink, whole):
+    amount = np.zeros((44, 96))
+    amount[place] = ink
+    amount[8:24, 74:80] = 100.0
+    digit = 74, 8, 6, 16, np.ones((16, 6), bool)
+    assert values._whole([digit], amount, 100.0, 93) == whole
+
+
 def test_a_narrow_digit_is_not_taken_for_a_one():
     for digit in "23456789":
         img = np.zeros((60, 60, 3), np.uint8)

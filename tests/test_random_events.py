@@ -3,11 +3,15 @@
 import pytest
 from livegame import Game
 
+# the first 300, and those that show a new game taken for the old one (330, 1506), another tile
+# taken for the lifted one (535, 624), and numbers that appear without a new search (2021, 3957)
+SEEDS = [*range(300), 330, 535, 624, 1506, 2021, 3957]
+
 
 @pytest.mark.parametrize("follows", [False, True], ids=["calibrated", "found"])
 def test_the_loop_ends_at_what_a_new_look_shows(follows):
     wrong = {}
-    for seed in range(300):
+    for seed in SEEDS:
         game = Game(seed, follows)
         problems = game.play()
         if problems:
