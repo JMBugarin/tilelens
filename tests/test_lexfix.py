@@ -1,3 +1,5 @@
+from dataclasses import replace
+
 import pytest
 
 from tilelens.rules.lexicon import Lexicon
@@ -135,6 +137,16 @@ def test_word_cannot_settle_a_possible_blank():
             assert tile.uncertain and tile.reason == "blank?"
             assert tile.candidates == ("O",)
             assert out.unresolved == [(0, 1)]
+
+
+@pytest.mark.parametrize("score, letter", [(0.97, "S"), (0.9, "O")])
+def test_a_possible_blank_that_reads_well_keeps_its_letter(score, letter):
+    r = reading(["JOB", "..."])
+    tile = CellRead("S", True, COMMITTED, True, "blank?", score, ("S", "O"), blank_unsure=True)
+    r.cells[0][1] = replace(tile, only_blank=True)
+    out = settle(r, LEX)
+    assert r.cells[0][1].letter == letter and r.cells[0][1].uncertain
+    assert out.unresolved == [(0, 1)]
 
 
 def test_word_settles_the_letter_of_a_certain_blank():

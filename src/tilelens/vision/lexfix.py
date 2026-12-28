@@ -76,6 +76,8 @@ def _grid(reading: Reading):
 
 
 def _choices(cell) -> list[str]:
+    if cell.only_blank and cell.letter_score >= SHAKY:
+        return [cell.letter]
     out = [cell.letter] if cell.letter else []
     out += [k for k in cell.candidates if k not in out]
     return out[:MAX_CHOICES]

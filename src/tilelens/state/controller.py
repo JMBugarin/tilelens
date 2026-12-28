@@ -737,7 +737,7 @@ class LiveController:
             cell = reading.cells[r][c]
             if not cell.letter or cell.state == TENTATIVE:
                 continue
-            if cell.uncertain:
+            if cell.uncertain and not cell.is_other(known.letter):
                 if known.score != NAMED and known.letter not in (cell.letter, *cell.candidates):
                     continue
             elif (cell.letter, cell.blank) == known[:2] or not self._misread(reading, cell, known):
@@ -749,6 +749,7 @@ class LiveController:
                 state=cell.state if cell.state in (COMMITTED, RECENT) else COMMITTED,
                 uncertain=False,
                 blank_unsure=False,
+                only_blank=False,
                 reason="",
                 letter_score=known.score,
                 value=known.stamp,
@@ -759,8 +760,7 @@ class LiveController:
         """At another zoom one tile can read as two similar letters. At the same zoom it reads as
         it did before, so there another letter is another tile."""
         zoomed = abs(reading.grid.pitch_x - known.size) > SAME_SIZE * known.size
-        clear = zoomed and bool(cell.letter) and not cell.uncertain
-        return clear and known.letter in (cell.letter, *cell.candidates)
+        return zoomed and known.letter in (cell.letter, *cell.candidates)
 
     def _misread(self, reading: Reading, cell: CellRead, known: KnownTile) -> bool:
         """The known tile was read better than this clear read of it, or the player named it."""
@@ -784,7 +784,7 @@ class LiveController:
                 continue
             elif cell.letter is None:
                 return True
-            elif cell.uncertain:
+            elif cell.uncertain and not cell.is_other(known.letter):
                 same += cell.letter == known.letter
                 odd += known.letter not in (cell.letter, *cell.candidates)
             elif (cell.letter, cell.blank) == known[:2]:
@@ -858,6 +858,8 @@ class LiveController:
                     # an unclear read of a known tile is fine; a new tile-like glyph is not
                     if was is None and cell.letter is not None:
                         news.unclear.add((r, c))
+                    elif was is not None and cell.is_other(was[0]) and not hand:
+                        return None
                     continue
                 now = (cell.letter, cell.blank) if cell.letter else None
                 if now == was:

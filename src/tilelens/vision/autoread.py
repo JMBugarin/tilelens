@@ -100,7 +100,7 @@ NO_CROP.flags.writeable = False
 
 def _gone(cell: CellRead, letter: str) -> bool:
     """The square cannot show this letter."""
-    if cell.uncertain:
+    if cell.uncertain and not cell.only_blank:
         return cell.letter is not None and letter not in (cell.letter, *cell.candidates)
     return cell.state != UNSEEN and cell.letter != letter
 
@@ -940,7 +940,7 @@ class ViewReader:
             tile.reason = "square label or blank tile?"
             return tile
         if accepted:
-            tile.uncertain, tile.reason = unsure, why
+            tile.uncertain, tile.only_blank, tile.reason = unsure, unsure, why
             return tile
         if contrast >= LETTER_CONTRAST:
             tile.reason = "letter is unclear"

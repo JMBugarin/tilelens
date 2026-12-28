@@ -60,6 +60,7 @@ def test_a_window_over_the_number_does_not_make_a_blank(color, right, down):
         cell = reader._read_cell(r, c, *cell_sample(*work_frame(out, reading.grid), r, c))
         assert cell.letter == want["letter"]
         assert cell.blank_unsure or cell.blank == bool(want.get("blank")), want
+        assert cell.only_blank == cell.blank_unsure
         asked += cell.blank_unsure
     assert asked == len([t for t in tiles.values() if not t.get("blank")])
 
@@ -250,6 +251,22 @@ def test_numbers_of_a_passing_look_do_not_reach_another_board(board, confirmed):
         cell = reader.read(other).cells[r][c]
     # after a confirmed look the loop decides if this is another game
     assert (cell.letter, cell.value) == ("G", 8 if confirmed else None)
+
+
+def test_another_letter_that_may_be_a_blank_is_another_tile(board):
+    """An E without its number, where a passing look showed an F with one."""
+    img, first, (r, c), *_ = board
+    e = next((a, b) for a, b in zip(*np.nonzero(first.view.visible), strict=True)
+             if first.cells[a][b].letter == "E")  # fmt: skip
+    reader = new_reader()
+    reader.read(img)
+    assert (r, c, "F") in reader.stamp_memory
+    x, y, w, h = first.grid.cell_rect(r, c)
+    other = without_tile(img, first, (r, c), e)
+    other[y - 60 : y + round(0.3 * h), x + round(0.75 * w) : x + w] = (242, 101, 88)
+    cell = reader.read(other).cells[r][c]
+    assert cell.letter == "E" and cell.only_blank and "F" in cell.candidates
+    assert (r, c, "F") not in reader.stamp_memory
 
 
 def test_what_was_kept_for_a_tile_goes_with_it(board):

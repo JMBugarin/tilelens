@@ -1,6 +1,7 @@
 import copy
 import json
 
+import cv2
 import numpy as np
 import pytest
 
@@ -121,6 +122,34 @@ def test_a_blank_known_only_by_the_color_of_its_mark(theme, profile, calibration
                     assert not cell.blank_unsure
                     blanks += truth["blank"]
     assert blanks >= 10
+
+
+@pytest.mark.parametrize("theme", ["meadow", "ember"])
+def test_a_tile_without_its_number_has_a_certain_letter(theme, profile, calibrations):
+    """Only the blank is open then, unless the letter is hard to read too."""
+    rec = recognizer_for(theme, profile, calibrations)
+    img, labels = render(random_scene(0, theme=theme, cell=36, tentative=False))
+    grid, seen = rec.read(img).grid, 0
+    for r, row in enumerate(labels["board"]):
+        for c, truth in enumerate(row):
+            if not truth or truth["blank"]:
+                continue
+            x, y, w, h = grid.cell_rect(r, c)
+            tile = np.s_[y + 2 : y + h - 2, x + 2 : x + w - 2]
+            number = np.s_[y + round(0.68 * h) : y + h - 2, x + round(0.66 * w) : x + w - 2]
+            out = img.copy()
+            out[number] = np.median(img[tile].reshape(-1, 3), axis=0)
+            cell = rec.read(out).cells[r][c]
+            assert (cell.letter, cell.blank_unsure, cell.only_blank) == (
+                truth["letter"],
+                True,
+                True,
+            )
+            out[tile] = cv2.GaussianBlur(out, (0, 0), 3)[tile]
+            cell = rec.read(out).cells[r][c]
+            assert cell.uncertain and not cell.only_blank
+            seen += 1
+    assert seen > 20
 
 
 @pytest.mark.parametrize("theme", ["mosaic", "apricot"])

@@ -366,6 +366,41 @@ def test_a_known_tile_does_not_replace_a_shape_that_it_cannot_be():
     assert [where for _, where, *_ in ctrl.snapshot.unsure] == [(6, 6)]
 
 
+def maybe_blank(letter, *others):
+    doubt = {"uncertain": True, "blank_unsure": True, "only_blank": True}
+    return played(letter, blank=True, letter_score=0.97, candidates=(letter, *others), **doubt)
+
+
+@pytest.mark.parametrize(
+    "size, shown, asked",
+    [(10, None, [("cell", (6, 7), "T", ("T", "t"))]), (20, ("S", False), [])],
+)
+def test_only_another_zoom_makes_two_letters_one_tile(size, shown, asked):
+    """A tile that may be a blank has a certain letter, so it can be another tile."""
+    rec, ctrl, tick = make("CATSO")
+    rec.current = reading("CATSO", board={(6, 5): "C", (6, 6): "A", (6, 7): "S"})
+    tick(12)
+    rec.current = zoomed("CATSO", {(6, 5): "C", (6, 6): "A"}, size)
+    rec.current.cells[6][7] = maybe_blank("T", "S")
+    tick(12)
+    snap = ctrl.snapshot
+    assert snap.board.is_unknown(6, 7) == (shown is None)
+    assert shown in (None, snap.board.get(6, 7)) and list(snap.unsure) == asked
+
+
+@pytest.mark.parametrize("rack, stays", [("CATSO", False), ("CATO", True)])
+def test_a_hold_ends_when_a_tile_shows_another_letter_that_may_be_a_blank(rack, stays):
+    """Unless a tile is in the player's hand, which can lie there."""
+    rec, ctrl, tick = make("CATSO")
+    rec.current = reading("CATSO", board={(6, 6): "A", (6, 7): "T"})
+    tick(12)
+    assert ctrl.hold_move(0)
+    rec.current = reading(rack, board={(6, 6): "A"})
+    rec.current.cells[6][7] = maybe_blank("S", "T")
+    tick(12)
+    assert (ctrl.hold is not None) == stays
+
+
 @pytest.mark.parametrize("new", [played("C"), played("C", blank=True)])
 def test_an_opponents_move_is_not_taken_for_a_lifted_tile(new):
     rec, ctrl, tick = make("TAXEL")

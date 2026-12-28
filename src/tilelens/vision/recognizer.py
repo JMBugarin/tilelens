@@ -295,7 +295,13 @@ class CellRead:
     star: bool = False  # the purple star that marks an unplayed start square
     foreign: bool = False  # something that is not the game lies over this square
     blank_unsure: bool = False  # uncertain because it may be a blank, not only for its letter
+    only_blank: bool = False  # uncertain only because it may be a blank: its letter is certain
     own_value: bool = False  # the number was read, and it is the letter's own value
+
+    def is_other(self, letter: str) -> bool:
+        """The square clearly shows another letter, also if that tile may be a blank."""
+        clear = self.only_blank or not self.uncertain
+        return clear and self.letter is not None and self.letter != letter
 
 
 @dataclass
@@ -702,6 +708,7 @@ class Recognizer:
                 blank, unsure, why = self._blank_decision(glyph, v[:3])
                 cell.blank = blank
                 if unsure:
+                    cell.only_blank = not cell.uncertain
                     cell.uncertain = cell.blank_unsure = True
                     cell.reason = cell.reason or why
                 row.append(cell)
