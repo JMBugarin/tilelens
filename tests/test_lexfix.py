@@ -78,10 +78,23 @@ def test_tile_beside_unseen_square_is_kept():
 
 def test_word_cannot_settle_a_possible_blank():
     for guess in ("O", "S"):
-        r = reading(["JOB", "..."])
-        r.cells[0][1] = CellRead(guess, True, COMMITTED, True, "blank?", 0.5, (guess, "O"))
-        out = settle(r, LEX)
-        tile = r.cells[0][1]
-        assert tile.letter == "O" and tile.blank
-        assert tile.uncertain and tile.reason == "blank?"
-        assert out.unresolved == [(0, 1)]
+        for blank in (True, False):
+            r = reading(["JOB", "..."])
+            r.cells[0][1] = CellRead(
+                guess, blank, COMMITTED, True, "blank?", 0.5, (guess, "O"), blank_unsure=True
+            )
+            out = settle(r, LEX)
+            tile = r.cells[0][1]
+            assert tile.letter == "O" and tile.blank == blank
+            assert tile.uncertain and tile.reason == "blank?"
+            assert tile.candidates == ("O",)
+            assert out.unresolved == [(0, 1)]
+
+
+def test_word_settles_the_letter_of_a_certain_blank():
+    r = reading(["JOB", "..."])
+    r.cells[0][1] = CellRead("S", True, COMMITTED, True, "unclear", 0.5, ("S", "O"))
+    out = settle(r, LEX)
+    tile = r.cells[0][1]
+    assert (tile.letter, tile.blank, tile.uncertain) == ("O", True, False)
+    assert not out.unresolved

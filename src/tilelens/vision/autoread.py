@@ -59,7 +59,9 @@ UNIFORM = 9.0
 BLANK_MARK = 18.0
 BLANK_OFF_LINE = 15.0
 BLANK_LETTER = 30.0
-BLANK_CHROMA = 12.0
+BLANK_COLOR = 25.0
+_BLACK = np.zeros(3, np.float32)
+_COLOR_ONLY = np.array([0, 1, 1], np.float32)
 NEW_COLOR_SUPPORT = 3
 NEW_COLOR = "tile color not seen yet"
 TILE_BACKGROUND = 14.0
@@ -406,6 +408,12 @@ def _off_line(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> float:
     return float(np.linalg.norm(p - (a + t * ab)))
 
 
+def _one_digit(mask: np.ndarray) -> bool:
+    """A larger patch of color is something that lies over the tile's corner."""
+    ys, xs = np.nonzero(mask)
+    return np.ptp(xs) < 0.25 * mask.shape[1] and np.ptp(ys) < 0.3 * mask.shape[0]
+
+
 def _covered_by(grid, rows: int, cols: int, rects) -> np.ndarray:
     """Squares under the rack, which floats on top of the board in zoomed views."""
     if not rects:
@@ -616,17 +624,20 @@ class ViewReader:
     def _blank_decision(self, glyph, background) -> tuple[bool, bool, str]:
         # normal letters are dark, so their ink mixes black and the tile; a blank drawn in a
         # color of its own lies off that line
-        if _off_line(glyph.ink, np.zeros(3, np.float32), background) > BLANK_LETTER:
+        if _off_line(glyph.ink, _BLACK, background) > BLANK_LETTER:
             return True, False, ""
         if glyph.value_mark and glyph.value_ink is not None:
-            # a normal value is drawn in the letter's color, so its pixels mix letter ink and
-            # tile background; a blank's mark in its own color lies off that line. The learned
+            # a normal value is gray or drawn in the letter's color, and small digits mix with
+            # the tile's color; a blank's mark has a color that no such mix gives. The learned
             # blank mark color only confirms, since the background tints it.
-            neutral = float(np.hypot(glyph.value_ink[1], glyph.value_ink[2])) < BLANK_CHROMA
-            if neutral or _off_line(glyph.value_ink, glyph.ink, background) <= BLANK_OFF_LINE:
+            mark = glyph.value_ink
+            gray = _off_line(mark * _COLOR_ONLY, _BLACK, background * _COLOR_ONLY)
+            off = min(gray, _off_line(mark, glyph.ink, background))
+            if off <= BLANK_OFF_LINE:
                 return False, False, ""
             known = self.cal.blank_value_ink
-            if known is not None and float(np.linalg.norm(glyph.value_ink - known)) < BLANK_MARK:
+            sure = known is not None and float(np.linalg.norm(mark - known)) < BLANK_MARK
+            if sure or (off >= BLANK_COLOR and _one_digit(glyph.value_mask)):
                 return True, False, ""
             return True, True, "possible blank"
         if self.cal.values_expected:
@@ -793,9 +804,16 @@ class ViewReader:
             if value is not None:
                 self.values.add(letter, value)
 
+    def _own_color(self, r: int, c: int, feat: np.ndarray) -> bool:
+        """The square shows its own color: empty, or a tile that takes the square's color."""
+        return float(np.linalg.norm(feat[:3] - self.expected[r, c])) < RING_OK
+
+    def _outline(self, r: int, c: int, feat, crop_, lab=None):
+        """The letter on a square, found the same way for reading and for learning."""
+        return extract_glyph(crop_, feat, retry=not self._own_color(r, c, feat), lab=lab)
+
     def _read_cell(self, r: int, c: int, feat: np.ndarray, crop_: np.ndarray) -> CellRead:
-        ring_d = float(np.linalg.norm(feat[:3] - self.expected[r, c]))
-        ring_ok = ring_d < RING_OK
+        ring_ok = self._own_color(r, c, feat)
         if not ring_ok and not tile_like(feat[:3]):
             # dark: Discord's dark theme, another window, the letterbox. Never a tile's color,
             # whatever is written on it.
@@ -809,7 +827,7 @@ class ViewReader:
         lab = to_lab(crop_)
         if _corner_covered(crop_, feat, lab):
             return CellRead(state=UNSEEN)
-        glyph = extract_glyph(crop_, feat, retry=not ring_ok, lab=lab)
+        glyph = self._outline(r, c, feat, crop_, lab)
         key = self.keys[r][c]
         if glyph is None or glyph.ink_fraction < 0.012:
             return CellRead() if ring_ok else CellRead(state=UNSEEN)
@@ -850,22 +868,28 @@ class ViewReader:
             # a rack tile's color with its light lettering is a rack tile or a button in the
             # game's interface (PASS TURN), never a tile that has been played on the board
             return CellRead(state=UNSEEN, foreign=True)
+        accepted = self.rec.accept("board", letter, s1, s2, same)
+        blank, unsure, why = self._blank_decision(glyph, feat[:3])
+        tile = CellRead(letter, blank, COMMITTED, True, "", s1, cands, blank_unsure=unsure)
         if not ring_ok and not self._tile_background(feat):
             # neither the square's color nor a known tile color: a tile in a new color (it
             # carries a point value) is asked about once; anything else covers the square
             if glyph.value_mark or not self.cal.values_expected:
-                if self.rec.accept("board", letter, s1, s2, same):
+                if accepted:
                     self._new_colors.append((r, c, feat[:3].copy()))
-                return CellRead(letter, False, COMMITTED, True, NEW_COLOR, s1, cands)
+                tile.reason = NEW_COLOR
+                return tile
             return CellRead(state=UNSEEN)
         if ring_ok and unmarked:
-            return CellRead(letter, True, COMMITTED, True, "square label or blank tile?", s1, cands)
-        state = COMMITTED
-        if self.rec.accept("board", letter, s1, s2, same):
-            blank, unsure, why = self._blank_decision(glyph, feat[:3])
-            return CellRead(letter, blank, state, unsure, why, s1, cands)
+            tile.blank = tile.blank_unsure = True
+            tile.reason = "square label or blank tile?"
+            return tile
+        if accepted:
+            tile.uncertain, tile.reason = unsure, why
+            return tile
         if contrast >= LETTER_CONTRAST:
-            return CellRead(letter, False, state, True, "letter is unclear", s1, cands)
+            tile.reason = "letter is unclear"
+            return tile
         return CellRead() if ring_ok else CellRead(state=UNSEEN)
 
     def _find_rack(self, img: np.ndarray, view: BoardView | None, radius: float) -> list[Blob]:
@@ -928,21 +952,19 @@ class ViewReader:
         cols = self.profile.width
         for (r, c), raw in board_fixes.items():
             fix = as_fix(raw)
-            crop_ = reading.crops[r * cols + c]
             feat = reading.features[r, c]
-            glyph = extract_glyph(crop_, feat)
+            glyph = self._outline(r, c, feat, reading.crops[r * cols + c])
             if glyph is not None:
                 self.board_fixes.setdefault((r, c), []).append(
                     (glyph.vec, fix.letter if fix.played else None, fix.blank)
                 )
             if fix.letter is None:
                 # only a square showing its own color has its printed label in view
-                own = float(np.linalg.norm(feat[:3] - self.expected[r, c])) < RING_OK
-                if glyph is not None and own:
+                if glyph is not None and self._own_color(r, c, feat):
                     self.cal.add_empty_glyph(self.keys[r][c], glyph.vec)
                 continue
             if glyph is not None:
-                if float(np.linalg.norm(feat[:3] - self.expected[r, c])) >= RING_OK:
+                if not self._own_color(r, c, feat):
                     self.cal.add_tile_background(feat[:3])
                 self.cal.add_template(fix.letter, glyph.vec)
                 if fix.blank and glyph.value_ink is not None:

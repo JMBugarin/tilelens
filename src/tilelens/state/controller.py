@@ -617,6 +617,7 @@ class LiveController:
                     blank=blank,
                     state=state,
                     uncertain=False,
+                    blank_unsure=False,
                     reason="",
                     value=cell.value if cell.letter == letter else None,
                 )

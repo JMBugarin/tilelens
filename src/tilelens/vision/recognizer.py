@@ -280,6 +280,7 @@ class CellRead:
     value: int | None = None  # the number printed on a played tile
     star: bool = False  # the purple star that marks an unplayed start square
     foreign: bool = False  # something that is not the game lies over this square
+    blank_unsure: bool = False  # uncertain because it may be a blank, not only for its letter
 
 
 @dataclass
@@ -622,7 +623,7 @@ class Recognizer:
                 blank, unsure, why = self._blank_decision(glyph)
                 cell.blank = blank
                 if unsure:
-                    cell.uncertain = True
+                    cell.uncertain = cell.blank_unsure = True
                     cell.reason = cell.reason or why
                 row.append(cell)
             cells.append(row)
