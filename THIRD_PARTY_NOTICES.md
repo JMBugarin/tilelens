@@ -28,6 +28,10 @@ separate build environment. Nuitka is not a dependency of TileLens.
   library. If you redistribute a packaged build, the LGPL requires that users can replace the
   Qt and PySide6 libraries and that the license text and source offer for Qt are passed on. The
   source is available from the Qt Project.
+- **OpenCV's media libraries (GPL).** The macOS wheel of OpenCV 5.0.0.93 contains a build of FFmpeg
+  that reports "GPL version 3 or later", with x264, x265, vid.stab and Rubber Band. TileLens never
+  calls them, but OpenCV does not load without them, so a packaged app contains them. If you
+  redistribute a packaged build, pass on the GPL text and offer the source of these libraries.
 - **Fonts.** The synthetic renderer draws text with the fonts compiled into OpenCV
   (`cv2.FontFace`). No font files are included in this repository.
 - **Word lists.** No word list from any game is included. `profiles/demo_words.txt` was written
