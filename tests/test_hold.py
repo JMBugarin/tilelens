@@ -1,5 +1,6 @@
 import copy
 from collections import Counter
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -11,7 +12,7 @@ from tilelens.solver.movegen import MoveGenerator
 from tilelens.state.controller import HELD, WAITING, LiveController, Status
 from tilelens.state.worker import InlineSolver
 from tilelens.vision.grid import Grid
-from tilelens.vision.recognizer import COMMITTED, CellRead, RackRead, Reading
+from tilelens.vision.recognizer import COMMITTED, TENTATIVE, CellRead, RackRead, Reading
 
 PROFILE = demo_profile("demo_garden")
 LEX = Lexicon.from_words(["CAT", "ACT", "TAC", "AT", "TA", "CATS", "SCAT", "CAST", "COT", "TO"])
@@ -615,6 +616,20 @@ def test_an_old_answer_is_not_used_where_another_tile_cannot_be_the_old_one():
     rec.current = new
     tick(12)
     assert ctrl.snapshot.board.get(6, 6) == ("A", False)
+
+
+@pytest.mark.parametrize("unclear", [(), (6,), (5, 6)])
+def test_tiles_that_are_not_submitted_are_never_left_out_of_the_board(unclear):
+    """No play may be shown for a board without tiles that are in view."""
+    rec, ctrl, tick = make("CATSO")
+    rec.current = reading("CATSO", board={(6, 5): "C", (6, 6): "A", (6, 7): "T"})
+    for c in (5, 6, 7):
+        cell, doubt = rec.current.cells[6][c], c in unclear
+        rec.current.cells[6][c] = replace(cell, state=TENTATIVE, uncertain=doubt)
+    for _ in range(30):
+        tick()
+        assert ctrl.snapshot.result is None
+    assert (ctrl.snapshot.status, ctrl.snapshot.detail) == (Status.READING, WAITING)
 
 
 def test_known_tiles_under_a_lifted_one_are_not_another_game():

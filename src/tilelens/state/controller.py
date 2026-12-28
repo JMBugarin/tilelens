@@ -567,7 +567,7 @@ class LiveController:
             self._wait_for_submit()
             return
         tentative = [reading.cells[r][c] for r, c in reading.tentative_squares()]
-        if tentative and not any(cell.uncertain for cell in tentative):
+        if not all(cell.uncertain for cell in tentative):
             self._cancel_search()
             self._drop_plays(WAITING)  # more is new than the player's tiles
             return
