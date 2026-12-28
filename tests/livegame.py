@@ -450,6 +450,11 @@ class Game:
             self.old = {sq: x for sq, x in self.old.items() if x.tile.id == now.get(sq)}
             self.numbers = {}
             self.lately = set()
+        near = {sq: t for sq, t, _ in view.tiles if not view.far and view.clear(sq, t)}
+        misread = [sq for sq, t in near.items() if t.far == "look" and sq not in self.old]
+        if misread and len(misread) >= len(near.keys() & self.old.keys()):
+            # from afar they looked like other tiles: it can be another game
+            self.lately, self.numbers = set(), {}
         if self.confirmed is None:
             return
         board, rack, _ = self.confirmed
@@ -662,7 +667,7 @@ class Game:
     def hold(self):
         moves = self.ctrl.snapshot.result.moves if self.ctrl.snapshot.result else ()
         if moves and self.ctrl.hold_move(self.rng.randrange(len(moves))):
-            self.held, self.kept = None, (self.position(), dict(self.placed))
+            self.held, self.kept = None, self.position()
             if self.position() == self.at:
                 self.held = *self.at, shown(self.ctrl.snapshot)["plays"]
         self.show()
@@ -929,7 +934,7 @@ class Game:
             return False
         if view == self.seen or self.position() == self.at or self.unsubmitted(view):
             return True
-        if self.kept == (self.position(), self.placed):
+        if self.kept == self.position():
             return True
         same_board = self.at is not None and self.position()[0] == self.at[0]
         return same_board and pair_up(looks(self.seen), looks(view))
