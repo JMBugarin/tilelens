@@ -54,6 +54,7 @@ from tilelens.vision.recognizer import (
     Reading,
     Recognizer,
     premium_key,
+    stock_letter,
     tile_like,
 )
 from tilelens.vision.values import MAX_STAMP, ValueVotes, tile_value
@@ -72,7 +73,8 @@ TILE_BACKGROUND = 14.0
 CORNER_COVERED = 30.0
 EDGE_COVERED = 45.0
 FIX_MATCH = 0.9
-REMEMBER_MATCH = 0.96
+SAME_TILE = 0.98
+SAME_TILE_LEAD = 0.02
 UNMARKED_LETTER = 0.9
 LABEL_INK = 25.0
 LABEL_MATCH = 0.85
@@ -876,11 +878,12 @@ class ViewReader:
         key = self.keys[r][c]
         if glyph is None or glyph.ink_fraction < 0.012:
             return CellRead() if ring_ok else CellRead(state=UNSEEN)
+        letter, s1, s2, cands, same = self.rec.match(glyph, "board")
         for vec, fixed, blank in reversed(self.board_fixes.get((r, c), ())):
-            if float(vec @ glyph.vec) > FIX_MATCH:
+            like = float(vec @ glyph.vec)
+            if like > FIX_MATCH and (like >= s1 or fixed == letter):
                 return CellRead(fixed, blank, COMMITTED, letter_score=1.0) if fixed else CellRead()
         contrast = float(np.linalg.norm(glyph.ink - feat[:3]))
-        letter, s1, s2, cands, same = self.rec.match(glyph, "board")
         label_score = max(
             (float(t @ glyph.vec) for t in self.cal.empty_glyphs.get(key, ())), default=0.0
         )
@@ -913,7 +916,7 @@ class ViewReader:
             # a rack tile's color with its light lettering is a rack tile or a button in the
             # game's interface (PASS TURN), never a tile that has been played on the board
             return CellRead(state=UNSEEN, foreign=True)
-        accepted = self.rec.accept("board", letter, s1, s2, same)
+        accepted = self.rec.surely(glyph.vec, "board", letter, s1, s2, same)
         blank, unsure, why = self._blank_decision(glyph, feat[:3])
         tile = CellRead(letter, blank, COMMITTED, True, "", s1, cands, blank_unsure=unsure)
         if not ring_ok and not self._tile_background(feat):
@@ -967,21 +970,12 @@ class ViewReader:
             if glyph is None or glyph.ink_fraction < 0.01:
                 out.append(RackRead(None, True, rect=b.rect))
                 continue
-            fixed = max(
-                ((float(v @ glyph.vec), ch) for v, ch in self.rack_fixes), default=(0.0, "")
-            )
-            if fixed[0] > FIX_MATCH:
-                out.append(RackRead(fixed[1], False, False, "", b.rect, fixed[0]))
-                continue
             letter, s1, s2, cands, same = self.rec.match(glyph, "rack")
-            unsure = not self.rec.accept("rack", letter, s1, s2, same)
+            unsure = not self.rec.surely(glyph.vec, "rack", letter, s1, s2, same)
             if unsure:
-                seen = max(
-                    ((float(v @ glyph.vec), ch) for v, ch in self.rack_memory), default=(0.0, "")
-                )
-                if seen[0] > REMEMBER_MATCH:
-                    # this very tile looked like this when the rack was last confirmed
-                    out.append(RackRead(seen[1], False, False, "", b.rect, seen[0], cands))
+                known, score = self._known_rack_tile(glyph.vec)
+                if score > max(SAME_TILE, (s2 if letter == known else s1) + SAME_TILE_LEAD):
+                    out.append(RackRead(known, False, False, "", b.rect, score, cands))
                     continue
             out.append(
                 RackRead(
@@ -989,6 +983,16 @@ class ViewReader:
                 )
             )
         return out
+
+    def _known_rack_tile(self, vec: np.ndarray) -> tuple[str, float]:
+        """The letter of a tile that looked like this when the player named it or when the rack
+        was confirmed. An answer for one tile says nothing about a similar letter."""
+        seen = {"": 0.0}
+        for v, ch in (*self.rack_fixes, *self.rack_memory):
+            seen[ch] = max(seen.get(ch, 0.0), float(v @ vec))
+        (known, score), *others = sorted(seen.items(), key=lambda kv: -kv[1])
+        clear = not others or score > others[0][1] + SAME_TILE_LEAD
+        return (known, score) if clear else ("", 0.0)
 
     def learn(self, img, reading: Reading, board_fixes, rack_fixes=None) -> None:
         """Teach letters (and the blank mark) from corrections on a located frame."""
@@ -1020,7 +1024,7 @@ class ViewReader:
             vec = glyphs[i] if i < len(glyphs) else None
             if vec is not None and letter != BLANK:
                 self.rack_memory = [
-                    (v, ch) for v, ch in self.rack_memory if float(v @ vec) <= REMEMBER_MATCH
+                    (v, ch) for v, ch in self.rack_memory if float(v @ vec) <= SAME_TILE
                 ]
                 self.rack_fixes.append((vec, letter))
                 self.cal.add_template(letter, vec, rack=True)
@@ -1126,10 +1130,6 @@ class NeedsLetters(CalibrationError):
 
 def guess_rack(frame: np.ndarray, profile: Profile, view: BoardView | None = None):
     """Read the rack from stock-font shapes alone: (letters or None per tile, best letters)."""
-    from tilelens.vision.recognizer import PRIOR_MARGIN, PRIOR_MIN, font_priors
-
-    letters, vecs = font_priors()
-    alphabet = profile.alphabet
     out: list[str | None] = []
     best: list[str] = []
     for b in rack_tiles(frame, profile, view):
@@ -1138,14 +1138,9 @@ def guess_rack(frame: np.ndarray, profile: Profile, view: BoardView | None = Non
             out.append(BLANK)
             best.append(BLANK)
             continue
-        scores = (vecs @ glyph.vec).max(axis=0)
-        ranked = sorted(
-            ((float(s), ch) for ch, s in zip(letters, scores, strict=True) if ch in alphabet),
-            reverse=True,
-        )
-        best.append(ranked[0][1])
-        sure = ranked[0][0] >= PRIOR_MIN and ranked[0][0] - ranked[1][0] >= PRIOR_MARGIN
-        out.append(ranked[0][1] if sure else None)
+        letter, clear = stock_letter(glyph.vec, profile.alphabet)
+        best.append(letter)
+        out.append(letter if clear else None)
     return out, best
 
 

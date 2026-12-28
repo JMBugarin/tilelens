@@ -50,6 +50,10 @@ PRIOR_SKIP = 0.93  # a learned template this close already explains the glyph
 PRIOR_SCORE = 0.96  # stands in for the score of a prior-named letter; see Recognizer.match
 
 LETTER_MIN_STRICT = 0.95
+ROUND = "CDGOQ"  # a small picture can lose the stroke that tells these letters apart
+SAME_SHAPE = 0.98  # below this a round letter can also be another one
+ROUND_LEAD = 0.12  # then its stock-font shape must lead the other round letters by this much
+ROUND_KNOWN = -0.08  # or be at most this far behind, if learned shapes compare the two
 CROSS_MIN = 0.92
 CROSS_MARGIN = 0.04
 
@@ -454,6 +458,24 @@ def font_prior_scores(vec: np.ndarray) -> dict[str, float]:
     return {ch: float(s) for ch, s in zip(letters, best, strict=True)}
 
 
+def tells_round(stock: dict[str, float], letter: str, known=()) -> bool:
+    """The stock-font shapes do not take this round letter for another one."""
+    return letter not in ROUND or all(
+        stock.get(letter, 0.0) - stock.get(k, 0.0)
+        >= (ROUND_KNOWN if letter in known and k in known else ROUND_LEAD)
+        for k in ROUND
+        if k != letter
+    )
+
+
+def stock_letter(vec: np.ndarray, alphabet) -> tuple[str, bool]:
+    """The letter that the stock-font shapes name, and whether they name it clearly."""
+    stock = {k: v for k, v in font_prior_scores(vec).items() if k in alphabet}
+    top, second = sorted(stock, key=stock.get, reverse=True)[:2]
+    clear = stock[top] >= PRIOR_MIN and stock[top] - stock[second] >= PRIOR_MARGIN
+    return top, clear and tells_round(stock, top)
+
+
 class Recognizer:
     use_priors = False
 
@@ -570,6 +592,16 @@ class Recognizer:
         if same_source:
             return letter_ok(letter, s1, s2, self._strict[home])
         return s1 >= CROSS_MIN and s1 - s2 >= CROSS_MARGIN
+
+    def surely(self, vec: np.ndarray, home: str, letter, s1: float, s2: float, same: bool) -> bool:
+        """accept() for a reader that meets letters it never saw, and tiles in many sizes. A G can
+        then be nearer to a known O than to any known G."""
+        if not self.accept(home, letter, s1, s2, same):
+            return False
+        if letter not in ROUND or s1 >= SAME_SHAPE:
+            return True
+        known = self.profile.alphabet - set(self.missing_letters)
+        return s1 - s2 >= LETTER_MARGIN and tells_round(self.prior_scores(vec), letter, known)
 
     def grid_for(self, img: np.ndarray) -> Grid:
         h, w = img.shape[:2]

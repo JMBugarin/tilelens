@@ -68,7 +68,7 @@ def test_light_letters_are_not_taken_for_blanks():
         img, labels = render_view(scene, ViewSpec())
         for row, truths in zip(reader.read(img).cells, labels["board"], strict=True):
             for cell, truth in zip(row, truths, strict=True):
-                if truth and cell.letter and not cell.uncertain:
+                if truth and cell.letter and not cell.blank_unsure:
                     assert cell.blank == truth["blank"]
                     normal += not truth["blank"]
     assert normal >= 8

@@ -16,6 +16,7 @@ import copy
 import json
 import random
 import statistics
+import string
 import sys
 import time
 from collections import Counter
@@ -39,11 +40,9 @@ from tilelens.vision.cells import extract_glyph, find_tile_blobs, to_lab
 from tilelens.vision.lexfix import drop_isolated, settle
 from tilelens.vision.recognizer import (
     COMMITTED,
-    PRIOR_MARGIN,
-    PRIOR_MIN,
     RECENT,
     Calibration,
-    font_prior_scores,
+    stock_letter,
 )
 from tilelens.vision.values import tile_value
 
@@ -274,11 +273,9 @@ def run_rack(case: dict, scales: list[float]) -> dict:
         letters, values, sure = [], [], 0
         for b in blobs:
             glyph = extract_glyph(b.crop, b.ring)
-            ranked = sorted(font_prior_scores(glyph.vec).items(), key=lambda kv: -kv[1])
-            (top, s1), (_, s2) = ranked[0], ranked[1]
-            letters.append(top)
-            if s1 >= PRIOR_MIN and s1 - s2 >= PRIOR_MARGIN:
-                sure += 1
+            letter, clear = stock_letter(glyph.vec, string.ascii_uppercase)
+            letters.append(letter)
+            sure += clear
             values.append(tile_value(img, b.rect))
         ms = (time.perf_counter() - t0) * 1000
         truth = case["letters"]
