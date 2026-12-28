@@ -279,6 +279,29 @@ def test_a_slow_frame_still_leaves_time_for_the_window(
     session.stop()
 
 
+@pytest.mark.parametrize("act", ["rescan", "resume", "answer", "let go"])
+def test_the_loop_answers_a_click_at_once(qapp, calibration, tmp_path, act):
+    session, _, _, _ = make(qapp, calibration, tmp_path)
+    until(qapp, session)
+    session.controller.confirm_tile = lambda *a: True
+    if act == "resume":
+        session.toggle_pause()
+    if act == "let go":
+        session.select(0)
+    session.timer.start(5000)
+    {
+        "rescan": session.rescan,
+        "resume": session.toggle_pause,
+        "answer": lambda: session.confirm_tile("rack", 0, "A"),
+        "let go": lambda: session.select(0),
+    }[act]()
+    assert session.timer.interval() == 0
+    session.timer.stop()
+    session.rescan()
+    assert not session.timer.isActive()
+    session.stop()
+
+
 def test_the_first_run_checklist_follows_the_session(qapp, tmp_path, monkeypatch):
     monkeypatch.setenv("TILELENS_HOME", str(tmp_path / "home"))
     session = LiveSession(

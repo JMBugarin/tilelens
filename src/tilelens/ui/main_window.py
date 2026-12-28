@@ -1329,6 +1329,7 @@ class MainWindow(GlassWindow):
             self.session.adapter.show_on_all_spaces(int(dlg.winId()))
         if dlg.exec():
             ok = self.session.controller.apply_corrections(dlg.fixes, rack=dlg.rack)
+            self.session.wake()
             if not ok:
                 self.show_message(
                     "Some squares are still unclear; fill in every highlighted square.", "warning"

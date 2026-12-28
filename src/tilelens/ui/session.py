@@ -595,6 +595,11 @@ class LiveSession(QObject):
 
     # actions
 
+    def wake(self) -> None:
+        """The player did something: look now, not at the end of a quiet interval."""
+        if self.timer.isActive():
+            self.timer.start(0)
+
     def save_debug_dump(self) -> Path | None:
         """Write the latest frame and what was read from it. Only ever called by the user."""
         import json
@@ -639,6 +644,7 @@ class LiveSession(QObject):
             return False
         if self.controller.paused:
             self.controller.resume()
+            self.wake()
         else:
             self.controller.pause()
         return self.controller.paused
@@ -646,6 +652,7 @@ class LiveSession(QObject):
     def rescan(self) -> None:
         if self.controller is not None:
             self.controller.rescan()
+            self.wake()
 
     def set_preview_hidden(self, hidden: bool) -> None:
         self.preview_hidden = hidden
@@ -660,6 +667,7 @@ class LiveSession(QObject):
                 return
             if ctrl.hold is not None and ctrl.hold.index == index and self.selected == index:
                 ctrl.release_hold()
+                self.wake()
                 self.refresh_overlay()
                 self.selection_changed.emit(index)
                 return
@@ -681,11 +689,14 @@ class LiveSession(QObject):
     def release_hold(self) -> None:
         if self.controller is not None:
             self.controller.release_hold()
+            self.wake()
         self.refresh_overlay()
 
-    def confirm_tile(self, kind: str, where, answer: str) -> None:
-        if self.controller is not None:
-            self.controller.confirm_tile(kind, where, answer)
+    def confirm_tile(self, kind: str, where, answer: str) -> bool:
+        if self.controller is None or not self.controller.confirm_tile(kind, where, answer):
+            return False
+        self.wake()
+        return True
 
     def next_card(self) -> None:
         snap = self.snapshot
