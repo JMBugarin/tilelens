@@ -16,7 +16,7 @@ from tilelens.solver.movegen import MoveGenerator
 from tilelens.state.controller import LiveController, Status
 from tilelens.state.worker import InlineSolver
 from tilelens.vision.autoread import ViewReader, cell_sample, work_frame
-from tilelens.vision.recognizer import Calibration, RackRead
+from tilelens.vision.recognizer import UNSEEN, Calibration, CellRead, RackRead
 
 ROOT = Path(__file__).parents[1]
 CASE = next(
@@ -62,6 +62,48 @@ def test_a_window_over_the_number_does_not_make_a_blank(color, right, down):
         assert cell.blank_unsure or cell.blank == bool(want.get("blank")), want
         asked += cell.blank_unsure
     assert asked == len([t for t in tiles.values() if not t.get("blank")])
+
+
+PALE = (225, 236, 245)  # BGR; not quite the color of an empty square
+
+
+def test_a_panel_in_nearly_the_color_of_the_board_hides_its_squares():
+    reader, img, reading, tiles = read_at(1.0)
+    (top, left), (bottom, right) = min(tiles), max(tiles)
+    x0, y0, w, h = reading.grid.cell_rect(top, left)
+    x1, y1, *_ = reading.grid.cell_rect(bottom, right)
+    img[y0 - 5 : y1 + h + 5, x0 + w // 2 : x1 + w + 5] = PALE
+    again = ViewReader(reader.cal, reader.profile).read(img)
+    for r in range(top, bottom + 1):
+        for c in range(left + 1, right + 1):
+            assert again.cells[r][c].state == UNSEEN, (r, c)
+    beside = [(r, c) for r in range(top, bottom + 1) for c in (left - 1, right + 2)]
+    assert all(again.cells[r][c] == reading.cells[r][c] == CellRead() for r, c in beside)
+
+
+@pytest.mark.parametrize("tint", [(6, 2, -6), (0, 6, 10), (12, 0, -10)])
+def test_a_screen_with_other_colors_hides_no_square(tint):
+    reader, img, reading, _ = read_at(1.0)
+    tinted = np.clip(img.astype(int) + np.array(tint), 0, 255).astype(np.uint8)
+    again = ViewReader(reader.cal, reader.profile).read(tinted)
+    off = np.linalg.norm(again.features[:, :, :3] - reader.expected, axis=2)
+    assert ((off > 4) & (off < 16)).sum() > 30
+    for r, c in np.argwhere(reading.view.visible).tolist():
+        if reading.cells[r][c] == CellRead():
+            assert again.cells[r][c] == CellRead(), (r, c)
+
+
+@pytest.mark.parametrize("alone", [True, False])
+def test_a_board_without_lines_is_not_a_panel_if_all_its_squares_are_off(alone):
+    reader, _, reading, _ = read_at(1.0)
+    cells = [[CellRead() for _ in row] for row in reading.cells]
+    colors = np.dstack([reader.expected, reader.expected])
+    colors[..., 0] += 0 if alone else 6
+    colors[3, 4, 0] = reader.expected[3, 4, 0] + 6
+    flat = {k: (np.full((20, 20, 3), 90, np.uint8),) for k in range(colors[..., 0].size)}
+    reader._mark_panels(cells, colors, flat)
+    hidden = [(r, c) for r, row in enumerate(cells) for c, x in enumerate(row) if x.state == UNSEEN]
+    assert hidden == ([(3, 4)] if alone else [])
 
 
 def test_a_named_tile_keeps_its_name():

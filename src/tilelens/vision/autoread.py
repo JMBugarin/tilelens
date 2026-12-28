@@ -59,6 +59,7 @@ from tilelens.vision.recognizer import (
 from tilelens.vision.values import MAX_STAMP, ValueVotes, tile_value
 
 RING_OK = 16.0
+PANEL_COLOR = 4.0  # an empty square that is further from its color may be a panel
 UNIFORM = 9.0
 BLANK_MARK = 18.0
 BLANK_LETTER = 30.0
@@ -420,6 +421,13 @@ def _flat(crop_: np.ndarray) -> bool:
     return float(crop_.std()) < 6
 
 
+def _without_line(raw: np.ndarray) -> bool:
+    """A side of the square shows no grid line, but the color of the square."""
+    middle = np.median(raw.reshape(-1, 3), axis=0)
+    sides = raw[0], raw[-1], raw[:, 0], raw[:, -1]
+    return any(np.abs(side - middle).max(axis=1).mean() < 0.5 for side in sides)
+
+
 def _covered_by(grid, rows: int, cols: int, rects) -> np.ndarray:
     """Squares under the rack, which floats on top of the board in zoomed views."""
     if not rects:
@@ -741,6 +749,7 @@ class ViewReader:
                 self.stamp_memory.pop(square, None)
             self.unconfirmed.clear()
             self._cache = {}
+        self._mark_panels(cells, feats, fresh)
         if self._learn_new_colors():
             # read again the squares whose tile color was not known
             for r in range(rows):
@@ -758,6 +767,17 @@ class ViewReader:
         self._remember_tiles(reading)
         self._vote_values(img, reading, grid)
         return reading
+
+    def _mark_panels(self, cells, feats: np.ndarray, pictures: dict[int, tuple]) -> None:
+        """A panel can have nearly the color of an empty square. It hides the grid lines too,
+        and the squares beside it show the right color."""
+        off = np.linalg.norm(feats[:, :, :3] - self.expected, axis=2)
+        odd = (off > PANEL_COLOR) & (off < RING_OK)
+        if not odd.any() or (off <= PANEL_COLOR).sum() < odd.sum():
+            return
+        for r, c in np.argwhere(odd).tolist():
+            if cells[r][c] == CellRead() and _without_line(pictures[r * off.shape[1] + c][0]):
+                cells[r][c] = CellRead(state=UNSEEN)
 
     def _remember_tiles(self, reading: Reading) -> None:
         """Where tiles were last seen, so a later view of a repeating board lines up with them."""
