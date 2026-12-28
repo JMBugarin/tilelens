@@ -8,17 +8,40 @@
 - **The board must be on screen.** A menu, popup or another window over the board reads as
   "Board obscured". Squares behind the game's own panels (timer, rack) are never read, and
   suggestions avoid them.
+- **Blank tiles.** A blank scores zero, so a blank that is read as a normal tile makes a
+  suggested score too high, and the word list cannot notice it. TileLens knows a blank by the
+  color of its letter, by the color of its printed 0, or by a missing value.
+  - On the [one labelled board](../benchmarks/results/real-replay.json), all 18 tiles, one of
+    them a blank, were right at each size from 50% to 150%. At 45% one letter was missed. One
+    blank in one game is little evidence.
+  - A manual calibration that was saved before December 27, 2026 does not know the color of the
+    printed values. If the letter of a blank looks like every other letter, such a calibration
+    can still read it as a normal tile without a warning. Calibrate that game again. Letter
+    League uses the automatic calibration and does not need this.
+  - On synthetic zoomed views with covered squares, the reader for automatic calibrations
+    flagged 30 of 311 blanks and asked about them. It read none as a normal tile without a
+    warning.
 - **Tile values.** Rack tiles show a letter's own value, which TileLens learns. Played tiles show
   the value they scored (premiums applied) and Letter League counts that number when the tile is
   used again, so TileLens reads it per tile. A number it cannot read falls back to the letter's
-  own value, which scores such a play too low. A letter that has not been in your rack yet uses
-  the profile's value until it is.
+  own value, which scores such a play too low. On the labelled board it reads none of the 18
+  numbers at the captured size. Enlarged to 125% or 150% it reads 7, and one of them is wrong: a
+  16 is read as 8. A letter that has not been in your rack yet uses the profile's value until it
+  is.
 - **Letter League was tested live on one machine** (macOS 26.6, Apple silicon, Discord's
   windowed and maximized view). Discord's own fullscreen could not be driven from the test
   setup; the panel, overlay and dialogs were verified over a native fullscreen window of
-  another app, which is the same macOS mechanism. Blank tiles were not seen in the live game.
+  another app, which is the same macOS mechanism. No blank came up in that live test.
 - **Tentative tiles.** A game that draws placed-but-unplayed tiles exactly like played ones
-  cannot be told apart by color. Clicking a card holds the suggestion so your own placing
-  never counts as a change.
+  cannot be told apart by color. TileLens then goes by the rack: the suggestion stays while
+  tiles are missing from it. A tile that you hold in your hand for more than 5 seconds, away from
+  the board, counts as gone. Clicking a card holds the suggestion, so your own placing never
+  counts as a change.
+- **The end of a game.** When the bag is empty, the rack does not refill after your move. With
+  automatic calibration, or in a game that does not highlight the last move, TileLens cannot
+  know that the move is complete. It keeps the old suggestion with "Waiting for board" until
+  the next player's tiles are on the board. If some of the new tiles are unclear or behind a
+  panel of the game, it can wait longer. A held suggestion stays held; click its card again to
+  let it go.
 - **One turn only.** TileLens maximizes this turn's score, with no strategy, rack-leave
   evaluation or opponent modeling.
