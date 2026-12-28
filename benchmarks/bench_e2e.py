@@ -29,6 +29,7 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory(prefix="tilelens-bench-") as home:
         os.environ["TILELENS_HOME"] = home
+        os.environ["TILELENS_CACHE"] = str(Path(home) / "cache")
         return benchmark(args)
 
 

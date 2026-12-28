@@ -1,13 +1,20 @@
 import copy
 import os
+import shutil
 import tempfile
 
 import pytest
 
+from tilelens.paths import words_dir
 from tilelens.rules.profile import parse_profile
 
+_installed_words = words_dir() / "enable1.txt"
 _test_home = tempfile.TemporaryDirectory(prefix="tilelens-tests-")
 os.environ["TILELENS_HOME"] = _test_home.name
+os.environ["TILELENS_CACHE"] = os.path.join(_test_home.name, "cache")
+if _installed_words.is_file():
+    words_dir().mkdir(parents=True)
+    shutil.copy(_installed_words, words_dir())
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 TINY_VALUES = dict(
