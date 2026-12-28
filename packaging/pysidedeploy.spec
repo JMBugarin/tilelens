@@ -18,4 +18,4 @@ plugins =
 [nuitka]
 macos.permissions =
 mode = standalone
-extra_args = --quiet --noinclude-qt-translations --include-data-dir=../profiles=profiles --include-distribution-metadata=PySide6_Essentials --include-distribution-metadata=opencv-python-headless --include-distribution-metadata=numpy --include-distribution-metadata=mss
+extra_args = --quiet --macos-app-name=TileLens --macos-app-version=0.1.0 --noinclude-qt-translations --include-data-dir=../profiles=profiles --include-distribution-metadata=PySide6_Essentials --include-distribution-metadata=opencv-python-headless --include-distribution-metadata=numpy --include-distribution-metadata=mss

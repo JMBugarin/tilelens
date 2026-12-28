@@ -18,7 +18,7 @@ On a captured test window, the panel updated a median **255 ms** after the board
 - **Fast exact search.** DAWG-based move generator finds every legal placement: **1.98 ms median** on mid-game 13x13 boards with a 204k-word list. Checked against an independent brute-force solver on 400 seeded positions per test run (5,000+ more in the slow suite).
 - **Recognition.** On six Letter League rack captures, the top letter was correct for **42/42 tiles** at native size and at 80%, 65% and 50%. Printed values were correct for 42/42 at native size and 39/42 at each smaller size. 12 of the 42 tiles repeat an earlier tile of the same game. On synthetic boards in eight themes there were no silent errors: what the reader doubts, it flags.
 - **Live updates.** The app looks at the screen 10 times a second during play, skips recognition on unchanged frames and checks the latest capture before it shows a result.
-- **Engineered like a product.** Strict lint and format checks, 620 test functions including GUI and randomized suites, CI on macOS and Ubuntu, reproducible `uv` lockfile, benchmarks with raw JSON committed.
+- **Engineered like a product.** Strict lint and format checks, 621 test functions including GUI and randomized suites, CI on macOS and Ubuntu, reproducible `uv` lockfile, benchmarks with raw JSON committed.
 - **Private.** No network requests, telemetry, accounts or cloud models. Frames stay in memory.
 
 **Stack:** Python · OpenCV · NumPy · PySide6 · PyObjC/Quartz · DAWG · multiprocessing · uv · pytest · ruff · GitHub Actions
