@@ -101,7 +101,7 @@ def test_scene_carries_the_rank_the_total_and_the_guides_mode(qapp, calibration,
     snap = until(qapp, session)
     assert snap.status == Status.READY
     scene = session.overlay_scene()
-    assert scene.rank == 1 and scene.total == min(3, len(snap.result.moves))
+    assert scene.rank == 1 and scene.total == len(snap.result.moves)
     assert scene.guides_mode == "always"
     session.select(1, hold=False)
     assert session.overlay_scene().rank == 2
@@ -158,7 +158,7 @@ def test_select_keeps_hold_semantics_and_ignores_plays_that_are_not_on_show(
 ):
     session, _, _, _ = make(qapp, calibration, tmp_path)
     snap = until(qapp, session)
-    shown = min(3, len(snap.result.moves))
+    shown = len(snap.result.moves)
     session.select(shown + 4)
     assert session.selected == 0 and session.controller.hold is None
     session.select(1)

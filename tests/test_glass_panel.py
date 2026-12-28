@@ -9,6 +9,7 @@ pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PySide6.QtCore import QPoint  # noqa: E402
+from PySide6.QtGui import QFontMetricsF  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from tilelens.solver.movegen import SearchResult  # noqa: E402
@@ -54,6 +55,18 @@ def snap(plays, n=3, **kw) -> Snapshot:
     return Snapshot(**base)
 
 
+def many(plays, n):
+    return [
+        dataclasses.replace(plays[i % 3], word=f"WORD{chr(65 + i)}", score=90 - i) for i in range(n)
+    ]
+
+
+def shown(panel):
+    return [
+        (c.index, c.rank.rank, c.move_shown.word) for c in panel.cards if c.move_shown is not None
+    ]
+
+
 def test_view_maps_every_state(plays):
     ready = view_of(snap(plays))
     assert len(ready.moves) == 3 and ready.notice is None and not ready.skeleton
@@ -76,6 +89,7 @@ def test_view_maps_every_state(plays):
     assert view_of(Snapshot(Status.PAUSED, "Paused")).notice.do == "pause"
     held = view_of(snap(plays, detail=HELD, held=1))
     assert held.notice.do == "release" and held.held == 1
+    assert held.notice.text.startswith("Holding play 2.")
     stuck = view_of(Snapshot(Status.CHECK, "Solver stopped: boom"))
     assert stuck.notice.kind == "error" and stuck.tone == "error"
     assert view_of(snap(plays, detail=WAITING)).caption.startswith("This suggestion")
@@ -104,6 +118,92 @@ def test_panel_cards_selection_and_signals(qapp, plays):
     panel.cards[2].click()
     assert got == [2]
     assert panel.height() >= panel.layout().minimumSize().height()
+    panel.close()
+
+
+def test_the_arrows_replace_the_cards_with_the_next_three_plays(qapp, plays):
+    panel = GlassPanel()
+    s = snap(many(plays, 8), 8)
+    panel.show_snapshot(s, 0, 0.1)
+    panel.show()
+    pager = panel.pager
+    turned, clicked = [], []
+    panel.page_turned.connect(turned.append)
+    panel.card_clicked.connect(clicked.append)
+    assert pager.range.text() == "1 to 3"
+    assert not pager.prev.isEnabled() and pager.next.isEnabled()
+    pager.next.click()
+    assert shown(panel) == [(3, 4, "WORDD"), (4, 5, "WORDE"), (5, 6, "WORDF")]
+    assert pager.range.text() == "4 to 6" and pager.range.accessibleName() == "Plays 4 to 6 of 8"
+    assert pager.prev.isEnabled() and pager.next.isEnabled()
+    assert panel.cards[1].accessibleName().startswith("Play 5: WORDE")
+    panel.cards[1].click()
+    assert clicked == [4]
+    pager.next.click()
+    assert shown(panel) == [(6, 7, "WORDG"), (7, 8, "WORDH")]
+    assert pager.range.text() == "7 to 8" and not pager.next.isEnabled()
+    pager.next.click()
+    pager.prev.click()
+    pager.prev.click()
+    assert turned == [3, 6, 3, 0] and shown(panel)[0] == (0, 1, "WORDA")
+    panel.close()
+
+
+def test_the_page_follows_the_selection_and_a_new_position(qapp, plays):
+    panel = GlassPanel()
+    s = snap(many(plays, 9), 9, pid="a")
+    panel.show_snapshot(s, 0, 0.1)
+    panel.pager.next.click()
+    panel.show_snapshot(s, 0, 0.2)
+    assert panel.pager.range.text() == "4 to 6", "a refresh keeps the page"
+    longer = snap(many(plays, 12), 12, pid="a")
+    panel.show_snapshot(longer, 0, 0.2)
+    assert panel.pager.range.text() == "4 to 6"
+    panel.show_snapshot(longer, 8, 0.2)
+    assert panel.pager.range.text() == "7 to 9" and panel.cards[2].selected
+    panel.pager.next.click()
+    panel.show_snapshot(snap(many(plays, 12), 12, pid="b"), 0, 0.1)
+    assert panel.pager.range.text() == "1 to 3" and panel.cards[0].selected
+    panel.pager.next.click()
+    panel.show_snapshot(Snapshot(Status.READING, "Reading"), 0)
+    assert panel.pager.isHidden()
+    panel.show_snapshot(s, 0, 0.1)
+    assert panel.pager.range.text() == "1 to 3"
+    panel.close()
+
+
+def test_a_held_play_stays_held_on_its_own_card(qapp, plays):
+    panel = GlassPanel()
+    panel.show_snapshot(snap(many(plays, 9), 9, detail=HELD, held=1), 1, 0.1)
+    assert [not c.lock.isHidden() for c in panel.cards] == [False, True, False]
+    panel.pager.next.click()
+    assert all(c.lock.isHidden() and not c.selected for c in panel.cards)
+    panel.set_compact(True)
+    assert "2 of 9 · holding" in panel._bar.where.text()
+    panel.set_compact(False)
+    panel.pager.prev.click()
+    assert not panel.cards[1].lock.isHidden() and panel.cards[1].selected
+    panel.close()
+
+
+def test_captions_fit_beside_the_arrows(qapp, plays):
+    panel = GlassPanel()
+    states = [
+        {},
+        dict(detail=WAITING),
+        dict(detail="Updating"),
+        dict(coverage=Coverage.PARTIAL),
+        dict(coverage=Coverage.TRACKING),
+        dict(result=SearchResult(many(plays, 9), False, 100, 0.01)),
+    ]
+    panel.show()
+    for scale in (0.85, 1.0, 1.35):
+        panel.set_scale(scale)
+        for state in states:
+            panel.show_snapshot(snap(many(plays, 9), 9, **state), 0, 0.1)
+            text = panel.subtitle.text()
+            room = panel.subtitle.width()
+            assert QFontMetricsF(panel.subtitle.font()).horizontalAdvance(text) <= room, text
     panel.close()
 
 
@@ -213,6 +313,11 @@ def test_compact_mode(qapp, plays):
     panel._bar.prev.click()
     assert got == [1, 0, 1]
     assert "3 of 3" in panel._bar.where.text()
+    panel.show_snapshot(snap(many(plays, 5), 5), 2, 0.1)
+    panel._bar.next.click()
+    assert got[-1] == 3
+    panel.show_snapshot(snap(many(plays, 5), 5), 3, 0.1)
+    assert panel._bar.word.text() == "WORDD" and "4 of 5" in panel._bar.where.text()
     panel.show_snapshot(Snapshot(Status.CHECK, "2 squares to check"), 0)
     assert panel.glass_size()[1] == 44 and not panel._bar.status.isHidden()
     panel.set_compact(False)

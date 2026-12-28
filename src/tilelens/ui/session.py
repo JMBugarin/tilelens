@@ -31,7 +31,6 @@ from tilelens.vision.recognizer import Calibration, CalibrationError, Recognizer
 BACKDROP_EVERY = 1.0
 PANEL_SAVE_MS = 600
 MIN_REST = 0.5
-VISIBLE_PLAYS = 3
 
 
 class SuppressingSource:
@@ -82,6 +81,7 @@ class LiveSession(QObject):
         self.overlay = overlay if overlay is not None else OverlayWindow()
         self.panel = panel if panel is not None else GlassPanel()
         self.panel.card_clicked.connect(self.select)
+        self.panel.page_turned.connect(self._page_turned)
         self.panel.pause_clicked.connect(self.toggle_pause)
         self.panel.rescan_clicked.connect(self.rescan)
         self.panel.release_clicked.connect(self.release_hold)
@@ -106,6 +106,7 @@ class LiveSession(QObject):
         self.needs_letters = None
         self._saved_mark = None
         self.selected = 0
+        self._shown_pid: str | None = None
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self._tick)
@@ -598,10 +599,11 @@ class LiveSession(QObject):
             self.adopt_values(learned)
 
     def _on_update(self, snap: Snapshot) -> None:
-        if (snap.result is None or snap.status != Status.READY) and snap.held is None:
-            self.selected = 0
         if snap.held is not None:
             self.selected = snap.held
+        elif snap.result is None or snap.status != Status.READY or snap.pid != self._shown_pid:
+            self.selected = 0
+        self._shown_pid = snap.pid
         self.refresh_overlay(snap)
         self.updated.emit(snap)
 
@@ -692,11 +694,18 @@ class LiveSession(QObject):
         self.selection_changed.emit(index)
 
     def _playable(self, index: int) -> bool:
-        """A shortcut or click can name a play that is not on show; that changes nothing."""
+        """A shortcut or click can name a play that does not exist; that changes nothing."""
         snap = self.snapshot
         if snap is None or snap.result is None or snap.status != Status.READY:
             return True
-        return 0 <= index < min(VISIBLE_PLAYS, len(snap.result.moves))
+        return 0 <= index < len(snap.result.moves)
+
+    def _page_turned(self, first: int) -> None:
+        """The board shows the first play of the new page, unless another play is held."""
+        if self.controller is not None and self.controller.hold is None:
+            self.select(first, hold=False)
+        else:
+            self._place_panel()
 
     def release_hold(self) -> None:
         if self.controller is not None:
@@ -713,8 +722,7 @@ class LiveSession(QObject):
     def next_card(self) -> None:
         snap = self.snapshot
         if snap and snap.result and snap.result.moves:
-            shown = min(VISIBLE_PLAYS, len(snap.result.moves))
-            self.select((self.selected + 1) % shown, hold=False)
+            self.select((self.selected + 1) % len(snap.result.moves), hold=False)
 
     @property
     def snapshot(self) -> Snapshot | None:
@@ -808,7 +816,7 @@ class LiveSession(QObject):
         move = None if self.preview_hidden else self.selected_move()
         total = None
         if move is not None and snap.result is not None:
-            total = min(VISIBLE_PLAYS, len(snap.result.moves))
+            total = len(snap.result.moves)
         steps = (round(v / 8) for v in (board.x(), board.y(), board.width(), board.height()))
         lock = (region.width, region.height, *steps)
         return OverlayScene(
