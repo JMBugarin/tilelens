@@ -1,4 +1,5 @@
 import copy
+from collections import Counter
 
 import numpy as np
 import pytest
@@ -121,6 +122,31 @@ def test_unsure_rack_tile_does_not_stop_suggestions():
     assert ctrl.confirm_tile("rack", 4, "O")
     assert not ctrl.snapshot.unsure
     assert not ctrl.confirm_tile("rack", 4, "O")
+
+
+@pytest.mark.parametrize("frames, asks", [(2, False), (3, False), (8, False), (12, True)])
+def test_the_plays_stay_while_a_known_rack_tile_is_unclear_for_a_moment(frames, asks):
+    rec, ctrl, tick = make("CATSO")
+    tick(8)
+    shown, seen = ctrl.snapshot.result, []
+    ctrl.on_update = seen.append
+    rec.current = reading("CATSO", uncertain_rack=(4,))
+    tick(frames)
+    assert bool(ctrl.snapshot.unsure) == asks and bool(seen) == asks
+    rec.current = reading("CATSO")
+    tick(4)
+    assert ctrl.snapshot.result is shown and not ctrl.snapshot.unsure
+
+
+def test_a_new_clear_tile_ends_the_old_plays_although_another_is_unclear():
+    rec, ctrl, tick = make("CATSO")
+    tick(8)
+    rec.current = reading("CATXO", uncertain_rack=(4,))
+    tick()
+    assert ctrl.snapshot.result is None
+    tick(2)
+    snap = ctrl.snapshot
+    assert snap.status == Status.READY and snap.unsure and snap.rack == Counter("CATX")
 
 
 @pytest.mark.parametrize("moved", [False, True])

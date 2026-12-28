@@ -31,11 +31,13 @@ When a tile is unclear the loop works in this order before it asks anything:
    all words through the square are valid. A letter settled this way is reported in a notice.
 3. **Neighbors.** A tile always joins the others, so a lone unclear square with no tile beside
    it is part of the game's interface and is ignored without asking.
-4. **Walls and guesses.** What is still unclear after about 0.6 s (so animations and hover
+4. **Walls and questions.** What is still unclear after about 0.6 s (so animations and hover
    states can pass) is carried on: an unclear board square becomes a wall that no suggestion
-   may touch, and an unclear rack tile keeps its best guess. The panel then shows the best
-   candidates as letter buttons and the overlay rings that tile in amber; one tap teaches the
-   tile and the position is read again. Nothing is asked while a play is held.
+   may touch, and an unclear rack tile is left out of the search. In a new position the plays
+   without an unclear rack tile do not wait for the 0.6 s. The panel shows the best candidates
+   as letter buttons, a small letter for a blank, and the overlay rings that tile in amber; the
+   compact panel shows an amber dot. One tap teaches the tile, and the next look at the same
+   picture uses it. Nothing is asked while a play is held.
 
 ## Holding a suggestion
 
@@ -110,11 +112,11 @@ found), and the rack is looked for across the lower part of it. The change check
     so every move shown is legal and scored correctly, but it is only the best among the
     squares in view. The panel says so; zooming out once fixes this.
 - **Steady results.** While a result is shown, a new frame that contradicts nothing keeps it
-  in view: zooming, panning, unclear reads of known tiles, and tiles the player moves out of
-  the rack (dragged, or placed but not submitted) do not clear it. The panel then says the
-  suggestion stays until submit. A contradiction clears it on that frame: a tile that changed
-  or vanished, a new tile while the rack is unchanged (someone else moved), or a newly
-  highlighted tile (just played).
+  in view: zooming, panning, a known tile that is unclear for less than 0.6 s, and tiles the
+  player moves out of the rack (dragged, or placed but not submitted) do not clear it. The
+  panel then says the suggestion stays until submit. A contradiction clears it on that frame: a
+  tile that changed or vanished, a new letter in the rack, a new tile while the rack is
+  unchanged (someone else moved), or a newly highlighted tile (just played).
 - **Revealed squares.** When panning reveals squares that were unknown and the board gains
   only those, the search runs again in the background and the old result stays until the new
   one is ready.

@@ -384,9 +384,12 @@ class Reading:
             if cell.letter and cell.state in (TENTATIVE, UNKNOWN)
         ]
 
-    def rack_counter(self) -> Counter:
+    def rack_counter(self, clear: bool = False) -> Counter:
+        """The rack's tiles, or only those that read without a doubt."""
         out: Counter = Counter()
         for t in self.rack:
+            if clear and t.uncertain:
+                continue
             if t.blank:
                 out[BLANK] += 1
             elif t.letter:

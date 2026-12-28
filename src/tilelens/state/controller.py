@@ -514,10 +514,14 @@ class LiveController:
                 and not reading.warnings
                 and all(t.letter or t.blank for t in reading.rack)
             )
-            if not rack_only and now - self._soft_since < SOFT_AFTER:
+            if now - self._soft_since < SOFT_AFTER:
                 # an animation or a hover can look unclear for a moment; give it time to settle
-                self._set(Status.READING, "Reading")
-                return
+                if self._showing() and self._consistent(reading) and self._same_rack(reading):
+                    self._stable_sig = None
+                    return
+                if not rack_only:
+                    self._set(Status.READING, "Reading")
+                    return
             soft = self._soften(reading, frame)
             if soft is None:
                 self._hard_check(reading)
@@ -560,11 +564,7 @@ class LiveController:
             reading.cells[r][c] = CellRead(state=UNSEEN)
         # a guess at an unclear tile could make a suggestion nobody can play, so searches use
         # only the tiles that are certain; the panel asks about the other
-        return Counter(
-            BLANK if t.blank else t.letter
-            for t in reading.rack
-            if (t.blank or t.letter) and not t.uncertain
-        )
+        return reading.rack_counter(clear=True)
 
     @staticmethod
     def _touches_tile(reading: Reading, r: int, c: int) -> bool:
@@ -707,7 +707,7 @@ class LiveController:
             return False
         rack = reading.rack_counter()
         before = self._snapshot.rack or Counter()
-        if not reading.rack_uncertain and rack != before and rack - before:
+        if reading.rack_counter(clear=True) - before:
             return False
         taken = max(0, sum(before.values()) - sum(rack.values()))
         added = 0
@@ -735,6 +735,10 @@ class LiveController:
         if unclear and (taken == 0 or len(unclear) > 4 * taken):
             return False
         return added <= taken
+
+    def _same_rack(self, reading: Reading) -> bool:
+        """As many tiles as the shown plays were made for, whether or not all are clear now."""
+        return len(reading.rack) == sum((self._snapshot.rack or Counter()).values())
 
     def _placing(self, reading: Reading, rack: Counter) -> bool:
         """Tiles moved from the rack onto the board but not yet submitted.
