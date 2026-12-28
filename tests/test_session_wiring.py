@@ -5,6 +5,7 @@ import sys
 import textwrap
 import time
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -257,6 +258,24 @@ def test_the_compact_flag_round_trips_through_the_settings(qapp, calibration, tm
     session.settings.panel_compact = True
     session.refresh_panel()
     assert session.panel.is_compact()
+    session.stop()
+
+
+@pytest.mark.parametrize("work, pause", [(20, 80), (90, 45), (240, 120)])
+def test_a_slow_frame_still_leaves_time_for_the_window(
+    qapp, calibration, tmp_path, monkeypatch, work, pause
+):
+    session, _, _, _ = make(qapp, calibration, tmp_path)
+    clock = [100.0]
+
+    def tick():
+        clock[0] += work / 1000
+
+    session.controller.tick = tick
+    fake_time = SimpleNamespace(monotonic=lambda: clock[0])
+    monkeypatch.setattr("tilelens.ui.session.time", fake_time)
+    session._tick()
+    assert session.timer.interval() == pause
     session.stop()
 
 

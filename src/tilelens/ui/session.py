@@ -30,6 +30,7 @@ from tilelens.vision.recognizer import Calibration, CalibrationError, Recognizer
 
 BACKDROP_EVERY = 1.0
 PANEL_SAVE_MS = 600
+MIN_REST = 0.5
 VISIBLE_PLAYS = 3
 
 
@@ -475,9 +476,11 @@ class LiveSession(QObject):
             self.refresh_overlay()
         if self.panel.isVisible() and snap.published_at is not None:
             self.panel.set_age(self.controller.clock() - snap.published_at)
-        # Count capture and recognition toward the frame period, including on Retina.
-        remaining = self.controller.interval() - (time.monotonic() - started)
-        self.timer.start(max(1, round(remaining * 1000)))
+        # Count capture and recognition toward the frame period, but after a slow frame still
+        # leave this thread free for painting and clicks.
+        spent = time.monotonic() - started
+        pause = max(self.controller.interval() - spent, spent * MIN_REST)
+        self.timer.start(max(1, round(pause * 1000)))
 
     def adopt_values(self, learned: dict[str, int]) -> None:
         """Use tile values read from the game itself: save them beside the profile and
