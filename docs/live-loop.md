@@ -76,6 +76,10 @@ Every start and release is written, with its reason, to `events.log` in the data
 5. **Decision.**
    - Tentative tiles (a learned tentative color, or an unknown tile color while the rack has
      shrunk) show "Waiting for board".
+   - A rack with fewer tiles than the confirmed one also shows "Waiting for board" if nothing
+     else changed. When the missing tiles are on the board, the loop waits until they are
+     submitted or taken back. When they are not there, they are in the player's hand; after 5
+     seconds the loop accepts the short rack. Unclear rack tiles count too.
    - Anything uncertain is worked around as described above; only what cannot be goes to
      Check tiles.
    - Otherwise the position is confirmed.

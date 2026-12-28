@@ -9,7 +9,7 @@ import pytest
 from tilelens.capture.change import ChangeDetector
 from tilelens.capture.source import CallableSource
 from tilelens.rules.profile import demo_profile_dir
-from tilelens.state.controller import WAITING, LiveController, Status
+from tilelens.state.controller import HAND_AFTER, WAITING, LiveController, Status
 from tilelens.state.position import position_id
 from tilelens.state.worker import InlineSolver, ProcessSolver, SolveOutcome
 from tilelens.synth.game import FakeGame, calibration_samples
@@ -283,6 +283,54 @@ def test_drag_and_tentative_tiles_keep_the_suggestion_without_searching(calibrat
     assert snap.status == Status.READY
     assert snap.pid == h.truth_pid()
     assert not h.violations
+
+
+@pytest.mark.parametrize("theme", ["meadow", "candy"])
+@pytest.mark.parametrize("over", ["rack", "square", "corner"])
+def test_a_tile_held_still_in_the_hand_keeps_the_suggestion(calibration, theme, over):
+    if theme != "meadow":
+        samples, hint = calibration_samples([71, 72, 73], theme=theme, cell=36)
+        calibration = calibrate(samples, FakeGame(seed=71).profile, board_hint=hint)
+    h = Harness(calibration, theme=theme)
+    shown = h.settle().pid
+    searches = h.ctrl.searches_started
+    around = [(r, c) for r in (-1, 0, 1) for c in (-1, 0, 1)]
+    row, col = next(
+        (r, c)
+        for r in range(2, 11)
+        for c in range(2, 11)
+        if all(h.game.board.get(r + dr, c + dc) is None for dr, dc in around)
+    )
+    x, y, w, height = h.game.geometry.cell_rect(row, col)
+    rack = h.game.geometry.rack
+    place = {
+        "rack": (rack[0] + rack[2] / 2, rack[1] - height * 0.6),
+        "square": (x + w / 2, y + height / 2),
+        "corner": (x, y),
+    }[over]
+    slot = next(i for i, tile in enumerate(h.game.rack) if tile not in (None, "?"))
+    letter, h.game.rack[slot] = h.game.rack[slot], None
+    h.game.drag = (*place, letter)
+    for _ in range(12):
+        h.tick()
+        assert h.ctrl.snapshot.result is not None and h.ctrl.snapshot.pid == shown
+    assert h.ctrl.snapshot.detail == WAITING
+    h.game.drag, h.game.rack[slot] = None, letter
+    assert h.settle().pid == shown
+    assert h.ctrl.searches_started == searches
+    assert not h.violations
+
+
+def test_a_rack_that_stays_short_without_a_new_tile_is_believed_after_a_while(calibration):
+    h = Harness(calibration)
+    shown = h.settle().pid
+    h.game.rack[0] = None
+    h.tick(12)
+    assert (h.ctrl.snapshot.pid, h.ctrl.snapshot.detail) == (shown, WAITING)
+    h.tick(round(HAND_AFTER / 0.1))
+    snap = h.settle()
+    assert snap.status == Status.READY and snap.detail != WAITING
+    assert snap.pid == h.truth_pid() != shown
 
 
 def test_recall_returns_to_cached_result(calibration):

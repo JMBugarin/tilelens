@@ -209,6 +209,35 @@ def test_tiles_taken_from_the_rack_keep_the_suggestion(setup):
     assert len(solver.submitted) == 1
 
 
+@pytest.mark.parametrize("placed", [False, True], ids=["stays", "placed"])
+def test_an_unclear_rack_tile_does_not_make_placed_tiles_look_played(setup, placed):
+    ctrl, source, solver, scene = make(setup)
+    tiles = [t for t in scene.rack if t]
+    vague = next(t for t in tiles if tiles.count(t) == 1)
+    others = [t for t in tiles if t != vague]
+    read = ctrl.recognizer.read
+
+    def doubtful(frame):
+        reading = read(frame)
+        for tile in reading.rack:
+            tile.uncertain = tile.uncertain or tile.letter == vague
+        return reading
+
+    ctrl.recognizer.read = doubtful
+    source.frame = render_view(scene, WHOLE)[0]
+    shown = settle(ctrl)
+    assert shown.status == Status.READY and shown.rack == Counter(others)
+    spots = [(r, c) for r in range(3, 10) for c in range(3, 10) if (r, c) not in scene.tiles]
+    for letter, spot in zip([vague if placed else others[0], others[1]], spots, strict=False):
+        scene.rack[scene.rack.index(letter)] = None
+        scene.tiles[spot] = (letter, False, TENTATIVE)
+        source.frame = render_view(scene, WHOLE)[0]
+        snap = settle(ctrl)
+        assert (snap.status, snap.detail) == (Status.READY, WAITING)
+        assert snap.pid == shown.pid and snap.result is shown.result
+    assert len(solver.submitted) == 1
+
+
 @pytest.mark.gui
 def test_auto_calibration_dialog_learns_from_the_rack(setup):
     from PySide6.QtWidgets import QApplication
