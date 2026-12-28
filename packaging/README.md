@@ -24,8 +24,18 @@ tools for the C compiler.
 
 ## Checked on the build machine
 
-- `TileLens.app/Contents/MacOS/tilelens_main --version`, `check-profile` and `doctor --solver`.
-  The last one starts the solver worker process inside the frozen app.
+Run these checks from the extracted app, outside the checkout. The last command
+must report versions for PySide6, OpenCV, NumPy and mss and start the solver
+worker inside the frozen app.
+
+```bash
+cd TileLens.app/Contents/MacOS
+./tilelens_main --version
+./tilelens_main check-profile profiles/demo_garden.toml
+./tilelens_main check-profile profiles/demo_pocket.toml
+./tilelens_main doctor --solver
+```
+
 - `TileLens.app/Contents/MacOS/tilelens_main demo` started the panel and fake game and was still running without errors after 10 seconds (offscreen).
 
 These checks were not done:

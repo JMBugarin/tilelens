@@ -152,3 +152,23 @@ def test_calibrate_reports_an_unwritable_output(tmp_path, capsys):
     ]  # fmt: skip
     assert main(args) == 1
     assert "error:" in capsys.readouterr().err
+
+
+def test_frozen_doctor_reads_qt_version_without_wheel_metadata(monkeypatch):
+    from importlib import metadata
+
+    import PySide6
+
+    from tilelens import app
+
+    version = metadata.version
+
+    def without_qt(name):
+        if name == "pyside6-essentials":
+            raise metadata.PackageNotFoundError(name)
+        return version(name)
+
+    monkeypatch.setattr(metadata, "version", without_qt)
+    assert app.versions()["pyside6-essentials"] == "missing"
+    monkeypatch.setattr(app, "__compiled__", True, raising=False)
+    assert app.versions()["pyside6-essentials"] == PySide6.__version__

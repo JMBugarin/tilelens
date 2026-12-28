@@ -421,7 +421,13 @@ def versions() -> dict[str, str]:
         try:
             out[pkg] = version(pkg)
         except PackageNotFoundError:
-            out[pkg] = "missing"
+            # Nuitka can bundle Qt without exposing the wheel metadata.
+            if pkg == "pyside6-essentials" and "__compiled__" in globals():
+                import PySide6
+
+                out[pkg] = PySide6.__version__
+            else:
+                out[pkg] = "missing"
     return out
 
 
