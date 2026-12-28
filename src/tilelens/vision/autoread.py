@@ -1051,14 +1051,18 @@ class ViewReader:
             self.rack_memory.append((vec, tile.letter))
         del self.rack_memory[:-60]
 
-    def board_confirmed(self, reading: Reading) -> None:
-        """Keep the numbers read so far, and drop what was kept for tiles on squares that are
-        empty now."""
-        self.unconfirmed.clear()
+    def board_confirmed(self, reading: Reading, guessed=()) -> None:
+        """Keep the numbers of the tiles that this look shows clearly, and drop what was kept for
+        tiles on squares that are empty now. Guessed: tiles that the word list decided about."""
+
+        def clear(r, c, letter):
+            cell = reading.cells[r][c]
+            return cell.letter == letter and not cell.uncertain and (r, c) not in guessed
 
         def empty(r, c):
             return reading.cells[r][c].letter is None and reading.cells[r][c].state is None
 
+        self.unconfirmed = {tile for tile in self.unconfirmed if not clear(*tile)}
         for r, c, letter in [k for k in self.stamp_memory if empty(k[0], k[1])]:
             del self.stamp_memory[(r, c, letter)]
         for square in [k for k in self.board_fixes if empty(*k)]:

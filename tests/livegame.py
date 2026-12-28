@@ -267,8 +267,11 @@ class ViewReader(Reader):
         for i in rack_fixes or {}:
             self.taught.add(view.rack[i].id)
 
-    def board_confirmed(self, reading):
-        self.unconfirmed.clear()
+    def board_confirmed(self, reading, guessed=()):
+        for shape in [s for s in self.unconfirmed if s[0] not in guessed]:
+            cell = reading.cells[shape[0][0]][shape[0][1]]
+            if cell.letter == shape[1] and not cell.uncertain:
+                self.unconfirmed.remove(shape)
         for memory in (self.fixes, self.stamps):
             for shape in [k for k in memory if reading.cells[k[0][0]][k[0][1]] == CellRead()]:
                 del memory[shape]

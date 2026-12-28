@@ -2,6 +2,7 @@
 
 import copy
 import json
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -236,21 +237,24 @@ def test_the_last_answer_for_a_tile_counts(board):
         assert reader.read(img).cells[r][c].letter == answer
 
 
-@pytest.mark.parametrize("confirmed", [False, True])
+@pytest.mark.parametrize("confirmed", [None, "clear", "unclear", "out of view"])
 def test_numbers_of_a_passing_look_do_not_reach_another_board(board, confirmed):
     img, _, f_square, (r, c), empty = board
     reader = new_reader()
     first = reader.read(img)
     assert first.cells[r][c].value == 8
     if confirmed:
+        look = {"unclear": {"uncertain": True}, "out of view": {"letter": None, "state": UNSEEN}}
+        for row in first.cells:
+            row[:] = [replace(cell, **look.get(confirmed, {})) for cell in row]
         reader.board_confirmed(first)
     unnumbered = without_number(img, first, (r, c))
     assert reader.read(unnumbered).cells[r][c].value == 8  # one tile, seen before
     other = without_tile(unnumbered, first, f_square, empty)  # a tile is gone: another board
     for _ in range(2):
         cell = reader.read(other).cells[r][c]
-    # after a confirmed look the loop decides if this is another game
-    assert (cell.letter, cell.value) == ("G", 8 if confirmed else None)
+    # after a look that confirmed the tiles, the loop decides if this is another game
+    assert (cell.letter, cell.value) == ("G", 8 if confirmed == "clear" else None)
 
 
 def test_another_letter_that_may_be_a_blank_is_another_tile(board):

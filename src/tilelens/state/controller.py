@@ -633,7 +633,7 @@ class LiveController:
             self.memory.keep(reading, self._guessed, unclear)
         confirmed = getattr(self.recognizer, "board_confirmed", None)
         if confirmed is not None:
-            confirmed(reading)
+            confirmed(reading, self._guessed)
         self._confirm(reading.placed(), rack, order, now, doubted)
 
     def _settle(self, reading: Reading) -> LexResult:
