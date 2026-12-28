@@ -1,10 +1,13 @@
 import copy
 import os
+import tempfile
 
 import pytest
 
 from tilelens.rules.profile import parse_profile
 
+_test_home = tempfile.TemporaryDirectory(prefix="tilelens-tests-")
+os.environ["TILELENS_HOME"] = _test_home.name
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 TINY_VALUES = dict(
