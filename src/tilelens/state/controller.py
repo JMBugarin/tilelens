@@ -17,7 +17,7 @@ from tilelens.solver.movegen import SearchResult
 from tilelens.state.memory import NAMED, BoardMemory, Coverage, KnownTile
 from tilelens.state.names import square_name
 from tilelens.state.position import position_id
-from tilelens.vision.lexfix import drop_isolated, settle, valid_word_cells
+from tilelens.vision.lexfix import LexResult, drop_isolated, settle, valid_word_cells
 from tilelens.vision.recognizer import (
     COMMITTED,
     RECENT,
@@ -182,6 +182,8 @@ class LiveController:
         self._looked_at = clock()
         self._force = False
         self._confirmed_rack_size: int | None = None
+        self._most_tiles = 0  # the largest confirmed rack of this game
+        self._disputed = False  # too little in view tells a known tile from another game's
         self._searching: str | None = None  # the position the solver works on for us
         self._read: tuple[np.ndarray, Reading] | None = None  # reused for an identical frame
         self._confirmed_at: float | None = None
@@ -580,8 +582,9 @@ class LiveController:
             return
         if self.soft:
             drop_isolated(reading)
-        fixed = settle(reading, self.lexicon) if self.lexicon is not None else None
+        fixed = self._settle(reading) if self.lexicon is not None else None
         self._guessed = {(r, c) for r, c, _, _ in fixed.changed} if fixed is not None else set()
+        unclear = self._unclear_tiles(reading)
         doubted = ()
         if not reading.confident:
             if not self.soft:
@@ -624,11 +627,36 @@ class LiveController:
         remember = getattr(self.recognizer, "remember_rack", None)
         if remember is not None and not reading.rack_uncertain:
             remember(reading)
-        self.memory.keep(reading, self._guessed)
+        if not self._disputed:  # else tiles of this view would support the old one
+            self.memory.keep(reading, self._guessed, unclear)
         confirmed = getattr(self.recognizer, "board_confirmed", None)
         if confirmed is not None:
             confirmed(reading)
         self._confirm(reading.placed(), rack, order, now, doubted)
+
+    def _settle(self, reading: Reading) -> LexResult:
+        """Let the word list decide about unclear tiles. If it finds a disputed tile again, that
+        tile is as it was, with its number."""
+        fixed = settle(reading, self.lexicon)
+        for change in list(fixed.changed) if self._disputed else ():
+            r, c = change[:2]
+            cell, known = reading.cells[r][c], self.memory.tiles.get((r, c))
+            if known is not None and (cell.letter, cell.blank) == known[:2]:
+                reading.cells[r][c] = replace(cell, value=known.stamp)
+                fixed.changed.remove(change)
+        return fixed
+
+    def _unclear_tiles(self, reading: Reading) -> dict[tuple[int, int], set[str]]:
+        """The letters that each unclear tile can be. With a tile out of the rack, an unclear square
+        can be the player's hand."""
+        if len(reading.rack) < self._most_tiles:
+            return {}
+        cells = {(r, c): reading.cells[r][c] for r, c in (*reading.uncertain_cells, *self._guessed)}
+        return {
+            square: {cell.letter} if cell.only_blank else {cell.letter, *cell.candidates}
+            for square, cell in cells.items()
+            if cell.letter
+        }
 
     def _hard_check(self, reading: Reading) -> None:
         self._check_reading = reading
@@ -732,7 +760,8 @@ class LiveController:
     def _recall(self, reading: Reading) -> None:
         """Played tiles never change, so a known tile settles an unclear read of its square, if
         the shape there can be its letter. It also settles a clear one that takes it for a similar
-        letter at another zoom."""
+        letter at another zoom. With too little else in view that looks as before, that clear tile
+        can be another game's: then the word list or the player decides."""
         for (r, c), known in self.memory.tiles.items():
             cell = reading.cells[r][c]
             if not cell.letter or cell.state == TENTATIVE:
@@ -741,6 +770,18 @@ class LiveController:
                 if known.score != NAMED and known.letter not in (cell.letter, *cell.candidates):
                     continue
             elif (cell.letter, cell.blank) == known[:2] or not self._misread(reading, cell, known):
+                continue
+            elif self._disputed:
+                same_letter = cell.letter == known.letter
+                reading.cells[r][c] = replace(
+                    cell,
+                    uncertain=True,
+                    reason="possible blank" if same_letter else "letter is unclear",
+                    blank_unsure=cell.blank_unsure or cell.blank != known.blank,
+                    only_blank=same_letter,
+                    letter_score=cell.letter_score if same_letter else 0.5,
+                    candidates=tuple(dict.fromkeys((cell.letter, known.letter))),
+                )
                 continue
             reading.cells[r][c] = replace(
                 cell,
@@ -775,7 +816,8 @@ class LiveController:
         board is another game's or a play was taken back. This looks at the view before known
         tiles settle it. A shape that is unclear, or that another zoom can explain, is no proof:
         then more tiles must look as they did than look different."""
-        changed, odd, same = False, 0, 0
+        self._disputed = changed = False
+        odd = same = misread = 0
         for (r, c), known in self.memory.tiles.items():
             cell = reading.cells[r][c]
             if cell.state == TENTATIVE:
@@ -792,17 +834,28 @@ class LiveController:
                 changed |= bool(known.stamp) and reading.renumbered(cell, known.stamp)
             elif not self._similar(reading, cell, known):
                 changed = True
+            elif self._misread(reading, cell, known):
+                misread += 1
             else:
-                odd += not self._misread(reading, cell, known)
+                odd += 1
+        for (r, c), letters in self.memory.unclear.items():
+            cell = reading.cells[r][c]
+            if cell.state != UNSEEN and (cell.only_blank or not cell.uncertain):
+                same += cell.letter in letters
+                odd += cell.letter not in letters
         # a tile in the player's hand can lie over a played one
-        out = self.last_confirmed is not None and len(reading.rack) < self._confirmed_rack_size
+        out = len(reading.rack) < self._most_tiles
         in_hand, _ = self._moved(reading) or (0, ())
-        return (changed and not in_hand) or (odd >= max(1, same) and not out)
+        if (changed and not in_hand) or (odd >= max(1, same) and not out):
+            return True
+        self._disputed = misread > 0 and odd + misread >= same
+        return False
 
     def _start_over(self, reading: Reading, frame) -> Reading:
         """Forget what belonged to the squares of the old board, and read the picture without it."""
         self.memory.forget()
         self.last_confirmed = self._assumed = None
+        self._most_tiles = 0
         new_game = getattr(self.recognizer, "new_game", None)
         if new_game is None:
             return reading
@@ -929,6 +982,7 @@ class LiveController:
         doubted=(),
     ) -> None:
         self._confirmed_rack_size = max(sum(rack.values()), self._rack_tiles)
+        self._most_tiles = max(self._most_tiles, self._confirmed_rack_size)
         board, coverage = self.memory.update(board, rack, doubted)
         self.last_confirmed = (board, Counter(rack), order)
         self._confirmed_at = now
@@ -987,7 +1041,7 @@ class LiveController:
         if self.soft:
             drop_isolated(reading)
         if self.lexicon is not None:
-            settle(reading, self.lexicon)
+            self._settle(reading)
         if not reading.confident:
             return
         board, _ = memory.update(reading.placed(), rack)
@@ -1139,7 +1193,7 @@ class LiveController:
         if again.confident and again.placed() == board and again.rack_counter() == rack_counter:
             self._stable_sig = again.signature()
             self._candidate_sig = self._stable_sig
-        self.memory.keep(reading, self._guessed)
+        self.memory.keep(reading, self._guessed, {})
         self._confirm(board, rack_counter, letters, self.clock())
         for (r, c), fix in fixes.items():
             self.memory.tiles.pop((r, c), None)

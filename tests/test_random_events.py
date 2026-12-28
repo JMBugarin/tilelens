@@ -8,6 +8,13 @@ from livegame import Game
 SEEDS = [*range(300), 330, 535, 624, 1506, 2021, 3957, 4146]
 # those that show an old check window that is applied, and a typed rack that is not learned
 CHECKED = [*range(200), 200, 601, 725, 1378]
+# seed, most events and share of equal frames of games that seldom come up: a clear letter of a new
+# game replaced by the old one, a search dropped when a tile is placed, and doubted known tiles
+RARE = [
+    *((seed, 6, 0.5) for seed in (1100081, 1102031, 1103166, 1104297, 1104501)),
+    *((722925, 25, 0.0), (737273, 12, 1.0), (750727, 12, 0.0), (830657, 12, 1.0)),
+    *((847454, 25, 1.0), (945922, 25, 1.0), (950557, 12, 0.0)),
+]
 
 
 @pytest.mark.parametrize("follows", [False, True], ids=["calibrated", "found"])
@@ -19,6 +26,12 @@ def test_the_loop_ends_at_what_a_new_look_shows(follows):
         if problems:
             wrong[seed] = game.log, problems
     assert not wrong
+
+
+@pytest.mark.parametrize("seed,most,equal", RARE)
+def test_the_loop_ends_at_what_a_new_look_shows_in_rare_games(seed, most, equal):
+    game = Game(seed, True, equal)
+    assert not game.play(most), game.log
 
 
 def test_the_check_window_can_be_open_while_the_game_goes_on():

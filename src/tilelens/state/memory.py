@@ -18,7 +18,7 @@ read without a doubt, or named by the player, is kept until the view shows anoth
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from enum import StrEnum
 from typing import NamedTuple
 
@@ -60,10 +60,12 @@ class BoardMemory:
         self.rack: Counter | None = None
         self.open = False
         self.tiles: dict[tuple[int, int], KnownTile] = {}
+        self.unclear: dict[tuple[int, int], set[str]] = {}  # square: what its tile can be
 
     def remember(self, row: int, col: int, tile: tuple[str, bool], size: float) -> None:
         """Keep a tile the player named, as if it had been read there."""
         self.tiles[(row, col)] = KnownTile(*tile, size, NAMED)
+        self.unclear.pop((row, col), None)
         mem = self.board
         if mem is None:
             return
@@ -72,10 +74,19 @@ class BoardMemory:
         cells[row][col] = tile
         self.board = Board(mem.width, mem.height, cells, stamps, mem.bounds)
 
-    def keep(self, reading: Reading, guessed: Collection[tuple[int, int]] = ()) -> None:
-        """Keep the clear tiles of a confirmed reading. guessed are those that only the word
-        list settled; the next look decides again."""
+    def keep(
+        self,
+        reading: Reading,
+        guessed: Collection[tuple[int, int]],
+        unclear: Mapping[tuple[int, int], set[str]],
+    ) -> None:
+        """Keep the clear tiles of a confirmed reading, and what the unclear ones can be. guessed
+        are those that only the word list settled; the next look decides again."""
         size = reading.grid.pitch_x
+        for r, c in list(self.unclear):
+            if reading.cells[r][c].state != UNSEEN:
+                del self.unclear[(r, c)]
+        self.unclear.update(unclear)
         for r, row in enumerate(reading.cells):
             for c, cell in enumerate(row):
                 square = (r, c)

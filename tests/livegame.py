@@ -9,6 +9,7 @@ import random
 from collections import Counter
 from dataclasses import dataclass, replace
 from types import SimpleNamespace
+from typing import NamedTuple
 
 import numpy as np
 from conftest import make_profile
@@ -113,6 +114,14 @@ class View:
         return "letter" if tile.id in self.dim else (self.far and tile.far) or tile.doubt
 
 
+class Known(NamedTuple):
+    """A tile that the loop read clearly, or that the player named."""
+
+    tile: Tile
+    number: int | None
+    far: bool
+
+
 class Reader:
     """Like the calibrated reader: the board stays in place, the last move has a highlight and a
     tile that is not submitted has a color of its own."""
@@ -180,8 +189,9 @@ class Reader:
             why = "letter is unclear"
             return CellRead(look, tile.blank, state, True, why, 0.5, (look, tile.letter))
         if doubt == "blank":
-            why, best = "possible blank", (tile.letter, look)
-            return CellRead(tile.letter, True, state, True, why, 0.99, best, blank_unsure=True)
+            best = tile.letter, look
+            read = CellRead(tile.letter, True, state, True, "possible blank", 0.99, best)
+            return replace(read, blank_unsure=True, only_blank=True)
         if doubt == "look":
             return CellRead(look, tile.blank, state, False, "", 0.95, (look, tile.letter))
         return CellRead(tile.letter, tile.blank, state, False, "", 0.99, (tile.letter, look))
@@ -279,7 +289,7 @@ def shown(snap):
         "rack": snap.rack,
         "plays": moves,
         "coverage": snap.coverage,
-        "asks": snap.unsure,
+        "asks": [(kind, where) for kind, where, *_ in snap.unsure],
         "notice": snap.notice[:4],  # which of the letters it names is not important
         "held": snap.held,
     }
@@ -303,12 +313,12 @@ class Game:
         self.frame = None
         self.ids = 0
         self.epoch = 0  # counts the times that tiles left the board
-        self.old = {}  # square: tile and number, of the tiles that the loop read clearly
+        self.old = {}  # square: Known
         self.lately = set()  # those that it read since a tile was last seen to go
         self.printed = {}  # square: tile, of the numbers that were close enough to read
         self.answered = {}  # tile id: epoch in which the player named it
         self.numbers = {}  # tile id and number: epoch in which the loop saw it
-        self.asked, self.asking = {}, ()
+        self.asked, self.asking, self.asked_far = {}, (), False
         self.on_board = set()
         self.base = self.confirmed = None  # the position that the loop confirmed last
         self.at = None  # and the table then
@@ -416,15 +426,20 @@ class Game:
                     self.printed = {}
             self.printed.update({} if view.far else clear)
         if snap.unsure is not self.asking:
-            self.asking = snap.unsure
+            self.asking, self.asked_far = snap.unsure, view.far
             squares = {sq: t for sq, t, _ in view.tiles}
             self.asked = {
                 (kind, where): view.rack[where] if kind == "rack" else squares.get(where)
                 for kind, where, *_ in snap.unsure
             }
+            for kind, where, _, answers in snap.unsure:
+                tile = self.asked[kind, where]
+                if tile and where not in view.over and self.name(tile) not in answers:
+                    self.faults.append(f"{answers} are offered at {where}, not {self.name(tile)}")
         if self.held is not None and (snap.held is None or self.position() != self.held[:2]):
             misread = any(view.doubt(t) == "look" for _, t, _ in view.tiles)
-            if snap.held is None and self.position() == self.held[:2] and not misread:
+            now = self.position() == self.held[:2] and not self.renumbered(view)
+            if snap.held is None and now and not misread:
                 self.faults.append("a hold ended by itself")
             self.held = None if snap.held is None else self.held
         if ctrl.last_confirmed is self.confirmed:
@@ -432,7 +447,7 @@ class Game:
         self.confirmed = ctrl.last_confirmed
         if self.other_board(view):
             now = {sq: t.id for sq, t, _ in view.tiles}
-            self.old = {sq: x for sq, x in self.old.items() if x[0].id == now.get(sq)}
+            self.old = {sq: x for sq, x in self.old.items() if x.tile.id == now.get(sq)}
             self.numbers = {}
             self.lately = set()
         if self.confirmed is None:
@@ -451,21 +466,50 @@ class Game:
         }
         read = {(t.row, t.col): (t.letter, t.blank) for t in board.tiles()}
         there = {sq for sq, *_ in view.tiles} | set(view.over)
+        asks = {where for kind, where, *_ in snap.unsure if kind == "cell"}
         for sq, t in clear.items():
             if read.get(sq) == face(t):
                 # a number can also be known from a near look that was not confirmed
+                was = self.old.get(sq, Known(t, None, view.far))
                 known = not view.far or board.stamp(*sq) == t.value
-                self.old[sq] = t, t.value if known else self.old.get(sq, (t, None))[1]
-                self.lately.add(sq)
+                far = was.far if face(was.tile) == face(t) else view.far
+                self.old[sq] = Known(t, t.value if known else was.number, far)
+                self.lately |= {sq} if view.clear(sq, t) else set()
                 if not view.far:
                     self.numbers[t.id, t.value] = self.epoch
             elif not view.clear(sq, t):
                 self.lost += 1
+            elif (sq in self.old and self.alike(view, self.old[sq], t)) or (
+                sq in asks and self.disputed(view, sq, t)
+            ):
+                continue
             elif sq in self.board and any(n in there for n in beside(sq)):
                 self.faults.append(f"confirmed {read.get(sq)} at {sq}, which shows {face(t)}")
         for sq in read:
             if view.sees(sq) and sq not in there:
                 self.faults.append(f"confirmed {read[sq]} at {sq}, which is empty")
+
+    @staticmethod
+    def name(tile):
+        return tile.letter.lower() if tile.blank else tile.letter
+
+    def disputed(self, view, sq, tile):
+        """How a clear tile looks if it can also be the tile that the loop knows, from another
+        zoom. Then the loop may ask which of them it is."""
+        known = self.ctrl.memory.tiles.get(sq)
+        look = LOOKS[tile.letter]
+        seen = look if view.doubt(tile) == "look" else tile.letter
+        if view.doubt(tile) not in ("", "look") or known is None:
+            return ""
+        if known.size == (FAR if view.far else NEAR) or known.letter not in (tile.letter, look):
+            return ""
+        return "blank" if seen == known.letter else "letter"
+
+    def renumbered(self, view):
+        """A near view shows that the confirmed numbers are another game's."""
+        board, near = self.base[0], not view.far
+        clear = [(sq, t) for sq, t, _ in view.tiles if near and view.clear(sq, t)]
+        return any(board.stamp(*sq) not in (None, t.value) for sq, t in clear)
 
     def position(self):
         """The board and all of the player's tiles, wherever they are."""
@@ -626,10 +670,10 @@ class Game:
         tile = self.asked[kind, where]
         if tile is None:
             return  # a tile in the player's hand
-        if self.ctrl.confirm_tile(kind, where, tile.letter.lower() if tile.blank else tile.letter):
+        if self.ctrl.confirm_tile(kind, where, self.name(tile)):
             self.answered[tile.id] = self.epoch
             if kind == "cell":
-                self.old[where] = tile, None
+                self.old[where] = Known(tile, None, self.asked_far)
                 self.lately.add(where)
         self.show()
 
@@ -652,7 +696,7 @@ class Game:
             for sq, (tile, submitted) in ((sq, x) for sq, x in unclear.items() if x):
                 self.answered[tile.id] = self.epoch
                 if submitted:
-                    self.old[sq] = tile, None
+                    self.old[sq] = Known(tile, None, view.far)
                     self.lately.add(sq)
         self.show()
 
@@ -775,15 +819,18 @@ class Game:
         old = {sq: x for sq, x in old.items() if sq in self.lately or not lately}
         tiles, numbers = [], {}
         for sq, tile, submitted in view.tiles:
-            was, number = old.get(sq, (None, None))
+            was = old.get(sq)
             stamp, printed = board.stamp(*sq), (tile.id, tile.value)
-            passing = self.printed.get(sq, tile)
+            number, passing = was and was.number, self.printed.get(sq, tile)
+            open_to_doubt = was and (view.doubt(tile) == "letter" or self.alike(view, was, tile))
             if sq in asks:
                 self.lost += self.answered.get(tile.id) == self.epoch
-            elif known and tile.id in self.answered:
+                if doubt := self.disputed(view, sq, tile):
+                    tile = replace(tile, doubt=doubt, far=doubt)
+            elif known and tile.id in self.answered and (sq in self.lately or not lately):
                 tile = replace(tile, doubt="", far="")
-            elif was and view.doubt(tile) and face(was) == board.get(*sq):
-                tile = Tile(tile.id, *face(was), number)
+            elif open_to_doubt and face(was.tile) == board.get(*sq):
+                tile = Tile(tile.id, *face(was.tile), number)
             if stamp and stamp in (printed[1], number, passing.value):
                 numbers[(sq, tile.letter)] = stamp
             elif self.numbers.get(printed) == self.epoch:
@@ -797,16 +844,28 @@ class Game:
         """A square that showed a tile clearly is empty now, or clearly shows another tile or
         number, or a tile that is not submitted."""
         tiles = {sq: (t, submitted) for sq, t, submitted in view.tiles}
-        for sq, (was, number) in self.old.items():
+        out = len(view.rack) < self.ctrl._most_tiles
+        for sq, was in self.old.items():
             t, submitted = tiles.get(sq, (None, False))
             if view.sees(sq) and not submitted:
                 return True
-            if not view.sees(sq) or not view.clear(sq, t):
+            if not view.sees(sq) or sq in view.over or view.doubt(t) in ("letter", "look"):
                 continue
-            renumbered = self.follows and number and not view.far and t.value != number
-            if face(t) != face(was) or renumbered:
+            # from afar it can be one misread tile, or the tile in the player's hand lies there
+            similar = view.far != was.far and LOOKS[t.letter] == was.tile.letter
+            if not self.alike(view, was, t) and not (similar and out):
+                return True
+            near = self.follows and not view.far and view.clear(sq, t)
+            if near and was.number and t.value != was.number:
                 return True
         return False
+
+    def alike(self, view, was, tile):
+        """It can be the known tile. A blank can look like a normal tile of the same letter from
+        afar, and the reader takes one for the other after the player named it."""
+        same = was.tile.letter == tile.letter
+        open_blank = view.far or view.doubt(tile) == "blank" or was.tile.id in self.answered
+        return face(was.tile) == face(tile) or (same and open_blank)
 
     def watch(self, view, numbers=None, warned=True):
         shots, frame, time = [view], self.frame, self.time

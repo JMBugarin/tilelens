@@ -747,6 +747,125 @@ def test_known_tiles_under_a_lifted_one_are_not_another_game():
     assert snap.board.get(6, 6) == ("A", True) and not snap.unsure
 
 
+def test_a_tile_can_be_in_the_hand_although_the_rack_is_as_it_was_confirmed():
+    """An opponent played while the O was lifted, so the rack was confirmed without it."""
+    rec, ctrl, tick = game_with_an_answered_blank(6)
+    board = {(6, 5): "C", (6, 7): "T", (6, 8): "S", (7, 7): "A"}
+    blank = played("A", blank=True, uncertain=True, blank_unsure=True)
+    rec.current = reading("CATS", board)
+    rec.current.cells[6][6] = blank
+    tick(12)
+    assert ctrl.snapshot.rack == Counter("CATS")
+    rec.current = reading("CTSO", board)  # the O is back, and the A is over the board
+    for r, c in ((6, 6), (6, 7), (7, 6), (7, 7)):
+        look = {"letter_score": 0.5, "candidates": ("X", "K")}
+        rec.current.cells[r][c] = played("X", uncertain=True, **look)
+    tick(12)
+    rec.current = reading("CATSO", board)
+    rec.current.cells[6][6] = blank
+    tick(12)
+    snap = ctrl.snapshot
+    assert snap.board.get(6, 6) == ("A", True) and not snap.unsure
+
+
+@pytest.mark.parametrize(
+    "rack, now, asked_again",
+    [
+        ("CATSO", played("T"), True),
+        ("CATSO", CellRead(), True),
+        ("CATSO", played("X"), False),  # the same tile, which is clear by now
+        ("CATS", CellRead(), False),  # it was the tile in the player's hand
+    ],
+)
+def test_an_unclear_tile_can_tell_two_games_apart(rack, now, asked_again):
+    """The answered blank fits the new board too, and no other clear tile is in view."""
+    rec, ctrl, tick = game_with_an_answered_blank(6)
+
+    def beside_the_blank(rack, cell):
+        rec.current = reading(rack)
+        rec.current.cells[6][5] = rec.current.cells[6][8] = CellRead(state="unseen")
+        rec.current.cells[6][6], rec.current.cells[6][7] = maybe_blank("A"), cell
+
+    ctrl.memory.tiles.pop((6, 7))  # its T was never clear
+    unclear = played("X", uncertain=True, letter_score=0.5, candidates=("X", "K"))
+    beside_the_blank(rack, unclear)
+    tick(70)
+    assert ctrl.snapshot.board.get(6, 6) == ("A", True)
+    beside_the_blank("CATSO", now)
+    tick(12)
+    assert (ctrl.snapshot.board.get(6, 6) != ("A", True)) == asked_again
+
+
+def from_afar(unseen, middle):
+    """The view of a row C A T S from another zoom, with some of its squares out of view and a
+    new tile."""
+    row = {(6, 5): "C", (6, 6): "A", (6, 7): "T", (6, 8): "S"}
+    view = zoomed("CATSO", {**row, (7, 7): "O"}, 10)
+    view.cells[6][6] = middle
+    for c in unseen:
+        view.cells[6][c] = CellRead(state="unseen")
+    return view
+
+
+CLEAR_A = played("A", letter_score=0.95, candidates=("A", "O"))
+CLEAR_O = played("O", letter_score=0.95, candidates=("O", "A"))
+
+
+@pytest.mark.parametrize(
+    "named, shown, unseen, choices",
+    [
+        ("a", CLEAR_A, (5, 8), ("A", "a")),
+        ("A", CLEAR_O, (5, 8), ("O", "A")),
+        ("a", CLEAR_O, (5, 8), ("O", "o", "A", "a")),
+        ("a", CLEAR_A, (8,), None),  # two tiles look as before
+        ("A", CLEAR_O, (8,), None),
+    ],
+)
+def test_a_known_tile_needs_others_to_replace_a_clear_one(named, shown, unseen, choices):
+    """Another zoom can explain the difference, but so can another game."""
+    rec, ctrl, tick = game_with_an_answered_blank(6, 20)
+    assert ctrl.memory.tiles[(6, 6)][:2] == ("A", True)
+    ctrl.memory.remember(6, 6, ("A", named == "a"), 20)
+    rec.current = from_afar(unseen, shown)
+    for _ in range(3):  # it stays so
+        tick(12)
+        snap = ctrl.snapshot
+        if choices is None:
+            assert snap.board.get(6, 6) == ("A", named == "a") and not snap.unsure
+        else:
+            assert snap.board.is_unknown(6, 6)
+            assert [(where, ways) for _, where, _, ways in snap.unsure] == [((6, 6), choices)]
+    for answer in choices or ():
+        assert ctrl.confirm_tile("cell", (6, 6), answer) == (answer == choices[0])
+    if choices:
+        tick(12)
+        assert ctrl.snapshot.board.get(6, 6) == (choices[0], False) and not ctrl.snapshot.unsure
+
+
+def test_the_word_list_can_tell_a_known_tile_from_a_clear_one():
+    rec, ctrl, tick = make("CATSO")
+    rec.current = zoomed("CATSO", {(6, 6): "A", (6, 7): "T"}, 20)
+    tick(12)
+    rec.current = zoomed("CATSO", {(6, 6): "A"}, 10)
+    rec.current.cells[6][7] = played("I", letter_score=0.95, candidates=("I", "T"))
+    tick(12)
+    assert ctrl.snapshot.board.get(6, 7) == ("T", False) and not ctrl.snapshot.unsure
+
+
+def test_the_fullest_rack_belongs_to_its_game():
+    rec, ctrl, tick = make("CATSOTT")
+    rec.current = reading("CATSOTT", board={(6, 5): "C", (6, 6): "A", (6, 7): "T"})
+    tick(12)
+    rec.current = reading("CATSO", board={(6, 5): "T", (6, 6): "O"})  # with fewer tiles
+    tick(12)
+    assert ctrl.snapshot.board.letter(6, 6) == "O"
+    rec.current = reading("CATSO")  # a third game: only a shape that cannot be the T shows it
+    rec.current.cells[6][5] = played("X", uncertain=True, letter_score=0.5, candidates=("X", "K"))
+    rec.current.cells[6][6] = played("C", uncertain=True, letter_score=0.5, candidates=("C", "O"))
+    tick(12)
+    assert [where for _, where, *_ in ctrl.snapshot.unsure] == [(6, 5), (6, 6)]
+
+
 def test_another_game_is_seen_after_a_partial_view():
     rec, ctrl, tick = game_with_an_answered_blank(10)
     part = zoomed("CATSX", {(4, 4): "A", (4, 5): "T"}, 20)
