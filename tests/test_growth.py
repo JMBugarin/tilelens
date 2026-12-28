@@ -9,6 +9,7 @@ import copy
 import random
 import tomllib
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -321,8 +322,11 @@ def test_the_side_of_a_window_is_not_the_edge_of_the_board(grown_profile, monkey
     assert again.bounds == free.bounds and (again.view.visible == free.view.visible).all()
 
 
-@pytest.mark.parametrize("side", ["left", "right", "top"])
-@pytest.mark.parametrize("share", [0.3, 0.45])
+OVER = [("left", 0.3), ("left", 0.45), ("right", 0.3), ("right", 0.45), ("top", 0.3), ("top", 0.45),
+        ("top", 0.57), ("bottom", 0.3), ("bottom", 0.57)]  # fmt: skip
+
+
+@pytest.mark.parametrize("side,share", OVER)
 def test_a_window_over_one_side_does_not_change_the_position(
     grown_profile, monkeypatch, side, share
 ):
@@ -529,6 +533,35 @@ def test_a_packed_board_stays_where_it_was_behind_a_window(
     view = reader.locate(window_around(grid, img, r0, c0, rows, cols))
     squares = [(r, c) for r in range(r0, r0 + rows) for c in range(c0, c0 + cols)]
     assert same_squares(view, grid, squares)
+
+
+# right and down
+MOVES = [("left", 0.23, 265, 282), ("right", 0.28, 313, 57), ("bottom", 0.34, -279, -395)]
+
+
+@pytest.mark.parametrize("side,share,right,down", MOVES)
+def test_a_window_does_not_show_where_a_moved_board_is(
+    grown_profile, grown, side, share, right, down
+):
+    """The known tiles in view show it. Any place would do for the ones under the window."""
+    grid, img = grown
+    reader = new_reader(grown_profile)
+    before = reader.read(img)
+    reader.locate(side_window(zoomed(img, 1.0, right, down), side, share))
+    there = replace(grid, x0=grid.x0 + right, y0=grid.y0 + down)
+    assert same_squares(reader.view, there, np.argwhere(before.view.visible))
+
+
+def test_a_board_that_is_dragged_away_from_its_tiles_keeps_its_place(grown_profile, grown):
+    grid, img = grown
+    reader = new_reader(grown_profile)
+    reader.read(img)
+    lowest = max(y + h for _, y, _, h in (grid.cell_rect(*sq) for sq in reader.hint.tiles))
+    for up in range(60, 800, 60):
+        view = reader.locate(zoomed(img, 1.0, 0, -up))
+        there = replace(grid, y0=grid.y0 - up)
+        assert same_squares(view, there, [(30, c) for c in range(14, 40)]), up
+    assert up > lowest  # no tile is in view now
 
 
 @pytest.mark.parametrize("zoom", [0.97, 0.98, 1.02, 1.03])

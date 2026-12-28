@@ -482,15 +482,16 @@ def _star_cells(strict, frac):
     return out
 
 
-def _choose_offset(cands, strict, frac, drawn, profile, hint, board_box, home):
+def _choose_offset(cands, strict, frac, drawn, profile, hint, board_box, home, last):
     """Among offsets that fit equally well because the pattern repeats, the one the board's
-    content points to: tiles seen before, the star on the start square, a tile on it. If nothing
-    tells them apart, the board is where it was (home)."""
+    content points to: tiles seen before, the star on the start square, a tile on it. The board
+    stays where it was (home) unless squares that had tiles show there that they are empty. If
+    nothing tells the offsets apart, the one nearest to the last place counts."""
     rows, cols = strict.shape
+    row, col = last or ((profile.height - 1 - rows) / 2, (profile.width - 1 - cols) / 2)
     stars = _star_cells(strict, frac)
     starts = set(profile.start_squares)
     known = hint.tiles if hint is not None else frozenset()
-    center = ((profile.height - 1) / 2, (profile.width - 1) / 2)
     rmin, rmax, cmin, cmax = board_box
     best = None
     for r0, c0 in cands:
@@ -501,11 +502,15 @@ def _choose_offset(cands, strict, frac, drawn, profile, hint, board_box, home):
             or c0 + cmax >= profile.width
         ):
             continue
-        sc = 3.0 if (r0, c0) == home else 0.0
+        sc = 3.0 + len(known) if (r0, c0) == home else 0.0
         for r, c in known:
             i, j = r - r0, c - c0
-            if 0 <= i < rows and 0 <= j < cols and strict[i, j] != drawn[i, j]:
-                sc += 1.0 if drawn[i, j] else -2.0  # neither: a window; both: a colored tile
+            if not (0 <= i < rows and 0 <= j < cols) or strict[i, j] == drawn[i, j]:
+                continue  # out of view, under a window, or a tile in the color of a square
+            if strict[i, j]:
+                sc -= 2.0
+            elif rmin <= i <= rmax and cmin <= j <= cmax:  # not one of the signs around the board
+                sc += 1.0
         if not known:
             for i, j in stars:
                 sc += 6.0 if (i + r0, j + c0) in starts else -3.0
@@ -513,24 +518,31 @@ def _choose_offset(cands, strict, frac, drawn, profile, hint, board_box, home):
                 i, j = sr - r0, scol - c0
                 if 0 <= i < rows and 0 <= j < cols:
                     sc += 1.0 if not strict[i, j] else -1.0
-        mid = ((r0 + rows / 2) - center[0]) ** 2 + ((c0 + cols / 2) - center[1]) ** 2
-        sc -= 0.001 * mid
+        sc -= 0.001 * ((r0 - row) ** 2 + (c0 - col) ** 2)
         if best is None or sc > best[0]:
             best = (sc, (r0, c0))
     return best[1] if best else cands[0]
 
 
-def _home(grid: Grid | None, x0, y0, pitch, shape) -> tuple[int, int] | None:
-    """The place of a lattice if its squares are squares of this grid. They are compared in the
-    middle, since the size of a few squares is not exact."""
-    if grid is None or abs(grid.pitch_x - pitch) > 0.03 * pitch:
+def _last_place(grid: Grid | None, x0, y0, pitch, shape) -> tuple[float, float] | None:
+    """Row and column of a lattice's first square in the grid of the last look. They are compared
+    in the middle, since the size of a few squares is not exact."""
+    if grid is None:
         return None
-    r, c = (
+    row, col = (
         (start + n / 2 * pitch - first) / size - n / 2
         for start, n, first, size in zip(
             (y0, x0), shape, (grid.y0, grid.x0), (grid.pitch_y, grid.pitch_x), strict=True
         )
     )
+    return row, col
+
+
+def _home(grid: Grid | None, x0, y0, pitch, shape) -> tuple[int, int] | None:
+    """The place of a lattice if its squares are squares of this grid."""
+    if grid is None or abs(grid.pitch_x - pitch) > 0.03 * pitch:
+        return None
+    r, c = _last_place(grid, x0, y0, pitch, shape)
     near = max(abs(r - round(r)), abs(c - round(c))) < 0.15
     return (round(r), round(c)) if near else None
 
@@ -764,7 +776,8 @@ def locate_board(
         box = (0, lattice.shape[0] - 1, 0, lattice.shape[1] - 1)
     xs, ys = ox + np.arange(strict.shape[1]) * pitch, oy + np.arange(strict.shape[0]) * pitch
     drawn = _spread(lab[:, :, 0], xs, ys, pitch) > DRAWN
-    r0, c0 = _choose_offset(best.places, strict, frac, drawn, profile, hint, box, home)
+    last = _last_place(grid, ox / s, oy / s, pitch / s, lattice.shape)
+    r0, c0 = _choose_offset(best.places, strict, frac, drawn, profile, hint, box, home, last)
     canvas = _canvas(mask, s, W, H)
 
     grid = Grid(
