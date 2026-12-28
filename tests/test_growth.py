@@ -552,6 +552,21 @@ def test_a_window_does_not_show_where_a_moved_board_is(
     assert same_squares(reader.view, there, np.argwhere(before.view.visible))
 
 
+@pytest.mark.parametrize("right,down,popup", [(413, -127, (388, 303, 816, 271)),
+                                              (277, -187, (384, 319, 732, 374))])  # fmt: skip
+def test_a_popup_over_a_moved_board_does_not_count_as_its_tiles(
+    grown_profile, grown, right, down, popup
+):
+    grid, img = grown
+    reader = new_reader(grown_profile)
+    before = reader.read(img)
+    x, y, w, h = popup
+    now = zoomed(img, 1.0, right, down)
+    now[y : y + h, x : x + w] = 40
+    there = replace(grid, x0=grid.x0 + right, y0=grid.y0 + down)
+    assert same_squares(reader.locate(now), there, np.argwhere(before.view.visible))
+
+
 def test_a_board_that_is_dragged_away_from_its_tiles_keeps_its_place(grown_profile, grown):
     grid, img = grown
     reader = new_reader(grown_profile)
