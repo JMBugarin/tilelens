@@ -68,8 +68,9 @@ class BoardMemory:
         if mem is None:
             return
         cells = [list(line) for line in mem.cells]
+        stamps = {k: v for k, v in mem.stamps.items() if k != (row, col) or cells[row][col] == tile}
         cells[row][col] = tile
-        self.board = Board(mem.width, mem.height, cells, mem.stamps, mem.bounds)
+        self.board = Board(mem.width, mem.height, cells, stamps, mem.bounds)
 
     def keep(self, reading: Reading, guessed: Collection[tuple[int, int]] = ()) -> None:
         """Keep the clear tiles of a confirmed reading. guessed are those that only the word
@@ -121,22 +122,18 @@ class BoardMemory:
         ]:
             self.board, self.open = seen, not self._own_play(mem, seen, changed)
         elif self.open:
+
+            def hidden(r: int, c: int) -> bool:
+                return seen.is_unknown(r, c) and (r, c) not in doubted
+
             self.board = Board(
                 seen.width,
                 seen.height,
                 [
-                    [
-                        mem.cells[r][c]
-                        if seen.is_unknown(r, c) and (r, c) not in doubted
-                        else seen.cells[r][c]
-                        for c in range(seen.width)
-                    ]
+                    [(mem if hidden(r, c) else seen).cells[r][c] for c in range(seen.width)]
                     for r in range(seen.height)
                 ],
-                {
-                    **{k: v for k, v in mem.stamps.items() if seen.is_unknown(*k)},
-                    **seen.stamps,
-                },
+                {**{k: v for k, v in mem.stamps.items() if hidden(*k)}, **seen.stamps},
                 seen.bounds,
             )
         else:

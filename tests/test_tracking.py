@@ -72,6 +72,17 @@ def test_memory_does_not_put_an_old_tile_where_the_view_shows_an_unclear_one():
     assert board == rows_board(["A..", "#..", "..."]) and coverage == Coverage.PARTIAL
 
 
+def test_memory_gives_no_tile_the_number_of_another_one():
+    mem, rack = BoardMemory(), Counter("XYZ")
+    mem.update(Board(3, 1, [[("A", False), ("B", False), None]], {(0, 0): 6, (0, 1): 9}), rack)
+    board, _ = mem.update(rows_board(["##."]), rack, doubted=[(0, 0)])
+    assert board.stamps == {(0, 1): 9}  # that square is only out of view
+    mem.remember(0, 1, ("B", False), 10)
+    assert mem.board.stamps == {(0, 1): 9}
+    mem.remember(0, 1, ("Q", False), 10)
+    assert mem.board.stamps == {}
+
+
 def test_memory_own_blank_play_with_identical_refill_stays_partial():
     mem = BoardMemory()
     rack = Counter("XY?")
