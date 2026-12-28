@@ -32,7 +32,7 @@ def run_mode(mode: str, events: int, platform: str) -> dict:
 
 def test_end_to_end_in_process():
     r = run_mode("inproc", 10, "offscreen")
-    assert r["stale_results_published"] == 0
+    assert r["stale_results_published"] == 0, r["notes"]
     assert r["position_changes_measured"] >= 3
     assert r["latency_worst_ms"] < 3000
     assert r["final_status"] in ("Ready", "Check tiles")
@@ -43,7 +43,7 @@ def test_end_to_end_on_screen():
     r = run_mode("screen", 10, "cocoa")
     if any("permission" in n or "blank image" in n or "covered" in n for n in r["notes"]):
         pytest.skip("; ".join(r["notes"]))
-    assert r["stale_results_published"] == 0
+    assert r["stale_results_published"] == 0, r["notes"]
     assert r["position_changes_measured"] >= 3
     assert r["overlay_leak_checks"] > 0
     assert r["overlay_leak_max_mean_diff"] < 6
