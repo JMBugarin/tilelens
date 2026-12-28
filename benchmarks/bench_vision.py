@@ -4,7 +4,7 @@ Usage: uv run python benchmarks/bench_vision.py [--scenes N] [--views N] [--rack
 
 Each theme is calibrated on three of its own screens (as a user would calibrate on their own
 game) and then read on N other screens. "ember" is the held-out theme: no recognizer parameter
-was tuned while looking at it.
+was tuned while looking at it. The same screens are then read after a calibration on eight.
 
 The second part shows zoomed views with panels over the board to the live loop, with an automatic
 calibration. It counts what the reader doubts, what the loop asks the player about after its
@@ -43,12 +43,14 @@ from tilelens.vision.recognizer import UNSEEN, CalibrationError, Recognizer
 VIEW_SIZES = [(700, 470), (960, 640), (1500, 1000)]
 
 
-def run(theme: str, scenes: int, cell: int, tentative: bool) -> dict:
+def run(theme: str, scenes: int, cell: int, tentative: bool, screens: int = 3) -> dict:
     profile = demo_engine("demo_garden")[0]
     t0 = time.perf_counter()
-    cal = calibrate_on(theme, [1000, 1001, 1002], cell)
+    cal = calibrate_on(theme, range(1000, 1000 + screens), cell)
     cal_s = time.perf_counter() - t0
     rec = Recognizer(cal, profile)
+    only_on_board = set(cal.templates) - set(cal.rack_templates)
+    crossed = {"tiles": 0, "asked_about": 0, "wrong_without_a_question": 0}
     total = Score()
     times = []
     for seed in range(scenes):
@@ -56,7 +58,13 @@ def run(theme: str, scenes: int, cell: int, tentative: bool) -> dict:
         reading = rec.read(img)
         times.append(reading.elapsed)
         total.merge(score_reading(reading, labels, f"{theme}:{seed}"))
+        for tile, truth in zip(reading.rack, truth_rack(labels), strict=True):
+            if truth in only_on_board:
+                crossed["tiles"] += 1
+                crossed["asked_about"] += tile.uncertain
+                crossed["wrong_without_a_question"] += not tile.uncertain and tile.letter != truth
     out = total.summary()
+    out["rack_letters_seen_only_on_the_board"] = crossed
     out["calibration_s"] = round(cal_s, 2)
     out["read_median_ms"] = round(statistics.median(times) * 1000, 1)
     out["read_worst_ms"] = round(max(times) * 1000, 1)
@@ -204,6 +212,7 @@ def main() -> int:
             "held_out": theme.held_out,
             "played_tiles_only": run(name, args.scenes, args.cell, False),
             "with_tentative_tiles": run(name, args.scenes // 2, args.cell, True),
+            "with_eight_calibration_screens": run(name, args.scenes, args.cell, False, 8),
         }
         s = themes[name]["played_tiles_only"]
         print(

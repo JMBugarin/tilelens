@@ -23,6 +23,15 @@ def replay(monkeypatch):
     return bench_real
 
 
+@pytest.fixture
+def boards(monkeypatch):
+    monkeypatch.syspath_prepend(Path(__file__).parents[1] / "benchmarks")
+    monkeypatch.delitem(sys.modules, "bench_vision", raising=False)
+    import bench_vision
+
+    return bench_vision
+
+
 class OtherPlaces(MoveGenerator):
     """Finds the best scores, but between plays with equal scores it takes the last ones."""
 
@@ -62,3 +71,23 @@ def test_positions_with_a_doubt_on_the_board_only_are_counted(board, rack, count
     score = score_reading(Reading(cells, tiles, Grid(0, 0, 10, 10, 1, 2), True, 0.0), labels)
     assert score.positions_flagged_only_on_board == counted
     assert score.summary()["positions_flagged_only_on_board"] == counted
+
+
+@pytest.mark.parametrize("truth", ["right", "wrong"])
+def test_a_wrong_rack_letter_without_a_question_is_counted(boards, monkeypatch, truth):
+    if truth == "wrong":
+        monkeypatch.setattr(boards, "tile_at", lambda labels, rect: "no letter")
+    n = boards.run_racks("meadow", 2)
+    sure = n["tiles"] - n["asked_about"]
+    assert sure > 0
+    assert n["wrong_without_a_question"] == (sure if truth == "wrong" else 0)
+
+
+def test_more_calibration_screens_leave_fewer_letters_unseen(boards):
+    few = boards.run("paper", 6, 36, False, screens=1)
+    more = boards.run("paper", 6, 36, False, screens=8)
+    for n in (few, more):
+        seen = n["rack_letters_seen_only_on_the_board"]
+        assert seen["wrong_without_a_question"] == 0
+        assert seen["asked_about"] <= seen["tiles"] <= n["rack_tiles"]
+    assert more["rack_flagged_pct"] < few["rack_flagged_pct"]
