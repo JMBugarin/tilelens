@@ -651,7 +651,7 @@ def case_prim_measure(kind: str):
         edited = frame.copy()
         h, w = edited.shape[:2]
         cv2.rectangle(edited, (w // 3, h // 3), (w // 2, h // 2), (60, 40, 40), -1)
-        out = [locate.measure_extent(f, profile, view) for f in (frame, edited)]
+        out = [locate.measure_extent(f, profile, view)[:2] for f in (frame, edited)]
         return {"d": {"extent": _j(out)}, "f": {}}
 
     return run

@@ -6,9 +6,11 @@ and treats everything outside as wall.
 """
 
 import copy
+import random
 import tomllib
 from collections import Counter
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -19,14 +21,16 @@ from test_start_round import with_star
 from tilelens.capture.source import CallableSource
 from tilelens.rules.board import WALL_CELL, Board, Tile
 from tilelens.rules.lexicon import Lexicon
-from tilelens.rules.profile import ProfileError, load_profile, parse_profile
+from tilelens.rules.profile import ProfileError, demo_profile, load_profile, parse_profile
 from tilelens.solver.movegen import MoveGenerator
 from tilelens.state.controller import LiveController, Status
 from tilelens.state.position import position_id
 from tilelens.state.worker import InlineSolver
+from tilelens.synth.scenes import random_scene
+from tilelens.synth.views import random_view, render_view, with_appearance
 from tilelens.vision.autoread import ViewReader
 from tilelens.vision.lexfix import drop_isolated
-from tilelens.vision.locate import locate_board
+from tilelens.vision.locate import BoardNotFound, locate_board
 from tilelens.vision.recognizer import Calibration
 
 FIXTURES = Path(__file__).parent / "fixtures" / "discord"
@@ -243,6 +247,25 @@ def test_the_board_growing_during_play_is_picked_up_without_losing_alignment(
     assert tiles(first).items() <= tiles(grown).items(), "tiles keep their squares"
 
 
+def live(profile):
+    """A loop with the real calibration, the frames that it sees, and its clock."""
+    words = Lexicon.from_words(
+        ["GO", "NO", "ON", "HO", "OH", "UH", "AT", "TA", "IN", "KIN", "WAIF"]
+    )
+    frames, clock = SimpleNamespace(frame=None), [0.0]
+    ctrl = LiveController(
+        CallableSource(lambda: frames.frame),
+        ViewReader(Calibration.load(FIXTURES / "calibration.json"), profile),
+        InlineSolver(MoveGenerator(profile, words, use_cache=False)),
+        profile,
+        words.version,
+        clock=lambda: clock[0],
+        stable_frames=2,
+        lexicon=words,
+    )
+    return ctrl, frames, clock
+
+
 def test_growth_is_noticed_by_the_live_loop(grown_profile, monkeypatch):
     import tilelens.vision.autoread as autoread
 
@@ -250,26 +273,8 @@ def test_growth_is_noticed_by_the_live_loop(grown_profile, monkeypatch):
     after = cv2.imread(str(FIXTURES / "board-grown.png"))
     before = without_new_columns(after)
 
-    class Frames:
-        frame = before
-
-        def grab(self):
-            return self.frame
-
-    words = Lexicon.from_words(["GO", "NO", "ON", "HO", "OH", "UH", "AT", "TA"])
-    clock = [0.0]
-    src = Frames()
-    reader = ViewReader(Calibration.load(FIXTURES / "calibration.json"), grown_profile)
-    ctrl = LiveController(
-        src,
-        reader,
-        InlineSolver(MoveGenerator(grown_profile, words, use_cache=False)),
-        grown_profile,
-        words.version,
-        clock=lambda: clock[0],
-        stable_frames=2,
-        lexicon=words,
-    )
+    ctrl, src, clock = live(grown_profile)
+    reader = ctrl.recognizer
     seen = []
     for frame in [before] * 4 + [after] * 6:
         src.frame = frame
@@ -280,6 +285,217 @@ def test_growth_is_noticed_by_the_live_loop(grown_profile, monkeypatch):
     assert 27 in widths and 30 in widths, widths
     assert reader.locates == 1
     assert not any(s == Status.NOT_VISIBLE for s, _ in seen)
+
+
+def side_window(img, side, share, color=(40, 40, 40)):
+    """The screenshot with a flat window over one side."""
+    out = img.copy()
+    h, w = img.shape[:2]
+    x, y = round(share * w), round(share * h)
+    area = {
+        "left": np.s_[:, :x],
+        "right": np.s_[:, w - x :],
+        "top": np.s_[:y],
+        "bottom": np.s_[h - y :],
+    }[side]
+    out[area] = color
+    return out
+
+
+@pytest.mark.parametrize("side", ["left", "right", "top", "bottom"])
+@pytest.mark.parametrize("share", [0.3, 0.35, 0.4, 0.45])
+def test_the_side_of_a_window_is_not_the_edge_of_the_board(grown_profile, monkeypatch, side, share):
+    import tilelens.vision.autoread as autoread
+
+    monkeypatch.setattr(autoread, "EXTENT_EVERY", 0.0)
+    img = cv2.imread(str(FIXTURES / "board-grown.png"))
+    reader = ViewReader(Calibration.load(FIXTURES / "calibration.json"), grown_profile)
+    free = reader.read(img)
+    for color in ((40, 40, 40), (255, 255, 255)):
+        for _ in range(3):
+            covered = reader.read(side_window(img, side, share, color))
+        assert covered.bounds == free.bounds
+        assert covered.view.visible_count < free.view.visible_count
+    again = reader.read(img)
+    assert again.bounds == free.bounds and (again.view.visible == free.view.visible).all()
+
+
+@pytest.mark.parametrize("side", ["left", "right", "top"])
+@pytest.mark.parametrize("share", [0.3, 0.45])
+def test_a_window_over_one_side_does_not_change_the_position(
+    grown_profile, monkeypatch, side, share
+):
+    """The board under it is remembered, so the plays stay as they are."""
+    import tilelens.vision.autoread as autoread
+
+    monkeypatch.setattr(autoread, "EXTENT_EVERY", 0.0)
+    img = cv2.imread(str(FIXTURES / "board-grown.png"))[:1210]
+    rack = cv2.imread(str(FIXTURES / "rack-anjaikw.png"))
+    below = np.full((160, img.shape[1], 3), BACKGROUND_BGR, np.uint8)
+    below[10 : 10 + rack.shape[0], 500 : 500 + rack.shape[1]] = rack
+    window = np.vstack([side_window(img, side, share), below])
+    img = np.vstack([img, below])
+    ctrl, frames, clock = live(grown_profile)
+    shown = []
+    for frame in (img, window, img):
+        frames.frame = frame
+        for _ in range(30):
+            clock[0] += 0.1
+            ctrl.tick()
+        shown.append(ctrl.snapshot)
+    first = shown[0]
+    assert "".join(t.letter for t in first.board.tiles()) == "FACIADENIEDUNROUGH"
+    assert first.status == Status.READY and first.result.moves
+    for snap in shown[1:]:
+        assert snap.status == Status.READY and snap.board == first.board
+        assert snap.result.moves == first.result.moves
+
+
+def test_a_window_with_the_board_on_both_sides_is_not_an_edge(grown_profile):
+    img = cv2.imread(str(FIXTURES / "board-grown.png"))
+    grid = locate_board(img, grown_profile).grid
+    for first in range(14, 19):
+        for last in range(first + 5, 26):
+            out = img.copy()
+            out[:, round(grid.cell_rect(12, first)[0]) : round(grid.cell_rect(12, last)[0])] = 40
+            top, left, bottom, right = locate_board(out, grown_profile).extent
+            assert left <= 12 and right >= 41, (first, last)
+
+
+def test_a_new_game_has_the_edges_of_its_own_board(grown_profile, monkeypatch):
+    """In one view a board only grows. The next game starts with a small one again."""
+    import tilelens.vision.autoread as autoread
+
+    monkeypatch.setattr(autoread, "EXTENT_EVERY", 0.0)
+    grown = cv2.imread(str(FIXTURES / "board-grown.png"))
+    small = without_new_columns(grown)
+    reader = ViewReader(Calibration.load(FIXTURES / "calibration.json"), grown_profile)
+    widths = []
+    for img in (small, grown, small):
+        bounds = reader.read(img).bounds
+        widths.append(bounds[3] - bounds[1] + 1)
+    assert widths == [27, 30, 30]
+    reader.new_game()
+    bounds = reader.read(small).bounds
+    assert bounds[3] - bounds[1] + 1 == 27
+
+
+CROPS = {  # first and last row and column of a zoomed view
+    "a": (16, 14, 24, 31),
+    "b": (15, 20, 23, 31),
+    "c": (20, 16, 27, 25),
+    "d": (18, 25, 26, 35),
+    "e": (16, 14, 26, 25),
+}
+
+
+def packed(grid, img, share, crop, seed):
+    """A part of the screenshot, with a real tile on this share of its squares."""
+    rng = random.Random(seed)
+    tiles = [(21, c) for c in range(23, 28)] + [(22, c) for c in range(26, 32)]
+    out = img.copy()
+    for r in range(14, 31):
+        for c in range(12, 42):
+            if rng.random() < share:
+                x, y, w, h = grid.cell_rect(r, c)
+                u, v, _, _ = grid.cell_rect(*rng.choice(tiles))
+                out[y : y + h, x : x + w] = img[v : v + h, u : u + w]
+    r0, c0, r1, c1 = CROPS[crop]
+    (x0, y0, _, _), (x1, y1, _, _) = grid.cell_rect(r0, c0), grid.cell_rect(r1 + 1, c1 + 1)
+    return out[y0:y1, x0:x1]
+
+
+@pytest.fixture(scope="module")
+def grown(grown_profile):
+    img = cv2.imread(str(FIXTURES / "board-grown.png"))
+    return locate_board(img, grown_profile).grid, img
+
+
+PACKED = [(0.5, "d", 32), (0.5, "d", 92), (0.7, "a", 87), (0.7, "a", 91), (0.7, "b", 68),
+          (0.7, "d", 99), (0.7, "e", 11), (0.7, "e", 40)]  # fmt: skip
+
+
+@pytest.mark.parametrize("share,crop,seed", PACKED)
+def test_a_side_full_of_tiles_is_not_the_background(grown_profile, grown, share, crop, seed):
+    """Many tiles have much the same average color. That is not the empty screen beyond the
+    board."""
+    view = locate_board(packed(*grown, share, crop, seed), grown_profile)
+    left, top = round(-view.grid.x0 / view.grid.pitch_x), round(-view.grid.y0 / view.grid.pitch_y)
+    r0, c0, r1, c1 = CROPS[crop]
+    assert ((top - r0) % 12, (left - c0) % 12) == (0, 0)
+    assert view.extent[0] <= top and view.extent[1] <= left
+    assert view.extent[2] >= top + r1 - r0 and view.extent[3] >= left + c1 - c0
+
+
+SIZES = [("a", 49), ("b", 19), ("c", 33), ("c", 48), ("d", 67), ("d", 93), ("e", 16)]
+
+
+@pytest.mark.parametrize("crop,seed", SIZES)
+def test_the_squares_have_the_size_that_the_grid_lines_show(grown_profile, grown, crop, seed):
+    """In a small part of the board, squares a few percent off fit the pattern as well."""
+    grid = locate_board(packed(*grown, 0.35, crop, seed), grown_profile).grid
+    assert grid.pitch_x == pytest.approx(grown[0].pitch_x, rel=0.015)
+    for start in (grid.x0, grid.y0):
+        assert abs(start / grid.pitch_x - round(start / grid.pitch_x)) < 0.1
+
+
+@pytest.mark.parametrize("crop,seed", [("a", 17), ("b", 5), ("c", 16), ("d", 94), ("e", 2)])
+def test_a_chance_fit_of_a_few_squares_is_not_a_board(grown_profile, grown, crop, seed):
+    with pytest.raises(BoardNotFound, match="too few board squares"):
+        locate_board(packed(*grown, 0.7, crop, seed), grown_profile)
+
+
+def same_squares(view, grid, squares, zoom=1.0):
+    """Do these squares of the grid keep their row and column in the view?"""
+    for r, c in squares:
+        x, y, w, h = grid.cell_rect(r, c)
+        now = view.grid
+        row = (zoom * (y + h / 2) - now.y0) / now.pitch_y - 0.5
+        col = (zoom * (x + w / 2) - now.x0) / now.pitch_x - 0.5
+        if max(abs(row - r), abs(col - c)) > 0.25:
+            return False
+    return True
+
+
+# first row and column, rows and columns that a window leaves in view
+OPENINGS = [(16, 32, 4, 8), (24, 24, 4, 7), (17, 36, 8, 4), (14, 38, 7, 4), (23, 30, 4, 8)]
+
+
+@pytest.mark.parametrize("r0,c0,rows,cols", OPENINGS)
+def test_a_window_over_most_of_the_board_does_not_move_it(grown_profile, grown, r0, c0, rows, cols):
+    grid, img = grown
+    reader = new_reader(grown_profile)
+    before = reader.read(img)
+    covered = np.full_like(img, 40)
+    (x0, y0, _, _), (x1, y1, _, _) = grid.cell_rect(r0, c0), grid.cell_rect(r0 + rows, c0 + cols)
+    covered[y0:y1, x0:x1] = img[y0:y1, x0:x1]
+    squares = [(r, c) for r in range(r0, r0 + rows) for c in range(c0, c0 + cols)]
+    reading = reader.read(covered)
+    assert reading.visible and same_squares(reader.view, before.grid, squares)
+    letters = {sq: before.cells[sq[0]][sq[1]].letter for sq in squares}
+    assert all(reading.cells[r][c].letter in (None, letters[r, c]) for r, c in squares)
+
+
+@pytest.mark.parametrize("zoom", [0.97, 0.98, 1.02, 1.03])
+def test_a_board_of_almost_the_same_size_is_measured_again(grown_profile, grown, zoom):
+    grid, img = grown
+    reader = new_reader(grown_profile)
+    before = reader.read(img)
+    reader.read(zoomed(img, zoom, 3, -2))
+    assert reader.view.grid.pitch_x == pytest.approx(zoom * grid.pitch_x, rel=0.004)
+    squares = np.argwhere(before.view.visible)
+    assert same_squares(reader.view, grid, squares, zoom)
+
+
+@pytest.mark.parametrize("theme", ["meadow", "slate", "harbor", "ember"])
+def test_a_board_that_cannot_grow_has_the_edges_of_its_layout(theme):
+    """Most of the left columns hold tiles here, and a panel lies over them."""
+    profile = with_appearance(demo_profile("demo_garden"), theme)
+    scene = random_scene(12, theme=theme, cell=48, tentative=False, min_turn=8)
+    img, labels = render_view(scene, random_view(random.Random(12), (700, 470)))
+    first = np.nonzero(np.any(labels["view"]["visible"], axis=0))[0][0]
+    view = locate_board(img, profile)
+    assert view.extent == (0, 0, 12, 12) and first < view.span[1]
 
 
 def test_a_repeating_pattern_is_lined_up_with_where_tiles_were_seen(grown_profile):

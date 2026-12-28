@@ -605,9 +605,10 @@ class ViewReader:
         if now - self._extent_at < EXTENT_EVERY:
             return
         self._extent_at = now
-        measured = measure_extent(img, self.profile, self.view)
-        if measured[0] != self.view.extent or measured[1] != self.view.span:
-            self.view = with_extent(self.view, measured, self.profile)
+        view = self.view
+        measured = measure_extent(img, self.profile, view)
+        if measured != (view.extent, view.span, view.canvas):
+            self.view = with_extent(view, measured, self.profile)
 
     def is_aligned(self, img: np.ndarray) -> bool:
         """Cheap check that the last located board is still where it was in this frame."""
@@ -617,7 +618,14 @@ class ViewReader:
         if self.view is not None and self._still_aligned(img, self.view):
             self._refresh_extent(img)
             return self.view
-        self.view = locate_board(img, self.profile, hint=self.hint)
+        before = self.view
+        hint = replace(self.hint, grid=before.grid if before is not None else None)
+        view = locate_board(img, self.profile, hint=hint)
+        if before is not None and view.stayed:  # a window hid too much of it
+            measured = view.extent, view.span, view.canvas
+            view = replace(view, extent=before.extent, seen=before.seen)
+            view = with_extent(view, measured, self.profile)
+        self.view = view
         self._extent_at = time.monotonic()
         self._size = (img.shape[1], img.shape[0])
         self.locates += 1
@@ -1084,7 +1092,7 @@ class ViewReader:
         self.board_fixes.clear()
         self.stamp_memory.clear()
         self.unconfirmed.clear()
-        self.hint = BoardHint()
+        self.hint, self.view = BoardHint(), None  # its board can be smaller
         self._cache = {}
 
     def consolidate(

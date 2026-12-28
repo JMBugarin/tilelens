@@ -6,7 +6,8 @@ elements: the visible pattern of premium squares is registered against the profi
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from typing import NamedTuple
 
 import cv2
 import numpy as np
@@ -33,6 +34,8 @@ class BoardView:
     extent: tuple[int, int, int, int] | None = None  # first and last row and column of the board
     canvas: tuple[float, float, float, float] = (0.0, 0.0, 1e9, 1e9)
     span: tuple[int, int, int, int] | None = None  # the stretch of squares that was measured
+    seen: tuple[int, int, int, int] | None = None  # and that of all measurements in this view
+    stayed: bool = False  # the board is where it was in the last view
 
     @property
     def visible_count(self) -> int:
@@ -42,6 +45,38 @@ class BoardView:
     def full(self) -> bool:
         r0, c0, r1, c1 = self.extent or (0, 0, *(n - 1 for n in self.visible.shape))
         return bool(self.visible[r0 : r1 + 1, c0 : c1 + 1].all())
+
+
+class Fit(NamedTuple):
+    """One size and position of the squares in a frame, and how well the board fits there."""
+
+    lines: float  # how well the grid lines fit
+    pitch: float
+    x0: float
+    y0: float
+    lattice: np.ndarray
+    places: list[tuple[int, int]]  # layout index of the first square
+    hits: float  # premium squares that fit
+    premium: float  # and all of them
+    margin: float
+    home: tuple[int, int] | None  # its place if the board did not move
+
+    @property
+    def match_rate(self) -> float:
+        return self.hits / self.premium
+
+    @property
+    def stayed(self) -> bool:
+        return self.home in self.places
+
+    @property
+    def clear(self) -> bool:
+        return self.match_rate >= 0.6 and self.margin >= 0.25
+
+    @property
+    def sure(self) -> bool:
+        """Three of four squares fit somewhere by chance, so few squares must all fit."""
+        return self.clear and (self.hits >= 5 or self.hits == self.premium or self.stayed)
 
 
 def _drop_blocks(lattice: np.ndarray, layout: np.ndarray, plain: int) -> np.ndarray:
@@ -192,8 +227,9 @@ def _best_phase(profile: np.ndarray, pitch: float, step: float = 0.25) -> tuple[
     return best[1], best[0]
 
 
-def _fit_lattices(cls, n_classes, px, py, extent):
-    """Lattice fits for the strongest grid rhythm and its multiples and fractions."""
+def _fit_lattices(cls, n_classes, px, py, extent, known=None):
+    """Lattice fits for the strongest grid rhythm and its multiples and fractions, and for the
+    size that is known from the last look."""
     H, W = cls.shape
     integral = _class_integral(cls, n_classes)
     px = px / (px.mean() + 1e-6)
@@ -242,7 +278,7 @@ def _fit_lattices(cls, n_classes, px, py, extent):
             if q <= hi and all(abs(q - o) / o > 0.03 for o in pitches):
                 pitches.append(q)
     fits = []
-    for q in pitches:
+    for q in (*pitches, *([known] if known else [])):
         sc, fx, fy, p = refine(q, 0.008, 9)
         if sc <= 0:
             continue
@@ -252,7 +288,7 @@ def _fit_lattices(cls, n_classes, px, py, extent):
         counts, area, _ = data
         purity = counts.max(axis=-1) / area
         lattice = np.where(purity >= 0.6, counts.argmax(axis=-1), -1).astype(np.int32)
-        fits.append((p, fx, fy, lattice))
+        fits.append((sc, p, fx, fy, lattice))
     return fits
 
 
@@ -261,7 +297,8 @@ def _register(lattice, layout, plain, n_classes, period=None):
 
     With a repeating layout the same pattern fits at offsets one period apart. Those are
     returned together (best first) and the margin is measured against the best offset that is
-    not one of them, so a repeating board is not mistaken for an unclear one.
+    not one of them, so a repeating board is not mistaken for an unclear one. Also returned: how
+    many premium squares fit, and of how many.
     """
     nrows, ncols = lattice.shape
     R, C = layout.shape
@@ -305,9 +342,8 @@ def _register(lattice, layout, plain, n_classes, period=None):
         others = flat.copy()
         others[best] = -np.inf
     second = float(others.max()) if others.size else -np.inf
-    match_rate = float(premium_hits[by, bx]) / premium_total
     margin = (top - second) / (3.0 * premium_total)
-    return candidates, match_rate, margin
+    return candidates, float(premium_hits[by, bx]), premium_total, margin
 
 
 def classify_pixels(lab: np.ndarray, palette_lab: np.ndarray) -> np.ndarray:
@@ -338,13 +374,16 @@ def classify_pixels(lab: np.ndarray, palette_lab: np.ndarray) -> np.ndarray:
 @dataclass
 class BoardHint:
     """What is already known about the board, to settle which copy of a repeating pattern a
-    view shows: where tiles were last seen (layout indices)."""
+    view shows: where tiles were last seen (layout indices), and where the board was."""
 
     tiles: frozenset = frozenset()
+    grid: Grid | None = None
 
 
 STRICT_PLAIN = 4.5  # Lab distance within which a square shows its own plain color
 BACKGROUND = 6.0  # Lab distance within which a square shows the board's background
+FLAT = 3.0  # spread of the lightness in a square that shows only background
+DRAWN = 10.0  # and in one that shows a letter
 STRICT_PREMIUM = 18.0  # premium squares carry a label, which shifts their average color
 STAR_MIN, STAR_MAX = 0.03, 0.55
 
@@ -403,6 +442,9 @@ def _survey(lab_ii, violet_ii, shape_px, palette_lab, plain, ox, oy, pitch, shap
     return dist < limit, mean_of(violet_ii)
 
 
+SPARSE = 2  # fewer squares than this in a line are strays
+
+
 def _dense_run(counts: np.ndarray) -> tuple[int, int]:
     """The stretch of rows (or columns) that holds the board: where empty squares are common.
 
@@ -412,7 +454,7 @@ def _dense_run(counts: np.ndarray) -> tuple[int, int]:
     dense again does not."""
     top = float(counts.max())
     peak = int(counts.argmax())
-    sparse = max(2.0, 0.2 * top)
+    sparse = max(SPARSE, 0.2 * top)
     dense = 0.5 * top
 
     def walk(step):
@@ -440,9 +482,10 @@ def _star_cells(strict, frac):
     return out
 
 
-def _choose_offset(cands, strict, frac, profile, hint, board_box):
+def _choose_offset(cands, strict, frac, drawn, profile, hint, board_box, home):
     """Among offsets that fit equally well because the pattern repeats, the one the board's
-    content points to: tiles seen before, the star on the start square, a tile on it."""
+    content points to: tiles seen before, the star on the start square, a tile on it. If nothing
+    tells them apart, the board is where it was (home)."""
     rows, cols = strict.shape
     stars = _star_cells(strict, frac)
     starts = set(profile.start_squares)
@@ -458,11 +501,11 @@ def _choose_offset(cands, strict, frac, profile, hint, board_box):
             or c0 + cmax >= profile.width
         ):
             continue
-        sc = 0.0
+        sc = 3.0 if (r0, c0) == home else 0.0
         for r, c in known:
             i, j = r - r0, c - c0
-            if 0 <= i < rows and 0 <= j < cols:
-                sc += 1.0 if not strict[i, j] else -2.0
+            if 0 <= i < rows and 0 <= j < cols and strict[i, j] != drawn[i, j]:
+                sc += 1.0 if drawn[i, j] else -2.0  # neither: a window; both: a colored tile
         if not known:
             for i, j in stars:
                 sc += 6.0 if (i + r0, j + c0) in starts else -3.0
@@ -477,16 +520,32 @@ def _choose_offset(cands, strict, frac, profile, hint, board_box):
     return best[1] if best else cands[0]
 
 
+def _home(grid: Grid | None, x0, y0, pitch, shape) -> tuple[int, int] | None:
+    """The place of a lattice if its squares are squares of this grid. They are compared in the
+    middle, since the size of a few squares is not exact."""
+    if grid is None or abs(grid.pitch_x - pitch) > 0.03 * pitch:
+        return None
+    r, c = (
+        (start + n / 2 * pitch - first) / size - n / 2
+        for start, n, first, size in zip(
+            (y0, x0), shape, (grid.y0, grid.x0), (grid.pitch_y, grid.pitch_x), strict=True
+        )
+    )
+    near = max(abs(r - round(r)), abs(c - round(c))) < 0.15
+    return (round(r), round(c)) if near else None
+
+
 def _measure(lab, scale, grid, canvas, profile, palette_lab, keys, lab_ii=None):
     """The board's extent (first and last row and column) from how squares look on screen.
 
-    A square counts when its average color is its own empty color. The extent is the dense
-    stretch of such squares; a side whose neighbouring line is off screen (or outside the
-    game's canvas) is open, since the board may go on there, and a side whose neighbouring line
-    is visible and not board is the board's edge.
+    A square counts when its average color is its own empty color. The span is the dense stretch
+    of such squares. A board without room to grow has the size of its layout. For one that can
+    grow, a side of the span is the board's edge if the next line shows only background, and
+    nothing beyond it looks like the board. Any other side is open: the board may go on there.
     """
     H, W = lab.shape[:2]
     rows, cols = profile.height, profile.width
+    whole = (0, 0, rows - 1, cols - 1)
     pitch = grid.pitch_x * scale
     xs = (grid.x0 + np.arange(cols) * grid.pitch_x) * scale
     ys = (grid.y0 + np.arange(rows) * grid.pitch_y) * scale
@@ -517,56 +576,97 @@ def _measure(lab, scale, grid, canvas, profile, palette_lab, keys, lab_ii=None):
     on_screen = row_ok[:, None] & col_ok[None, :]
     strict = (d < limit) & on_screen
     if not strict.any():
-        whole = (0, 0, rows - 1, cols - 1)
         return whole, whole
-    rlo, rhi = _dense_run(strict.sum(axis=1))
-    clo, chi = _dense_run(strict.sum(axis=0))
-    # the background around the board: what squares far outside it look like. A side is the
-    # board's edge only when the line just beyond it is that background; a line that is
-    # covered, off screen or of another color leaves the board open there.
+    in_row, in_col = strict.sum(axis=1), strict.sum(axis=0)
+    rlo, rhi = _dense_run(in_row)
+    clo, chi = _dense_run(in_col)
+    span = (rlo, clo, rhi, chi)
+    if not profile.expand:
+        return whole, span
+    # the background around the board: what the empty screen far outside it looks like
     rr, cc = np.mgrid[0:rows, 0:cols]
-    far = on_screen & ~strict & ((rr < rlo - 3) | (rr > rhi + 3) | (cc < clo - 3) | (cc > chi + 3))
+    flat = on_screen & ~strict & (_spread(lab[:, :, 0], xs, ys, pitch) < FLAT)
+    far = flat & ((rr < rlo - 3) | (rr > rhi + 3) | (cc < clo - 3) | (cc > chi + 3))
     bg = np.median(mean[far], axis=0) if int(far.sum()) >= 12 else None
 
-    def is_background(cells):
+    def is_edge(cells, beyond):
         cells = cells & on_screen
-        if bg is None or int(cells.sum()) < 3:
+        if bg is None or int(cells.sum()) < 3 or (beyond >= SPARSE).any():
             return False
         close = np.linalg.norm(mean[cells] - bg, axis=1) < BACKGROUND
-        return float(close.mean()) >= 0.6
+        return float((close & flat[cells]).mean()) >= 0.6
 
     in_cols = (cc >= clo) & (cc <= chi)
     in_rows = (rr >= rlo) & (rr <= rhi)
-    top_open = rlo == 0 or not is_background(in_cols & (rr == rlo - 1))
-    bottom_open = rhi == rows - 1 or not is_background(in_cols & (rr == rhi + 1))
-    left_open = clo == 0 or not is_background(in_rows & (cc == clo - 1))
-    right_open = chi == cols - 1 or not is_background(in_rows & (cc == chi + 1))
     bounds = (
-        0 if top_open else rlo,
-        0 if left_open else clo,
-        rows - 1 if bottom_open else rhi,
-        cols - 1 if right_open else chi,
+        rlo if is_edge(in_cols & (rr == rlo - 1), in_row[:rlo]) else 0,
+        clo if is_edge(in_rows & (cc == clo - 1), in_col[:clo]) else 0,
+        rhi if is_edge(in_cols & (rr == rhi + 1), in_row[rhi + 1 :]) else rows - 1,
+        chi if is_edge(in_rows & (cc == chi + 1), in_col[chi + 1 :]) else cols - 1,
     )
-    return bounds, (rlo, clo, rhi, chi)
+    return bounds, span
+
+
+def _spread(light: np.ndarray, xs: np.ndarray, ys: np.ndarray, pitch: float) -> np.ndarray:
+    """How much the lightness varies in each square, up to its grid lines."""
+    H, W = light.shape
+    total, squares = cv2.integral2(light)
+    xa, xb = (np.clip(np.round(xs + k * pitch).astype(int), 0, W) for k in (0.06, 0.94))
+    ya, yb = (np.clip(np.round(ys + k * pitch).astype(int), 0, H) for k in (0.06, 0.94))
+    XA, YA = np.meshgrid(xa, ya)
+    XB, YB = np.meshgrid(xb, yb)
+    area = np.maximum(1, (XB - XA) * (YB - YA))
+    mean, power = (
+        (ii[YB, XB] - ii[YA, XB] - ii[YB, XA] + ii[YA, XA]) / area for ii in (total, squares)
+    )
+    return np.sqrt(np.maximum(0, power - mean**2))
 
 
 def measure_extent(frame: np.ndarray, profile: Profile, view: BoardView, work_width: int = 1200):
-    """Re-measure the board's extent in a frame where it has not moved (it may have grown)."""
+    """Re-measure the board's extent in a frame where it has not moved (it may have grown). A
+    window that cut the canvas may be gone, so the canvas is measured again too."""
     keys, palette_lab = _palette(profile)
     H, W = frame.shape[:2]
     s = min(1.0, work_width / W)
     small = cv2.resize(frame, (round(W * s), round(H * s)), interpolation=cv2.INTER_AREA)
-    return _measure(to_lab(small), s, view.grid, view.canvas, profile, palette_lab, keys)
+    lab, canvas = to_lab(small), view.canvas
+    if _cuts(canvas, view, W, H):
+        canvas = _canvas(classify_pixels(lab, palette_lab) >= 0, s, W, H)
+    return *_measure(lab, s, view.grid, canvas, profile, palette_lab, keys), canvas
+
+
+def _cuts(canvas, view: BoardView, W: int, H: int) -> bool:
+    """A part of the board is on the screen but not on the canvas."""
+    r0, c0, r1, c1 = view.extent
+    (x0, y0, w, h), (x1, y1, _, _) = view.grid.cell_rect(r0, c0), view.grid.cell_rect(r1, c1)
+    return bool(
+        canvas[0] > max(0, x0) + w / 2
+        or canvas[1] > max(0, y0) + h / 2
+        or canvas[2] < min(W, x1 + w) - w / 2
+        or canvas[3] < min(H, y1 + h) - h / 2
+    )
 
 
 def with_extent(view: BoardView, measured, profile: Profile) -> BoardView:
     """The same view with its visible squares recomputed for a new measurement.
 
     Only squares in the stretch where empty squares were found are read; the bounds say where
-    the board ends, which can lie beyond what is visible."""
-    extent, span = measured
+    the board ends, which can lie beyond what is visible. In one view a board only grows: an edge
+    holds until squares show beyond it, and one inside the squares seen before is a window's."""
+    extent, span, canvas = measured
+    seen = view.seen or span
+    if view.extent is not None:
+        ends = (0, 0, profile.height - 1, profile.width - 1)
+        out = (-1, -1, 1, 1)
+        extent = tuple(
+            old if (old != end and way * now <= way * old) or way * new < way * was else new
+            for way, end, old, new, now, was in zip(
+                out, ends, view.extent, extent, span, seen, strict=True
+            )
+        )
+    seen = (*map(min, seen[:2], span[:2]), *map(max, seen[2:], span[2:]))
     grid = view.grid
-    cx0, cy0, cx1, cy1 = view.canvas
+    cx0, cy0, cx1, cy1 = canvas
     tol = 0.02 * grid.pitch_x
     visible = np.zeros((profile.height, profile.width), bool)
     for r in range(span[0], span[2] + 1):
@@ -575,16 +675,7 @@ def with_extent(view: BoardView, measured, profile: Profile) -> BoardView:
             visible[r, c] = (
                 x >= cx0 - tol and y >= cy0 - tol and x + w <= cx1 + tol and y + h <= cy1 + tol
             )
-    return BoardView(
-        grid,
-        visible,
-        view.match_rate,
-        view.margin,
-        view.cells_used,
-        tuple(extent),
-        view.canvas,
-        tuple(span),
-    )
+    return replace(view, visible=visible, extent=extent, canvas=canvas, span=tuple(span), seen=seen)
 
 
 def locate_board(
@@ -621,10 +712,13 @@ def locate_board(
     layout = alias[_layout_classes(profile, keys)].astype(np.int32)
     plain = int(alias[keys.index(".")])
     plain_key = keys.index(".")
-    best = None
+    fits = []
     lab_ii = _lab_integrals(lab)
     violet_ii = _violet_integral(small)
-    for pitch_c, fx, fy, lattice in _fit_lattices(cls, len(keys), px, py, min(x1 - x0, y1 - y0)):
+    grid = hint.grid if hint is not None else None
+    for score, pitch_c, fx, fy, lattice in _fit_lattices(
+        cls, len(keys), px, py, min(x1 - x0, y1 - y0), grid and grid.pitch_x * s
+    ):
         if int((lattice >= 0).sum()) < MIN_CELLS:
             continue
         # only squares that show an empty square's own color take part: the background around
@@ -641,17 +735,24 @@ def locate_board(
         reg = _register(lattice, layout, plain, len(keys), profile.period)
         if reg is None:
             continue
-        quality = reg[1] + reg[2]
-        if best is None or quality > best[0]:
-            best = (quality, pitch_c, fx, fy, lattice, reg)
-    if best is None:
+        home = _home(grid, fx / s, fy / s, pitch_c / s, lattice.shape)
+        fits.append(Fit(score, pitch_c, fx, fy, lattice, *reg, home))
+    if not fits:
         raise BoardNotFound("too few board squares visible")
-    _, pitch, ox, oy, lattice, (cands, match_rate, margin) = best
-    used = int((lattice >= 0).sum())
-    if match_rate < 0.6 or margin < 0.25:
+    best = max(fits, key=lambda f: f.match_rate + f.margin + 0.5 * f.stayed)
+    if not best.clear:
         raise BoardNotFound(
-            f"board pattern not recognized (match {match_rate:.2f}, margin {margin:.2f})"
+            f"board pattern not recognized (match {best.match_rate:.2f}, margin {best.margin:.2f})"
         )
+    if not best.sure:
+        raise BoardNotFound("too few board squares visible")
+    # squares a few percent too small or large can fit as well: the grid lines decide
+    near = (0.04 if best.stayed else 0.12) * best.pitch
+    best = max(
+        (f for f in fits if f.sure and abs(f.pitch - best.pitch) <= near), key=lambda f: f.lines
+    )
+    pitch, ox, oy, lattice, home = best.pitch, best.x0, best.y0, best.lattice, best.home
+    match_rate, margin, used = best.match_rate, best.margin, int((lattice >= 0).sum())
     strict, frac = _survey(
         lab_ii, violet_ii, (H_s, W_s), palette_lab, plain_key, ox, oy, pitch, lattice.shape
     )
@@ -661,7 +762,9 @@ def locate_board(
         box = (rlo, rhi, clo, chi)
     else:
         box = (0, lattice.shape[0] - 1, 0, lattice.shape[1] - 1)
-    r0, c0 = _choose_offset(cands, strict, frac, profile, hint, box)
+    xs, ys = ox + np.arange(strict.shape[1]) * pitch, oy + np.arange(strict.shape[0]) * pitch
+    drawn = _spread(lab[:, :, 0], xs, ys, pitch) > DRAWN
+    r0, c0 = _choose_offset(best.places, strict, frac, drawn, profile, hint, box, home)
     canvas = _canvas(mask, s, W, H)
 
     grid = Grid(
@@ -675,9 +778,7 @@ def locate_board(
     )
     # the board's extent: measured on the squares themselves, so a board that has grown, or
     # that is hidden in part, is judged by what is there rather than by the layout alone
-    extent = _measure(lab, s, grid, canvas, profile, palette_lab, keys, lab_ii)
-    base = BoardView(
-        grid, np.zeros((profile.height, profile.width), bool), match_rate, margin, used
-    )
-    base.canvas = canvas
-    return with_extent(base, extent, profile)
+    extent, span = _measure(lab, s, grid, canvas, profile, palette_lab, keys, lab_ii)
+    hidden = np.zeros((profile.height, profile.width), bool)
+    base = BoardView(grid, hidden, match_rate, margin, used, stayed=(r0, c0) == home)
+    return with_extent(base, (extent, span, canvas), profile)
