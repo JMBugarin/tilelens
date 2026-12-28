@@ -37,6 +37,10 @@
   tiles are missing from it. A tile that you hold in your hand for more than 5 seconds, away from
   the board, counts as gone. Clicking a card holds the suggestion, so your own placing never
   counts as a change.
+- **Placing was tested only in the fake game.** A click on a play moves the tiles on macOS only.
+  How Letter League asks for the letter of a blank, and how fast it takes a tile, was not seen
+  yet; the [list for the first real game](manual-verification.md#the-first-game-with-placing)
+  says what to check. Discord forbids automation of a normal account and can ban it for this.
 - **The end of a game.** When the bag is empty, the rack does not refill after your move. With
   automatic calibration, or in a game that does not highlight the last move, TileLens cannot
   know that the move is complete. It keeps the old suggestion with "Waiting for board" until

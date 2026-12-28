@@ -72,11 +72,13 @@ def test_tiles_that_lie_on_their_squares_are_not_moved_again():
     assert plan(SEES, CAT, Counter("XSE?"), done) == []
 
 
-def test_a_tile_that_the_hand_laid_may_be_hard_to_read():
+def test_a_laid_tile_may_be_hard_to_read_if_its_letter_left_the_rack():
     shown = view(rack_of("XE?"), {(4, 3): ""})
-    assert len(plan(SEES, CAT, Counter("XSE?"), shown, laid={(4, 3)})) == 2
-    with pytest.raises(CannotPlace, match="D5 is hard to read"):
-        plan(SEES, CAT, Counter("XSE?"), shown)
+    assert [s.square for s in plan(SEES, CAT, Counter("XSE?"), shown)] == [(5, 3), (6, 3)]
+    # the S is still in the rack, or another tile is out of it
+    for rack in ("XSE?", "SE?"):
+        with pytest.raises(CannotPlace, match="D5 is hard to read"):
+            plan(SEES, CAT, Counter("XSE?"), view(rack_of(rack), {(4, 3): ""}))
 
 
 @pytest.mark.parametrize(

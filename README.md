@@ -9,7 +9,7 @@
 
 *A live Letter League game: the selected play drawn as ghost tiles, the top three placements ranked by points in the glass panel. The player card is blurred.*
 
-> A side project for experimenting with computer vision and word search, not for competitive or ranked play (assistance tools can get accounts banned). It never clicks or places anything, and is not affiliated with any game or company.
+> A side project for experimenting with computer vision and word search, not for competitive or ranked play (assistance tools can get accounts banned). When you click a play, it moves that play's tiles from your rack to the board; you press the game's play button. Discord forbids automation of a normal account and can ban it for this, and [a setting turns it off](docs/overlay.md#a-click-places-the-play). It is not affiliated with any game or company.
 
 On a captured test window, the panel updated a median **255 ms** after the board settled (p95 279 ms, worst 383 ms, 20 changes, measured December 28, 2026 at `872e460`). That includes three stable frames, recognition and search. [Timing method](docs/performance.md)
 
@@ -47,10 +47,13 @@ On a captured test window, the panel updated a median **255 ms** after the board
 6. **Preview.** A click-through overlay draws the selected placement as smoked-glass ghost
    tiles with one score tag, and marks nothing else: tiles that were read are never
    highlighted. Alignment guides flash when the board is found and stay only while something
-   needs attention. The results panel floats beside the board, never over it. Clicking a card
-   in the panel (or Ctrl+Shift+1, 2, 3 while a TileLens window is in front) holds that play
-   still while you place your tiles, and tracking resumes by itself when your rack refills.
-   The overlay, the panel and every other TileLens window are hidden from screen capture.
+   needs attention. The results panel floats beside the board, never over it. The pointer over
+   a card shows that play on the board. The overlay, the panel and every other TileLens window
+   are hidden from screen capture.
+7. **Place.** A click on a card holds that play and, on macOS, moves its tiles from the rack to
+   the board, one at a time, with a look at the board after each one. It stops there: you press
+   the game's play button. If you move the mouse or press Escape, it stops at once. Tracking
+   resumes by itself when your rack refills.
 
 "Highest scoring" means the search finished; "best found so far" means it was cut short. A
 result is only as exact as the board, rack, profile and word list it was given.

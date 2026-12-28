@@ -8,7 +8,7 @@ from collections import Counter, deque
 from collections.abc import Callable, Iterator
 
 from tilelens.placing.hand import Hand
-from tilelens.placing.plan import UNCLEAR, CannotPlace, Point, Square, Step, View, plan
+from tilelens.placing.plan import UNCLEAR, CannotPlace, Point, Step, View, plan
 from tilelens.rules.board import Board
 from tilelens.rules.profile import Placing
 from tilelens.solver.movegen import Move
@@ -21,7 +21,6 @@ ASKS = 0.3  # until the game asks for the letter of a blank
 LOOK = 0.03
 LANDS = 2.0  # how long a tile may take to show on its square
 SHAKE = 8.0  # points in about half a second: a finger that leaves the mouse moves it less
-AGAIN = "Click the play again to go on"
 
 
 class Placer:
@@ -35,13 +34,15 @@ class Placer:
         way: Placing,
         finished: Callable[[str], None],
         clock: Callable[[], float] = time.monotonic,
+        covered: Callable[[Point], bool] = lambda at: False,
     ):
         self.hand = hand
         self.way = way
         self.finished = finished
         self.clock = clock
+        self.covered = covered  # TileLens hides this point, though a click would go through
         self.running = False
-        self.laid: set[Square] = set()
+        self.left = 0  # tiles that still have to move
         self._view: View | None = None
         self._before: View | None = None
         self._looks = 0
@@ -51,8 +52,8 @@ class Placer:
 
     def start(self, play: Move, board: Board, rack: Counter, unread: int = 0) -> None:
         self.running = True
+        self.left = len(play.tiles)
         self.play, self.board, self.rack, self.unread = play, board, rack, unread
-        self.laid.clear()
         self._view = self._before = self._fixed = self._window = None
         self._down = False
         self._home = self.hand.position()
@@ -121,7 +122,7 @@ class Placer:
 
     def _check_window(self, at: Point, what: str) -> None:
         window = self.hand.window_at(at)
-        if window is None:
+        if window is None or self.covered(at):
             raise CannotPlace(f"TileLens covers {what}. Move it away")
         if self._window is None:
             self._window = window
@@ -146,14 +147,14 @@ class Placer:
             step = steps[0]
             self._check_front()
             yield from self._carry(step)
-            self.laid.add(step.square)
+            self.left = len(steps) - 1
             if step.blank:
                 yield from self._name_blank(step, whole)
             view = yield from self._landed(step, len(view.rack))
             steps = self._plan(view)
 
     def _plan(self, view: View) -> list[Step]:
-        return plan(self.play, self.board, self.rack, view, self.laid, self.unread)
+        return plan(self.play, self.board, self.rack, view, self.unread)
 
     def _settled(self, missing: str) -> Iterator[float]:
         """Wait for a look from now on that shows the same as the one before it."""
@@ -171,12 +172,14 @@ class Placer:
             view = yield from self._settled("The board went out of view")
             shown = view.tiles.get(step.square)
             if len(view.rack) < held and shown is not None:
-                if not step.blank or shown == step.letter.lower():
+                letter = shown.upper() or view.guesses.get(step.square)
+                if not step.blank or letter == step.letter:
                     return view
                 if shown != UNCLEAR:
                     break
         if step.blank and view is not None and len(view.rack) < held:
             raise CannotPlace(f"Choose {step.letter} for the blank in the game")
+        self.left += 1
         name = square_name(*step.square)
         raise CannotPlace(f"The {'blank' if step.blank else step.letter} did not land on {name}")
 
@@ -235,4 +238,4 @@ class Placer:
         act(at)
 
 
-__all__ = ["AGAIN", "Placer"]
+__all__ = ["Placer"]

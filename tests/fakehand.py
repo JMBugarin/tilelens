@@ -17,7 +17,7 @@ class FakeHand(Hand):
         self.covers = lambda at: 1
         self.log: list[tuple] = []
         self.asked = self.opened = 0
-        self.watching = False
+        self.watching = self.through = False
 
     def allowed(self):
         return self.trusted
@@ -27,6 +27,9 @@ class FakeHand(Hand):
 
     def open_settings(self):
         self.opened += 1
+
+    def let_through(self, win_id, on):
+        self.through = on
 
     def position(self):
         return self.at

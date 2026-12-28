@@ -22,7 +22,8 @@ class OverlayWindow(QWidget):
     Draws the suggested play over the board. The alignment guides and the rack outline fade in
     when the lock changes, fade out after a moment, and stay only while something needs attention.
 
-    It never receives input and never sends any; previewing a placement places nothing.
+    It never receives input, and a play that it shows is not on the game's board. Only a click on
+    the play's card moves tiles: see tilelens.placing. Discord can ban an account for that.
     """
 
     def __init__(self):

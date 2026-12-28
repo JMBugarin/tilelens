@@ -203,6 +203,7 @@ class PlayCard(GlassCard):
     """One of the best plays: rank, word, position and score; the chosen one explains its score."""
 
     chosen = Signal(int)
+    pointed = Signal(bool)  # the pointer is over the card, or left it
 
     PAD_Y = 10
     GAP = 2
@@ -326,6 +327,18 @@ class PlayCard(GlassCard):
 
     def set_held(self, held: bool) -> None:
         self.lock.setVisible(held)
+
+    def enterEvent(self, event) -> None:
+        super().enterEvent(event)
+        self.pointed.emit(True)
+
+    def leaveEvent(self, event) -> None:
+        super().leaveEvent(event)
+        self.pointed.emit(False)
+
+    def hideEvent(self, event) -> None:
+        super().hideEvent(event)
+        self.pointed.emit(False)
 
     def _sync_detail(self) -> None:
         show = self.selected and self.move_shown is not None

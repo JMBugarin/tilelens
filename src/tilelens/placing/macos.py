@@ -9,6 +9,7 @@ import Quartz
 
 from tilelens.placing.hand import Hand
 from tilelens.placing.plan import Point
+from tilelens.platforms.macos import _native_window
 
 SETTINGS = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
 MARK = 0x711E  # on each event that TileLens sends, to tell it from the player's
@@ -36,7 +37,7 @@ class MacHand(Hand):
     available = True
 
     def __init__(self):
-        self.game_windows: set[int] = set()  # windows of this process that are a game: the demo
+        self._games: set[int] = set()
         self._down = False
         self._touched = ""
         self._monitor = None
@@ -91,6 +92,16 @@ class MacHand(Hand):
 
     # windows
 
+    def include(self, win_id: int) -> None:
+        window = _native_window(win_id)
+        if window is not None:
+            self._games.add(int(window.windowNumber()))
+
+    def let_through(self, win_id: int, on: bool) -> None:
+        window = _native_window(win_id)
+        if window is not None:
+            window.setIgnoresMouseEvents_(on)
+
     def window_at(self, at: Point) -> int | None:
         # AppKit counts from the bottom of the main display
         height = AppKit.NSScreen.screens()[0].frame().size.height
@@ -98,7 +109,7 @@ class MacHand(Hand):
             (at[0], height - at[1]), 0
         )
         own = self._owner(window) in (None, os.getpid())
-        return None if own and window not in self.game_windows else int(window)
+        return None if own and window not in self._games else int(window)
 
     @staticmethod
     def _owner(window: int) -> int | None:

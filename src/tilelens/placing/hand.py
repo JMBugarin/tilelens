@@ -22,6 +22,12 @@ class Hand:
     def open_settings(self) -> None:
         """Open the page of the system settings where the permission is."""
 
+    def include(self, win_id: int) -> None:
+        """This native window of TileLens is a game: the one of the demo."""
+
+    def let_through(self, win_id: int, on: bool) -> None:
+        """Clicks go through this native window of TileLens: its shadow lies over the game."""
+
     def position(self) -> Point:
         raise NotImplementedError
 
@@ -50,7 +56,7 @@ class Hand:
         """Start to notice what the player does."""
 
     def unwatch(self) -> None:
-        """Stop to notice what the player does."""
+        """Stop noticing it."""
 
     def touched(self) -> str:
         """What the player pressed since watch(), or nothing."""

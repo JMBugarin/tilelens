@@ -1,0 +1,351 @@
+"""A click on a card, from the pointer over the panel to the tiles on the fake game's board."""
+
+import copy
+import time
+from functools import partialmethod
+
+import pytest
+
+pytestmark = pytest.mark.gui
+pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
+
+from fakehand import FakeHand  # noqa: E402
+from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
+from PySide6.QtGui import QEnterEvent, QKeyEvent, QMouseEvent  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+
+from tilelens.capture.source import CallableSource  # noqa: E402
+from tilelens.placing.hand import Hand  # noqa: E402
+from tilelens.platforms.base import Region  # noqa: E402
+from tilelens.solver.movegen import MoveGenerator  # noqa: E402
+from tilelens.state.controller import Status  # noqa: E402
+from tilelens.synth.game import FakeGame, calibration_samples  # noqa: E402
+from tilelens.ui.fakegame import FakeGameWindow  # noqa: E402
+from tilelens.ui.main_window import MainWindow  # noqa: E402
+from tilelens.ui.session import LiveSession  # noqa: E402
+from tilelens.ui.settings import Settings  # noqa: E402
+from tilelens.vision.recognizer import calibrate  # noqa: E402
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QApplication.instance() or QApplication([])
+
+
+@pytest.fixture(scope="module")
+def calibration():
+    samples, hint = calibration_samples(range(71, 79), theme="meadow", cell=36)
+    return calibrate(samples, FakeGame(seed=71).profile, board_hint=hint)
+
+
+class OnWindow:
+    """The fake game window as the hand sees it: mouse and key events in screen points."""
+
+    def __init__(self, window):
+        self.window = window
+
+    def _send(self, kind, at, buttons):
+        left, none = Qt.MouseButton.LeftButton, Qt.MouseButton.NoButton
+        button = none if kind == QEvent.Type.MouseMove else left
+        local = QPointF(self.window.view.mapFromGlobal(QPoint(round(at[0]), round(at[1]))))
+        keys = Qt.KeyboardModifier.NoModifier
+        event = QMouseEvent(kind, local, QPointF(*at), button, buttons, keys)
+        QApplication.sendEvent(self.window.view, event)
+
+    def press(self, x, y):
+        self._send(QEvent.Type.MouseButtonPress, (x, y), Qt.MouseButton.LeftButton)
+
+    def carry(self, x, y):
+        self._send(QEvent.Type.MouseMove, (x, y), Qt.MouseButton.LeftButton)
+
+    def release(self, x, y):
+        self._send(QEvent.Type.MouseButtonRelease, (x, y), Qt.MouseButton.NoButton)
+
+    def name_blank(self, letter):
+        event = QKeyEvent(QEvent.Type.KeyPress, 0, Qt.KeyboardModifier.NoModifier, letter.lower())
+        QApplication.sendEvent(self.window, event)
+
+
+class Play:
+    def __init__(self, qapp, calibration, tmp_path, *, rack=None, hand=None, **settings):
+        self.qapp = qapp
+        self.window = FakeGameWindow(seed=5, script=False)
+        self.game = self.window.game
+        if rack is not None:
+            self.game.rack = list(rack)
+            self.window.redraw()
+        self.window.show()
+        self.hand = hand or FakeHand(OnWindow(self.window))
+        self.session = LiveSession(
+            Settings(calibration=str(tmp_path / "cal.json"), **settings),
+            source=CallableSource(self.window.current_frame),
+            region_provider=self.window.capture_region,
+            use_process=False,
+            hand=self.hand,
+        )
+        self.panel = self.session.panel
+        self.session.set_calibration(copy.deepcopy(calibration))
+        self.until(lambda: self.session.snapshot.status == Status.READY)
+
+    @property
+    def moves(self):
+        return self.session.snapshot.result.moves
+
+    def until(self, true, limit=10.0):
+        end = time.monotonic() + limit
+        while not true():
+            assert time.monotonic() < end, (self.session.snapshot, self.panel.view.notice)
+            self.qapp.processEvents()
+            time.sleep(0.002)
+
+    def pause(self, seconds=0.3):
+        end = time.monotonic() + seconds
+        self.until(lambda: time.monotonic() >= end)
+
+    def point_at(self, card):
+        at = QPointF(5, 5)
+        QApplication.sendEvent(card, QEnterEvent(at, at, QPointF(card.mapToGlobal(QPoint(5, 5)))))
+
+    def point_away(self, card):
+        QApplication.sendEvent(card, QEvent(QEvent.Type.Leave))
+
+    def click(self, card):
+        """The pointer has to be over a card to click it."""
+        self.point_at(card)
+        QTest.mouseClick(card, Qt.MouseButton.LeftButton)
+
+    def wait_for_hand(self):
+        self.until(lambda: not self.session.placing)
+
+    def laid(self):
+        return self.game.tentative
+
+    def close(self):
+        self.session.stop()
+        self.window.close()
+
+
+@pytest.fixture
+def start(qapp, calibration, tmp_path):
+    made = []
+
+    def make(**kw):
+        made.append(Play(qapp, calibration, tmp_path, **kw))
+        return made[-1]
+
+    yield make
+    for play in made:
+        play.close()
+
+
+def wants(move):
+    return {(t.row, t.col): (t.letter, t.blank) for t in move.tiles}
+
+
+@pytest.mark.parametrize("closes", [False, True])
+def test_from_the_pointer_over_a_card_to_the_next_turn(start, closes):
+    p = start(rack="AEIRT?Q")
+    p.game.closes_gaps = closes
+    session, ctrl, overlay = p.session, p.session.controller, p.session.overlay
+    index = next(i for i in (1, 2) if any(t.blank for t in p.moves[i].tiles))
+    move, searches = p.moves[index], ctrl.searches_started
+
+    p.point_at(p.panel.cards[index])
+    assert overlay.move_shown is move and session.overlay_scene().rank == index + 1
+    p.pause()
+    assert overlay.move_shown is move
+    assert ctrl.hold is None and ctrl.searches_started == searches and session.selected == 0
+    p.point_away(p.panel.cards[index])
+    assert overlay.move_shown is p.moves[0]
+
+    p.click(p.panel.cards[index])
+    assert ctrl.hold.index == index and session.placing
+    p.wait_for_hand()
+    assert p.laid() == wants(move)
+    assert not p.panel.view.notice.text.startswith("The ")
+    assert ctrl.hold.index == index and overlay.move_shown is move
+    assert ctrl.events[-1][1].startswith(("placing ended: every tile", "hold: tiles"))
+    before = p.game.board
+    p.pause(0.5)
+    assert p.game.board is before, "the turn is the player's to submit"
+
+    for _ in p.game.submit():
+        p.window.redraw()
+    p.until(lambda: ctrl.hold is None)
+    p.until(lambda: session.snapshot.board == p.game.board and session.snapshot.result)
+    assert session.snapshot.held is None and overlay.move_shown is p.moves[0]
+
+
+def test_a_play_of_a_later_page_is_shown_and_placed(start, monkeypatch):
+    monkeypatch.setattr(MoveGenerator, "solve", partialmethod(MoveGenerator.solve, top_k=9))
+    p = start()
+    p.panel.pager.next.click()
+    card = p.panel.cards[1]
+    p.point_at(card)
+    assert p.session.overlay.move_shown is p.moves[4]
+    p.point_away(card)
+    assert p.session.overlay.move_shown is p.moves[3]
+    p.click(card)
+    p.wait_for_hand()
+    assert p.laid() == wants(p.moves[4])
+
+
+def test_the_held_play_comes_back_when_the_pointer_leaves(start):
+    p = start(place_on_click=False)
+    p.click(p.panel.cards[1])
+    p.point_away(p.panel.cards[1])
+    p.point_at(p.panel.cards[2])
+    assert p.session.overlay.move_shown is p.moves[2] and p.session.controller.hold.index == 1
+    p.point_away(p.panel.cards[2])
+    assert p.session.overlay.move_shown is p.moves[1]
+
+
+def test_the_pointer_over_a_card_follows_a_new_position(start):
+    p = start()
+    p.point_at(p.panel.cards[1])
+    before = p.moves[1]
+    for _ in p.game.opponent_move():
+        p.window.redraw()
+    p.window.redraw()
+    p.until(lambda: p.session.snapshot.board == p.game.board and p.session.snapshot.result)
+    assert p.session.overlay.move_shown in (p.moves[0], p.moves[1]) and before not in p.moves[:1]
+
+
+def test_with_the_setting_off_a_click_only_holds(start):
+    p = start(place_on_click=False)
+    p.click(p.panel.cards[1])
+    p.pause()
+    assert p.session.controller.hold.index == 1 and not p.hand.log and not p.laid()
+    p.click(p.panel.cards[1])
+    assert p.session.controller.hold is None
+
+
+def test_without_the_permission_a_click_holds_and_the_panel_says_it_once(start):
+    p = start()
+    p.hand.trusted = False
+    p.click(p.panel.cards[1])
+    assert p.session.controller.hold.index == 1 and not p.session.placing
+    assert "Accessibility" in p.panel.banner.text() and p.hand.asked == 1
+    p.panel.banner.action.click()
+    assert p.hand.opened == 1
+    p.click(p.panel.cards[2])
+    assert p.hand.asked == 1 and "Accessibility" not in p.panel.banner.text()
+    p.hand.trusted = True
+    p.click(p.panel.cards[0])
+    p.wait_for_hand()
+    assert p.laid() == wants(p.moves[0])
+
+
+def test_another_system_says_that_it_cannot_place(start):
+    p = start(hand=Hand())
+    p.click(p.panel.cards[1])
+    assert p.session.controller.hold.index == 1 and not p.session.placing
+    assert "cannot place tiles on this system" in p.panel.banner.text()
+    window = MainWindow(p.session)
+    assert not window.place_switch.isEnabled()
+    window.close()
+
+
+def test_a_stop_is_explained_and_the_next_click_goes_on(start):
+    p = start(rack="STONEAR")
+    move = p.moves[0]
+    p.click(p.panel.cards[0])
+    p.until(lambda: len(p.laid()) == 1)
+    p.hand.at = (p.hand.at[0] + 40, p.hand.at[1])
+    p.wait_for_hand()
+    assert not p.hand.down and p.hand.at == (5.0, 5.0)
+    assert p.panel.banner.text() == "You moved the mouse. Click the play again to go on."
+    assert len(p.laid()) < len(move.tiles) and p.session.controller.hold.index == 0
+    p.click(p.panel.cards[0])
+    assert p.session.placing
+    p.wait_for_hand()
+    assert p.laid() == wants(move)
+    p.click(p.panel.cards[0])
+    assert p.session.controller.hold is None and not p.session.placing
+
+
+def test_letting_go_of_the_play_stops_the_hand(start):
+    p = start()
+    p.click(p.panel.cards[0])
+    p.until(lambda: p.hand.down)
+    p.session.rescan()
+    assert not p.session.placing and not p.hand.down
+    assert p.session.controller.hold is None and p.panel.view.notice is None
+
+
+def test_a_board_that_moves_under_the_hand_stops_it(start):
+    p = start()
+    p.click(p.panel.cards[0])
+    p.until(lambda: p.hand.down)
+    region = p.window.capture_region()
+    p.session.region_provider = lambda: Region(region.x + 60, region.y, region.width, region.height)
+    p.wait_for_hand()
+    assert not p.hand.down and p.panel.banner.text().startswith("The board moved")
+
+
+def test_a_panel_over_a_square_is_named(start):
+    p = start()
+    target = p.moves[0].tiles[0]
+    geo = p.window.capture_region()
+    x, y, w, h = p.game.geometry.cell_rect(target.row, target.col)
+    p.panel.move_glass_to(geo.x + x - 10, geo.y + y - 10)
+    p.session._place_panel = lambda: None
+    p.click(p.panel.cards[0])
+    p.wait_for_hand()
+    assert "TileLens covers" in p.panel.banner.text() and not p.hand.log and not p.hand.through
+
+
+def test_the_shadow_of_the_panel_is_not_in_the_way(start):
+    p = start()
+    p.hand.covers = lambda at: 1 if p.hand.through else None
+    p.click(p.panel.cards[0])
+    p.wait_for_hand()
+    assert p.laid() == wants(p.moves[0]) and not p.hand.through
+
+
+def test_the_compact_view_places_the_play_that_is_clicked_not_the_ones_passed(start):
+    p = start(panel_compact=True)
+    p.panel._bar.next.click()
+    p.pause()
+    assert p.session.controller.hold.index == 1 and not p.hand.log
+    at = p.panel._bar.word.mapTo(p.panel, p.panel._bar.word.rect().center())
+    p.session.release_hold()
+    p.until(lambda: p.session.snapshot.status == Status.READY)
+    QTest.mouseClick(p.panel, Qt.MouseButton.LeftButton, pos=at)
+    p.wait_for_hand()
+    assert p.laid() == wants(p.moves[p.session.controller.hold.index])
+
+
+def test_a_shortcut_shows_and_holds_but_moves_nothing(start):
+    p = start()
+    window = MainWindow(p.session)
+    window.shortcuts["select_2"].activated.emit()
+    p.pause()
+    assert p.session.controller.hold.index == 1 and not p.hand.log
+    window.close()
+
+
+def test_the_settings_window_turns_placing_off(start):
+    p = start()
+    window = MainWindow(p.session)
+    changed = []
+    window.settings_changed.connect(changed.append)
+    assert window.place_switch.isChecked()
+    p.click(p.panel.cards[0])
+    p.until(lambda: p.hand.down)
+    window.place_switch.click()
+    assert changed == ["place_on_click"] and not p.session.settings.place_on_click
+    assert not p.session.placing and not p.hand.down
+    assert p.panel.banner.text() == "Placing is off."
+    p.click(p.panel.cards[0])
+    assert p.session.controller.hold is None
+    window.close()
+
+
+def test_the_setting_is_saved_and_repaired(tmp_path):
+    path = tmp_path / "settings.json"
+    Settings(place_on_click=False).save(path)
+    assert Settings.load(path).place_on_click is False
+    path.write_text('{"place_on_click": "maybe"}')
+    assert Settings.load(path).place_on_click is True

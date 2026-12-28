@@ -5,11 +5,18 @@
    to calibrate: TileLens finds the board, reads the rack and learns the game's look from the
    first screen it sees, and the control window steps out of the way.
 2. Play. The panel shows **Tracking** and the top three plays. The first play is previewed on
-   the board as dark glass tiles with its score; click another card to preview that one
+   the board as dark glass tiles with its score; point at another card to see that one
    instead. Nothing marks the tiles TileLens has read.
-3. **Click a card to place it.** The ghost tiles freeze (the panel says **Holding**) so you can
-   lay your tiles over them. When your rack is full again with new letters, TileLens reads it
-   and resumes by itself. Click the card again, or **Resume tracking**, to let go early.
+3. **Click a card to place it.** On macOS, TileLens moves the tiles from your rack to the board
+   and stops. **You press the game's play button.** Move the mouse or press Escape to stop it
+   earlier, then click the card again to go on. The first time, macOS asks for the Accessibility
+   permission. The ghost tiles stay (the panel says **Holding**) until your rack is full again
+   with new letters; then TileLens reads it and resumes by itself. Click the card again, or
+   **Resume tracking**, to let go early.
+
+   Discord forbids automation of a normal account and can ban it for this. Turn off **Place the
+   play that you click** in the settings to lay your tiles over the ghost tiles yourself. See
+   [how a click places the play](overlay.md#a-click-places-the-play).
 4. When someone else plays, the old suggestion is dropped at once and the position is searched
    again. Zooming or panning clears the preview and realigns it when the board is found.
 
@@ -21,7 +28,7 @@ The panel states and what to do:
 | Aligning | The board moved and is being found again | Nothing |
 | Reading rack | The rack or board is still changing | Nothing |
 | Calculating | The search is running | Nothing |
-| Holding | A card was clicked; the suggestion is frozen | Place your tiles |
+| Holding | A card was clicked; the suggestion is frozen | Press the game's play button when the tiles are on the board |
 | Check one tile | A tile cannot be worked around | Tap the letter it names |
 | Board obscured | A menu, popup or window covers the board | Bring the board back into view |
 | Paused | You paused tracking | Press Resume |

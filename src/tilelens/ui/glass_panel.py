@@ -141,11 +141,16 @@ def _capital(text: str) -> str:
     return text[:1].upper() + text[1:]
 
 
-def view_of(snap: Snapshot | None, framed: bool = False, note: str = "") -> PanelView:
+def view_of(
+    snap: Snapshot | None,
+    framed: bool = False,
+    note: str = "",
+    act: tuple[str, str] = ("Calibrate", "calibrate"),
+) -> PanelView:
     """Map a tracker snapshot, and the one thing the session wants noticed, to the panel."""
     notes: list[Notice] = []
     if note:
-        notes.append(Notice(ANSWER, note, "Calibrate", "calibrate", dismissible=True))
+        notes.append(Notice(ANSWER, note, *act, dismissible=True))
     if snap is None:
         return PanelView("Setup", "idle", setup=True, notice=notes[0] if notes else None)
     phase = phase_of(snap)
@@ -1033,6 +1038,9 @@ class CompactBar(QWidget):
         self.next.setEnabled(many)
         self.setAccessibleName(f"Play {position} of {total}: {move.word}, {move.score} points")
 
+    def over_play(self, at: QPoint) -> bool:
+        return self.prev.geometry().right() < at.x() < self.next.geometry().left()
+
     def show_status(self, text: str, tone: str, working: bool = False) -> None:
         self.status.set_text(text)
         self.status.set_tone({"error": "danger", "warn": "warning"}.get(tone, "primary"))
@@ -1044,12 +1052,15 @@ class CompactBar(QWidget):
 
 
 class GlassPanel(GlassWindow):
-    """Shows the best plays, three at a time. Clicking a card previews that play on the board.
+    """Shows the best plays, three at a time. The board shows the play under the pointer, and a
+    click on it places it.
 
     Each index is the place of a play in the whole list, on every page.
     """
 
     card_clicked = Signal(int)
+    card_hovered = Signal(int)  # -1 when the pointer is over no card
+    play_stepped = Signal(int)  # an arrow of the compact view
     page_turned = Signal(int)  # the index of the first play on the new page
     pause_clicked = Signal()
     rescan_clicked = Signal()
@@ -1058,6 +1069,7 @@ class GlassPanel(GlassWindow):
     release_clicked = Signal()
     settings_clicked = Signal()
     permission_clicked = Signal()
+    accessibility_clicked = Signal()
     position_reset = Signal()
     chip_clicked = Signal(str, object, str)
     compact_changed = Signal(bool)
@@ -1083,6 +1095,9 @@ class GlassPanel(GlassWindow):
         self._age: float | None = None
         self._framed = False
         self._note = ""
+        self._act = ("Calibrate", "calibrate")
+        self._pointed: PlayCard | None = None
+        self._hovered = -1
         self._view = view_of(None)
         self._dismissed = ""
         self._shown_text = ""
@@ -1211,6 +1226,7 @@ class GlassPanel(GlassWindow):
         self.setup.action_clicked.connect(self._do)
         for i, card in enumerate(self.cards):
             card.clicked.connect(lambda _=False, n=i: self._card(n))
+            card.pointed.connect(lambda on, c=card: self._point(c, on))
         self.pager.turned.connect(self._turn)
         self._bar.expand_clicked.connect(lambda: self.set_compact(False))
         self._bar.prev_clicked.connect(lambda: self._step(-1))
@@ -1341,11 +1357,11 @@ class GlassPanel(GlassWindow):
         self._snap, self._selected, self._age, self._framed = snap, selected, age, framed
         self._render()
 
-    def set_note(self, text: str) -> None:
-        """Something to act on that is not part of the tracking state (calibration trouble)."""
+    def set_note(self, text: str, action: str = "Calibrate", do: str = "calibrate") -> None:
+        """Something to act on that is not part of the tracking state, with its button."""
         if text == self._note:
             return
-        self._note = text
+        self._note, self._act, self._dismissed = text, (action, do), ""
         self._render()
 
     def set_setup(
@@ -1367,7 +1383,7 @@ class GlassPanel(GlassWindow):
         return bool(self._view.moves)
 
     def _render(self) -> None:
-        view = view_of(self._snap, self._framed, self._note)
+        view = view_of(self._snap, self._framed, self._note, self._act)
         self._view = view
         self.setUpdatesEnabled(False)
         try:
@@ -1376,6 +1392,7 @@ class GlassPanel(GlassWindow):
             self.setUpdatesEnabled(True)
         self._fit()
         self.update()
+        self._tell_hover()
 
     def _render_view(self, view: PanelView) -> None:
         moves = view.moves
@@ -1503,6 +1520,27 @@ class GlassPanel(GlassWindow):
         if card.move_shown is not None:
             self.card_clicked.emit(card.index)
 
+    def _point(self, card: PlayCard, on: bool) -> None:
+        if on:
+            self._pointed = card
+        elif self._pointed is card:
+            self._pointed = None
+        self._tell_hover()
+
+    def _tell_hover(self) -> None:
+        card = self._pointed
+        index = card.index if card is not None and card.move_shown is not None else -1
+        if index != self._hovered:
+            self._hovered = index
+            self.card_hovered.emit(index)
+
+    def mouseReleaseEvent(self, event) -> None:
+        clicked = self._drag_offset is not None and not self._dragging
+        super().mouseReleaseEvent(event)
+        at = self._bar.mapFrom(self, event.position().toPoint())
+        if clicked and self._compact and self._view.moves and self._bar.over_play(at):
+            self.card_clicked.emit(max(0, self._selected))
+
     def _turn(self, delta: int) -> None:
         self._first = max(0, self._first + delta * PAGE)
         self._render()
@@ -1513,7 +1551,7 @@ class GlassPanel(GlassWindow):
         if n < 2:
             return
         at = self._selected if 0 <= self._selected < n else 0
-        self.card_clicked.emit((at + delta) % n)
+        self.play_stepped.emit((at + delta) % n)
 
     def _chip(self, key: LetterKey) -> None:
         if self._chip_target is not None:
@@ -1541,6 +1579,8 @@ class GlassPanel(GlassWindow):
             self.pause_clicked.emit()
         elif what == "settings":
             self.settings_clicked.emit()
+        elif what == "accessibility":
+            self.accessibility_clicked.emit()
         elif what == "permission":
             if self.isSignalConnected(QMetaMethod.fromSignal(self.permission_clicked)):
                 self.permission_clicked.emit()

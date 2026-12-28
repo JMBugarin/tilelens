@@ -17,10 +17,12 @@ board** once it was dragged, and **Compact view** (a single play with arrows) is
   overflow menu. The menu holds Pause or Resume, Rescan, Check tiles, Calibrate, Settings and
   the shortcuts.
 - **Three cards:** rank, word, total score, starting square with direction and tile count. The
-  selected card also shows the per-word breakdown, crossing words and blanks. A card click
-  previews that play on the board and **holds** it: nothing is recomputed while you place the
-  tiles, and tracking resumes by itself when your rack refills. Click the held card again, or
-  press Resume tracking, to let go early.
+  selected card also shows the per-word breakdown, crossing words and blanks. The pointer over a
+  card shows that play on the board; when it leaves, the play that was on show comes back. A
+  card click [places the play](#a-click-places-the-play) and **holds** it: nothing is recomputed
+  until the turn is over, and tracking resumes by itself when your rack refills. Click the held
+  card again, or press Resume tracking, to let go early. The arrows of the compact view hold the
+  next play and place nothing; a click on its word places it.
 - **One banner at a time** for what needs you: an unsure tile, a partial view, a hold, a
   calibration problem, or no Screen Recording permission. The action is a button on the banner.
 - **Unsure tile:** the cards stay live and the banner names the tile; its best candidates are
@@ -36,10 +38,11 @@ yet.
 ## Overlay
 
 The overlay is a frameless, transparent, always-on-top window exactly over the capture region.
-It ignores all input (`WindowTransparentForInput` and transparent mouse events) and never
-sends any. Previewing a placement never clicks or places anything in the game. It stays
-visible when another app (the game) is clicked: macOS normally hides an app's tool windows
-when the app is not frontmost, and TileLens turns that off.
+It ignores all input (`WindowTransparentForInput` and transparent mouse events). A play that it
+shows is not on the game's board: only a click on the play's card
+[moves tiles](#a-click-places-the-play). The overlay stays visible when another app (the game) is
+clicked: macOS normally hides an app's tool windows when the app is not frontmost, and TileLens
+turns that off.
 
 It draws only what the suggested play adds:
 
@@ -63,20 +66,56 @@ was recognized.
 Hiding the suggestions (the **Show suggestions on the board** switch, or Ctrl+Shift+H) removes
 the ghost tiles and the tag and leaves the guides to the setting above.
 
+## A click places the play
+
+> Discord forbids automation of a normal account and can ban it for this. To keep the mouse to
+> yourself, turn off **Place the play that you click** in the settings. A click then only holds
+> the play.
+
+A click on a card holds the play and moves its new tiles from your rack to their squares, blanks
+last. Then TileLens stops. It never presses the game's play button, and it confirms nothing except
+the letter of a blank. Shortcuts and arrows only show and hold a play; they never move a tile.
+
+**Before the first tile** the newest frame must show the position that the play was found for.
+Each square and each rack tile must be in view, and the game must be the window at each of these
+places, with no panel of TileLens over it. The game must also be the app in front.
+
+**After each tile** TileLens looks at the game again and plans the rest from what it sees. So a
+rack that closes its gaps, two equal letters or a tile that you laid yourself need no special
+care. The tile must show on its square within 2 seconds.
+
+**If something is not as expected,** TileLens releases the button, puts the pointer back where it
+was, and the panel says why. It does not try again by itself. Click the card again to go on with
+the tiles that are left.
+
+**You stop it** when you move the mouse, press Escape or press a mouse button, and when the board
+moves.
+
+**A blank** needs its letter. By default TileLens presses the key of the letter. A profile can name
+the game's list of letters instead, or leave the choice to you: see
+[`placing`](profile-format.md). If the letter does not show on the tile, the panel asks you to
+choose it in the game.
+
+**Permission.** macOS needs the Accessibility permission for this, for the app that launches
+TileLens. Without it a click only holds the play. The panel says so once and has a button that
+opens the correct page of the system settings. On other systems TileLens does not place tiles.
+
+The plan is a pure function in `src/tilelens/placing/plan.py`; `placer.py` carries it out and
+`macos.py` sends the events.
+
 ## Settings window
 
 A sheet of glass that takes focus, opened from the tray, the panel menu or the first run. The
 first run shows the checklist (screen capture, word list, game area, learning the game) and
 **Show all settings** skips it. After that it has Status, Preview, Overlay (capture mode,
-guides, suggestions, compact panel, panel position), Appearance (Auto, Light or Dark, Reduce
+guides, suggestions, placing, compact panel, panel position), Appearance (Auto, Light or Dark, Reduce
 motion), Game (profile, word list, region), Shortcuts, Calibration and Diagnostics. Settings
 apply at once and are saved on every change. Confirmations such as "Region saved" or "Word list
 changed" appear as short toasts under the panel; anything that has to stay until it is dealt
 with is a banner.
 
 Shortcuts work while a TileLens window is in front. The panel does not take focus, so while the
-game is in front the cards are chosen by clicking. System-wide hotkeys are not implemented; on
-macOS they need the Accessibility permission.
+game is in front the cards are chosen by clicking. System-wide hotkeys are not implemented.
 
 | Action | Default |
 | --- | --- |

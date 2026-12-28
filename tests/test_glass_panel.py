@@ -304,8 +304,9 @@ def test_compact_mode(qapp, plays):
     assert panel.is_compact() and flips == [True]
     assert panel.height() < full_height
     assert panel.glass_size()[1] == 44
-    got = []
-    panel.card_clicked.connect(got.append)
+    got, clicked = [], []
+    panel.play_stepped.connect(got.append)
+    panel.card_clicked.connect(clicked.append)
     panel._bar.next.click()
     assert got == [1]
     panel.show_snapshot(snap(plays), 2, 0.1)
@@ -315,7 +316,7 @@ def test_compact_mode(qapp, plays):
     assert "3 of 3" in panel._bar.where.text()
     panel.show_snapshot(snap(many(plays, 5), 5), 2, 0.1)
     panel._bar.next.click()
-    assert got[-1] == 3
+    assert got[-1] == 3 and not clicked
     panel.show_snapshot(snap(many(plays, 5), 5), 3, 0.1)
     assert panel._bar.word.text() == "WORDD" and "4 of 5" in panel._bar.where.text()
     panel.show_snapshot(Snapshot(Status.CHECK, "2 squares to check"), 0)
