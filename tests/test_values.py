@@ -1,5 +1,6 @@
 from collections import Counter
 
+import numpy as np
 import pytest
 
 from tilelens.rules.board import Board
@@ -11,7 +12,11 @@ from tilelens.rules.profile import (
     save_learned_values,
 )
 from tilelens.state.position import position_id
-from tilelens.vision.values import ValueVotes
+from tilelens.synth.render import UI_FONT, _text
+from tilelens.vision import values
+from tilelens.vision.values import MAX_STAMP, ValueVotes, tile_value
+
+GREEN, GRAY, BLACK, WHITE = (134, 223, 150), (112, 112, 112), (0, 0, 0), (255, 255, 255)
 
 
 def test_values_are_voted_and_need_agreement():
@@ -50,3 +55,40 @@ def test_learned_values_ignore_a_damaged_file(tmp_path, text):
     path = tmp_path / "game.toml"
     learned_path(path).write_text(text)
     assert learned_values(path) == {}
+
+
+def stamped_tile(number: str, x: float, letter_ink=BLACK) -> np.ndarray:
+    """A played tile with a label, and a letter that touches the middle digits of its number."""
+    img = np.full((64, 64, 3), GREEN, np.uint8)
+    _text(img, "2W", (17, 11), 9, UI_FONT, WHITE, 0.12)
+    _text(img, "T", (33, 32), 25, UI_FONT, letter_ink, 0.12)
+    _text(img, number, (x, 13), 13, UI_FONT, GRAY, 0.12)
+    return img
+
+
+@pytest.mark.parametrize(
+    ("number", "base", "x", "letter_ink", "want"),
+    [
+        ("16", 4, 47, BLACK, 16),
+        ("12", 1, 47, BLACK, 12),
+        ("108", 4, 43, BLACK, 108),  # starts left of the corner
+        ("16", 4, 47, GRAY, None),  # the 1 cannot be told from the letter
+        ("12", 1, 47, GRAY, None),
+        ("6", 4, 52, BLACK, None),  # not a value that premiums can give
+    ],
+)
+def test_a_number_that_touches_its_letter(number, base, x, letter_ink, want):
+    img = stamped_tile(number, x, letter_ink)
+    assert tile_value(img, (0, 0, 64, 64), MAX_STAMP, base) == want
+
+
+def test_a_number_is_read_only_if_one_reading_fits(monkeypatch):
+    monkeypatch.setattr(values, "_digit_choices", list)
+    assert values._reachable_reading(["35"], 5, 999) == 5
+    assert values._reachable_reading(["36"], 3, 999) is None
+
+
+def test_a_shape_that_is_no_digit_is_not_read():
+    shape = np.zeros((20, 14), bool)  # a U, which looks most like a 0
+    shape[:, :4] = shape[:, 10:] = shape[16:] = True
+    assert values._digit_choices(shape) == []

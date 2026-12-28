@@ -1,4 +1,4 @@
-"""The one real board that is labelled by hand, read at native size and smaller."""
+"""The one real board that is labelled by hand, read at native size and other sizes."""
 
 import json
 from pathlib import Path
@@ -22,7 +22,8 @@ CASE = next(
 def read_at(scale: float):
     img = cv2.imread(str(ROOT / CASE["frame"]))
     if scale != 1.0:
-        img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+        how = cv2.INTER_AREA if scale < 1 else cv2.INTER_CUBIC
+        img = cv2.resize(img, None, fx=scale, fy=scale, interpolation=how)
     profile = load_profile(ROOT / CASE["profile"])
     reader = ViewReader(Calibration.load(ROOT / CASE["calibration"]), profile)
     reading = reader.read(img)
@@ -48,3 +49,19 @@ def test_a_named_tile_keeps_its_name():
     for r, c in tiles:
         cell = again.cells[r][c]
         assert (cell.letter, cell.blank, cell.uncertain) == ("X", True, False)
+
+
+@pytest.mark.parametrize(
+    ("scale", "least"), [(0.9, 10), (1.0, 13), (1.25, 13), (1.5, 14), (2.0, 14)]
+)
+def test_numbers_on_played_tiles_are_read(scale, least):
+    reader, _, reading, tiles = read_at(scale)
+    read = 0
+    for (r, c), want in tiles.items():
+        value = reading.cells[r][c].value
+        if want["value"] in (0, reader.known_values[want["letter"]]):
+            assert value is None, want
+        else:
+            assert value in (None, want["value"]), want
+            read += value is not None
+    assert read >= least  # of 14

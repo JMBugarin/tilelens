@@ -12,7 +12,6 @@ from tilelens.vision.cells import PATCH, crop, mask_to_vec, patch_features, to_l
 
 DIGIT_MIN = 0.80
 DIGIT_MARGIN = 0.06
-ALT_MIN = 0.78
 MIN_AREA = 6
 SIDE = 96
 VOTES_NEEDED = 3
@@ -49,39 +48,75 @@ def _digit(mask: np.ndarray) -> str | None:
     return chars[int(order[0])]
 
 
-def _value_mask(inner: np.ndarray, ring: np.ndarray) -> np.ndarray | None:
-    """Pixels of the printed number: what differs from the tile in its top-right corner.
+def _shapes(zone: np.ndarray, x0: int) -> list[tuple[int, int, int, int, np.ndarray]]:
+    """The digits right of x0, left to right: x, y, width, height, mask.
 
-    Its own threshold is used because the number can be much fainter than the letter, and
-    shapes that run off the corner's inner sides belong to the letter, not the number.
+    A shape that runs off the zone belongs to the letter. Digits of one number have about the
+    same height, which leaves out bits of the tile's frame.
+    """
+    rows, size = zone.shape
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(
+        zone[:, x0:].astype(np.uint8), connectivity=8
+    )
+    found = []
+    for i in range(1, n):
+        x, y, w, h, area = (int(v) for v in stats[i])
+        if area >= MIN_AREA and x > 0 and y + h < rows and h <= 0.4 * size:
+            found.append((x0 + x, y, w, h, labels[y : y + h, x : x + w] == i))
+    tall = max((h for *_, h, _ in found), default=0)
+    return sorted((s for s in found if s[3] >= 0.6 * tall), key=lambda s: s[0])
+
+
+def _digits(inner: np.ndarray, ring: np.ndarray) -> list[tuple[int, int, int, int, np.ndarray]]:
+    """The digits in the tile's top-right corner, or nothing if one of them may be missing.
+
+    The number has its own threshold because it can be much fainter than the letter. Its color
+    shows if a digit runs into the letter or starts left of the corner. Then the search starts
+    further left, without the letter's ink.
     """
     size = inner.shape[0]
     y1, x0, x1 = round(size * 0.46), round(size * 0.52), size - round(size * 0.03)
-    dist = np.linalg.norm(to_lab(inner) - ring[None, None, :3], axis=2)[:y1, x0:x1]
-    scaled = np.clip(dist * 4.0, 0, 255).astype(np.uint8)
+    lab = to_lab(inner)[:y1]
+    dist = np.linalg.norm(lab - ring[None, None, :3], axis=2)
+    dist[:, x1:] = 0
+    scaled = np.clip(dist[:, x0:x1] * 4.0, 0, 255).astype(np.uint8)
     t, _ = cv2.threshold(scaled, 0, 255, cv2.THRESH_BINARY + cv2.THRESH_OTSU)
-    thr = max(12.0, float(t) / 4.0)
-    zone = (dist > thr).astype(np.uint8)
-    n, labels, stats, _ = cv2.connectedComponentsWithStats(zone, connectivity=8)
-    out = np.zeros(inner.shape[:2], bool)
-    height, width = zone.shape
-    for i in range(1, n):
-        x, y, w, h, area = stats[i]
-        if area < MIN_AREA or x == 0 or y + h >= height or h > 0.4 * size:
-            continue
-        out[:y1, x0:x1] |= labels == i
-    return out if out.any() else None
+    zone = dist > max(12.0, float(t) / 4.0)
+    found = _shapes(zone, x0)
+    if not found:
+        return []
+    inside = np.zeros_like(zone)
+    for x, y, w, h, mask in found:
+        inside[y : y + h, x : x + w] |= mask
+    strong = inside & (dist >= np.percentile(dist[inside], 60))
+    ink = np.median(lab[strong], axis=0)
+    contrast = float(np.linalg.norm(ink - ring[:3]))
+    own = zone & (np.linalg.norm(lab - ink, axis=2) < 0.5 * contrast)
+
+    def cut_off(shapes) -> bool:
+        """The number's color goes on left of its first digit."""
+        left, top, tall = shapes[0][0], min(s[1] for s in shapes), max(s[3] for s in shapes)
+        rows = slice(top, top + round(0.7 * tall))  # the letter starts right below the number
+        return bool(own[rows, max(0, left - round(0.6 * tall)) : left].any())
+
+    if not cut_off(found):
+        return found
+    letter = (dist > contrast + max(8.0, 0.2 * contrast)).astype(np.uint8)
+    rest = zone & (cv2.dilate(letter, np.ones((3, 3), np.uint8), iterations=2) == 0)
+    more = _shapes(rest, round(size * 0.36))
+    return more if len(more) > len(found) and not cut_off(more) else []
 
 
-def _digit_choices(mask: np.ndarray) -> list[tuple[str, float]]:
-    """The best few digits a shape could be, best first."""
+def _digit_choices(mask: np.ndarray) -> list[str]:
+    """The digits a shape could be: the best match and those too close to it to tell apart."""
     chars, vecs = digit_priors()
     vec = mask_to_vec(mask)
     if vec is None or not chars:
         return []
     best = (vecs @ vec).max(axis=0)
-    order = np.argsort(-best)[:3]
-    return [(chars[int(i)], float(best[i])) for i in order if best[i] >= ALT_MIN]
+    if best.max() < DIGIT_MIN:
+        return []
+    return [c for c, score in zip(chars, best, strict=True) if score >= best.max() - DIGIT_MARGIN]
 
 
 def tile_value(
@@ -94,7 +129,7 @@ def tile_value(
 ) -> int | None:
     """The number printed on the tile at rect (full-resolution pixels), or None.
 
-    With base (the letter's own value) a stamped number is accepted when some close reading
+    With base (the letter's own value) a stamped number is accepted when just one close reading
     of its digits is the base times premiums, which settles 3 against 5 on a thick font.
     """
     x, y, w, h = rect
@@ -112,27 +147,17 @@ def tile_value(
         ),
     )
     inner = cv2.resize(inner, (SIDE, SIDE), interpolation=cv2.INTER_AREA)
-    mask = _value_mask(inner, ring)
-    if mask is None:
-        return None
-    n, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
-    comps = [i for i in range(1, n) if stats[i, cv2.CC_STAT_AREA] >= MIN_AREA]
-    if not comps or len(comps) > (3 if limit > MAX_VALUE else 2):
+    found = _digits(inner, ring)
+    if not found or len(found) > (3 if limit > MAX_VALUE else 2):
         return None
     scale = w * (1 - 2 * inset) / SIDE  # pixels of the original per pixel of the working crop
-    if min_height and max(stats[i, cv2.CC_STAT_HEIGHT] for i in comps) * scale < min_height:
+    if min_height and max(s[3] for s in found) * scale < min_height:
         return None  # digits only a few pixels tall cannot be told apart reliably
-    comps.sort(key=lambda i: stats[i, cv2.CC_STAT_LEFT])
-    masks = [labels == i for i in comps]
+    masks = [s[4] for s in found]
     if len(masks) == 1:
-        cw, ch = stats[comps[0], cv2.CC_STAT_WIDTH], stats[comps[0], cv2.CC_STAT_HEIGHT]
+        _, _, cw, ch, mask = found[0]
         if cw > 1.15 * ch:  # two touching digits
-            left = masks[0].copy()
-            right = masks[0].copy()
-            cut = stats[comps[0], cv2.CC_STAT_LEFT] + cw // 2
-            left[:, cut:] = False
-            right[:, :cut] = False
-            masks = [left, right]
+            masks = [mask[:, : cw // 2], mask[:, cw // 2 :]]
     if base:
         return _reachable_reading(masks, base, limit)
     text = ""
@@ -148,16 +173,9 @@ def tile_value(
 def _reachable_reading(masks, base: int, limit: int) -> int | None:
     from itertools import product
 
-    choices = [_digit_choices(m) for m in masks]
-    if any(not c for c in choices):
-        return None
-    best = None
-    for combo in product(*choices):
-        value = int("".join(ch for ch, _ in combo))
-        score = sum(sc for _, sc in combo)
-        if 0 < value <= limit and reachable(value, base) and (best is None or score > best[0]):
-            best = (score, value)
-    return None if best is None else best[1]
+    readings = {int("".join(digits)) for digits in product(*map(_digit_choices, masks))}
+    fits = [v for v in readings if 0 < v <= limit and reachable(v, base)]
+    return fits[0] if len(fits) == 1 else None
 
 
 class ValueVotes:

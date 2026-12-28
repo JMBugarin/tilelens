@@ -220,7 +220,7 @@ def real_frame_bgr() -> np.ndarray:
 @lru_cache(maxsize=4)
 def _featured(rack: str) -> tuple:
     sc = scenario()
-    ms = generator().solve(sc.board, Counter(rack), top_k=150).moves
+    ms = generator().solve(sc.board, Counter(rack), top_k=400).moves
     from tilelens.ui.cards import describe
 
     info = [(m, describe(m)) for m in ms]
