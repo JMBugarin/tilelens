@@ -124,6 +124,11 @@ Every start and release is written, with its reason, to `events.log` in the data
    - A newer position cancels the running search through a shared generation counter.
    - Each result carries its position ID. A result is shown only while the loop is still
      solving that same ID, and every other result is dropped.
+   - The first search finds the best three plays. A second one then finds the best 30, while the
+     three are already on show. Its list replaces the three only while the panel still shows that
+     position, also while a play is held or placed. The first three stay the same. If the second
+     search is cut short, the list keeps the first three in front and says "best found so far".
+     If a newer position stopped it, it runs again when the old position returns.
 
 ## Zoomed and partial views
 

@@ -6,7 +6,8 @@
    first screen it sees, and the control window steps out of the way.
 2. Play. The panel shows **Tracking** and the top three plays. The first play is previewed on
    the board as dark glass tiles with its score; click another card to preview that one
-   instead. Nothing marks the tiles TileLens has read.
+   instead. If you like none of the three, the arrow above the cards shows the next three.
+   Nothing marks the tiles TileLens has read.
 3. **Click a card to place it.** The ghost tiles freeze (the panel says **Holding**) so you can
    lay your tiles over them. When your rack is full again with new letters, TileLens reads it
    and resumes by itself. Click the card again, or **Resume tracking**, to let go early.
