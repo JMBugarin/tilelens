@@ -210,6 +210,13 @@ def run_moves(case: dict, racks: int, seed: int) -> dict:
     build_s = time.perf_counter() - t0
     rng = random.Random(seed)
     times, checked, illegal, mis_scored, rank_wrong, empty = [], 0, [], [], 0, 0
+    plain, lost = board.with_stamps({}), []
+
+    def score(rack: Counter, move) -> int:
+        tiles = [Tile(t.row, t.col, t.letter, t.blank) for t in move.tiles]
+        words = check_placement(board, rack, tiles, profile, lexicon)
+        return score_words(words, len(tiles), profile, board.stamps).total
+
     for i in range(racks):
         rack = draw_rack(rng)
         result = gen.solve(board, rack, top_k=3)
@@ -223,14 +230,13 @@ def run_moves(case: dict, racks: int, seed: int) -> dict:
             rank_wrong += 1
         for move in result.moves:
             checked += 1
-            tiles = [Tile(t.row, t.col, t.letter, t.blank) for t in move.tiles]
             try:
-                words = check_placement(board, rack, tiles, profile, lexicon)
+                if score(rack, move) != move.score:
+                    mis_scored.append(f"rack {i}: {move.word}")
             except IllegalPlacement as exc:
                 illegal.append(f"rack {i}: {move.word}: {exc}")
-                continue
-            if score_words(words, len(tiles), profile, board.stamps).total != move.score:
-                mis_scored.append(f"rack {i}: {move.word}")
+        blind = gen.solve(plain, rack, top_k=1).moves[0]
+        lost.append(result.moves[0].score - score(rack, blind))
     return {
         "id": case["id"],
         "kind": "moves-on-real-board",
@@ -243,6 +249,11 @@ def run_moves(case: dict, racks: int, seed: int) -> dict:
         "illegal": illegal,
         "score_disagrees_with_rules_module": mis_scored,
         "top3_differs_from_full_enumeration": rank_wrong,
+        "first_play_without_the_printed_numbers": {
+            "racks_where_it_scores_less": sum(1 for x in lost if x),
+            "points_less_mean": round(statistics.mean(lost), 1),
+            "points_less_worst": max(lost),
+        },
         "solve": stats(times) if times else None,
         "graph_build_s": round(build_s, 2),
         "scoring_vs_game": "not measured: needs the game's own score before and after a play",

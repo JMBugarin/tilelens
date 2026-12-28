@@ -121,7 +121,7 @@ On six manually labelled Letter League rack crops, the reader ranked all 42 lett
 | Native | 42 / 42 | 42 / 42 |
 | 80%, 65% and 50% (each) | 42 / 42 | 39 / 42 |
 
-On the one labelled Letter League board, all 18 tiles, one of them a blank, were correct at every size from 50% to 150%.
+On the one labelled Letter League board, all 18 tiles, one of them a blank, were correct at every size from 50% to 150%. The game had printed a number on 14 of them that differs from the letter's own value, and all 14 were read correctly at 100%, 125% and 150%. On smaller squares these numbers are not read, and TileLens counts the letter's own value.
 
 [Search rerun](benchmarks/results/solver-2026-12-27.json) · [Recognition replay](benchmarks/results/real-replay.json) · [Synthetic boards](benchmarks/results/vision.json)
 

@@ -101,7 +101,7 @@ worst.
 
 `uv run python benchmarks/bench_real.py` reads frames from the real game and compares the result
 with labels that were written by eye. The other sizes are resampled copies of the same frames.
-Measured on December 28, 2026 at `872e460`; the raw JSON is in
+Measured on December 28, 2026 at `175f89e`; the raw JSON is in
 `benchmarks/results/real-replay.json`.
 
 **Racks.** Six rack strips with 42 tiles, read without a calibration. Four strips come from one
@@ -116,15 +116,19 @@ tiles.
 | 50% | 42 of 42 | 41 | 39 of 42 |
 
 **Board.** One board with 18 tiles, one of them a blank. At 50%, 65%, 80%, 100%, 125% and 150%,
-all 18 letters and the blank were correct, and no empty square was read as a tile. The values
-that the game prints on played tiles are read only when they are large enough: none at 100% and
-below, and 7 at 125% and 150%. One of these 7 was wrong, see [limits](limits.md).
+all 18 letters and the blank were correct, and no empty square was read as a tile. On 14 of the
+tiles the game prints a number that differs from the letter's own value. All 14 were read
+correctly at 100%, 125% and 150%. At 80% and below the squares are too small and none is read, see
+[limits](limits.md).
+
+The game counts these numbers when a play uses the tile again. If TileLens did not read them, its
+first play would score less than the best one for 13 of the 40 racks below, by up to 14 points.
 
 **Moves.** On that board, 40 random racks gave 120 moves. The rules module agreed with each move
 and its score, and the top three were always the same as in a full enumeration.
 
-**Time.** At 100% (1856x1228 pixels), the first read, which finds the board, took 0.24 s. Later
-reads of the same frame took 6 ms (median of 15). A rack strip took about 6 ms.
+**Time.** At 100% (1856x1228 pixels), the first read, which finds the board, took 0.21 s. Later
+reads of the same frame took 5 ms (median of 15). A rack strip took about 5 ms.
 
 `benchmarks/bench_discord.py` is an older check of two of these racks, and
 `uv run tilelens check-screen` times the same steps on your own screen.

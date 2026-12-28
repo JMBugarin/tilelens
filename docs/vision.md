@@ -60,9 +60,11 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   whenever the tile is used again (an N from a triple-word play counts 3, not 1). TileLens
   reads that number off every played tile at full resolution, accepts it only if it is the
   letter's value times 2s and 3s (which settles 3 against 5 on a thick font), and scores
-  crossing words and extensions with it. A tile whose number cannot be read counts at the
-  letter's own value. Checked against a real game: this model reproduces the game's score
-  (90 after three turns, and 11 for a play the plain values scored 8).
+  crossing words and extensions with it. A digit can touch the letter, like the 1 of a 16 above
+  an F. The number's color shows that, and the digit is then cut free of the letter. If that
+  fails, or if two numbers would fit, the number is not read. A tile whose number cannot be read
+  counts at the letter's own value. Checked against a real game: this model reproduces the
+  game's score (90 after three turns, and 11 for a play the plain values scored 8).
 - **A board that grows.** Letter League adds columns and rows as words near an edge (a 27x19
   board became 30x19, and later grew taller). With `board.expand` and `board.period` in the
   profile, the layout repeats into room around the board. The board's edges are measured on

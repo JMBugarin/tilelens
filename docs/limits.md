@@ -24,10 +24,10 @@
 - **Tile values.** Rack tiles show a letter's own value, which TileLens learns. Played tiles show
   the value they scored (premiums applied) and Letter League counts that number when the tile is
   used again, so TileLens reads it per tile. A number it cannot read falls back to the letter's
-  own value, which scores such a play too low. On the labelled board it reads none of the 18
-  numbers at the captured size. Enlarged to 125% or 150% it reads 7, and one of them is wrong: a
-  16 is read as 8. A letter that has not been in your rack yet uses the profile's value until it
-  is.
+  own value, which scores such a play too low. No number is read on squares smaller than 44
+  screen pixels: enlarge the game's window then. On the labelled board it reads all 14 numbers that
+  differ from the letter's value, from 100% to 150%. A letter that has not been in your rack yet
+  uses the profile's value until it is.
 - **Letter League was tested live on one machine** (macOS 26.6, Apple silicon, Discord's
   windowed and maximized view). Discord's own fullscreen could not be driven from the test
   setup; the panel, overlay and dialogs were verified over a native fullscreen window of
