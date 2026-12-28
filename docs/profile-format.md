@@ -88,6 +88,9 @@ path = "demo_words.txt"
 | `appearance.squares` | no | Hex color (`"#RRGGBB"`) of each empty square type, keyed by layout character (`.` for plain). Lets TileLens find the board on screen by itself. |
 | `appearance.rack_tile` | no | Hex color of a tile in the rack. Needed for automatic calibration. |
 | `appearance.rack_zone` | no | `[left, top, right, bottom]` fractions of the frame where the rack sits. Defaults to the lower middle. |
+| `placing.tiles` | no | How the game takes a tile when TileLens [puts a play on the board](overlay.md#a-click-places-the-play): `drag` (default) from the rack to the square, or `click` on the tile and then on the square. |
+| `placing.blank` | no | How the game learns the letter of a blank: `type` (default) presses the key of the letter, `click` clicks it in the game's list of letters, `ask` leaves it to you. |
+| `placing.picker` | with `blank = "click"` | Where the game's list of letters is: `rows` (one string of letters for each row), `first` (the middle of the first letter) and `step` (to the next letter and the next row). `first` and `step` are `[right, down]` from the middle of the full rack, in widths of a rack tile. No row can be less than 2 tiles from the rack, because the game's own buttons are there. |
 
 ## Scoring rules applied
 
@@ -95,6 +98,18 @@ path = "demo_words.txt"
 - Every distinct word formed by the placement (the main word and each cross word) is scored once.
 - A blank scores 0 but still triggers the word premium of the square it covers.
 - The full-rack bonus is added once, on top of the word totals.
+
+## A list of letters for blanks
+
+```toml
+[placing]
+blank = "click"
+
+[placing.picker]
+rows = ["ABCDEFGHI", "JKLMNOPQR", "STUVWXYZ"]
+first = [-4.4, -8.0]
+step = [1.1, 1.2]
+```
 
 Check a profile with:
 

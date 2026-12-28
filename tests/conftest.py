@@ -1,6 +1,7 @@
 import copy
 import os
 import shutil
+import sys
 import tempfile
 
 import pytest
@@ -16,6 +17,16 @@ if _installed_words.is_file():
     words_dir().mkdir(parents=True)
     shutil.copy(_installed_words, words_dir())
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+
+
+def _no_real_events(*_):
+    raise AssertionError("a test tried to move the real mouse or type on the real keyboard")
+
+
+if sys.platform == "darwin":
+    import Quartz
+
+    Quartz.CGEventPost = _no_real_events
 
 TINY_VALUES = dict(
     A=1,
