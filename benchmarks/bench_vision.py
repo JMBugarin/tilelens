@@ -88,6 +88,7 @@ COUNTS = (
     "tiles",
     "tiles_doubted_by_the_reader",
     "tiles_asked_about",
+    "tiles_in_view_not_read",
     "tiles_wrong_without_a_question",
     "tiles_shown_as_empty_squares",
     "blanks",
@@ -142,8 +143,9 @@ def run_views(theme: str, views: int) -> dict:
                     n["empty_squares_shown_as_tiles"] += now not in (None, "unknown")
                     continue
                 read = first.cells[r][c]
-                if read.state == UNSEEN:
+                if read.state == UNSEEN and not labels["view"]["visible"][r][c]:
                     continue
+                n["tiles_in_view_not_read"] += now == "unknown" and (r, c) not in asked
                 for kind in ("tiles", "blanks")[: 1 + tile["blank"]]:
                     n[kind] += 1
                     n[f"{kind}_doubted_by_the_reader"] += read.uncertain
@@ -225,7 +227,7 @@ def main() -> int:
         )
     report["themes"] = themes
     report["zoomed_views_per_theme"] = args.views
-    with multiprocessing.Pool(4) as pool:
+    with multiprocessing.Pool(3) as pool:
         counts = pool.starmap(run_views, [(name, args.views) for name in THEMES], chunksize=1)
         racks = pool.starmap(run_racks, [(name, args.racks) for name in THEMES], chunksize=1)
     report["zoomed_views"] = dict(zip(THEMES, counts, strict=True))

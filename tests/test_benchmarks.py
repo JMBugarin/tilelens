@@ -103,3 +103,23 @@ def test_the_replay_counts_the_rack_numbers_that_the_app_accepts(replay, monkeyp
     monkeypatch.setattr(replay, "sure_value", lambda img, rect, limit: 99)
     (n,) = replay.run_rack(racks[0], [scale])["results"]
     assert n["values_correct"] == 0 and n["values_wrong"] == n["tiles_found"]
+
+
+def test_a_tile_in_view_counts_if_the_reader_calls_its_square_unseen(boards, monkeypatch):
+    whole = boards.run_views("meadow", 2)
+
+    class Narrow(boards.ViewReader):
+        def read(self, frame):
+            reading = super().read(frame)
+            squares = [
+                (row, c) for row in reading.cells for c, cell in enumerate(row) if cell.letter
+            ]
+            for row, c in squares[:1]:
+                row[c] = CellRead(state=boards.UNSEEN)
+            return reading
+
+    monkeypatch.setattr(boards, "ViewReader", Narrow)
+    narrow = boards.run_views("meadow", 2)
+    views = 2 - whole["views_not_found"] - whole["views_without_a_position"]
+    assert views > 0 and narrow["tiles"] == whole["tiles"]
+    assert narrow["tiles_in_view_not_read"] == whole["tiles_in_view_not_read"] + views
