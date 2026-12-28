@@ -1,3 +1,5 @@
+import pytest
+
 from tilelens.rules.lexicon import Lexicon
 from tilelens.vision.grid import Grid
 from tilelens.vision.lexfix import settle
@@ -25,12 +27,49 @@ def reading(rows):
     return Reading(cells, [], Grid(0, 0, 10, 10, len(rows), len(rows[0])), True, 0.0)
 
 
-def test_unsure_letter_takes_next_candidate_that_makes_a_word():
+def test_unsure_letter_takes_the_only_candidate_that_makes_a_word():
     r = reading(["J.B", "..."])
-    r.cells[0][1] = CellRead("S", False, COMMITTED, True, "unclear", 0.5, ("S", "O", "I"))
+    r.cells[0][1] = CellRead("S", False, COMMITTED, True, "unclear", 0.5, ("S", "O", "Q"))
     out = settle(r, LEX)
     assert r.cells[0][1].letter == "O" and not r.cells[0][1].uncertain
     assert out.changed == [(0, 1, "S", "O")]
+
+
+@pytest.mark.parametrize(
+    "read,score,candidates",
+    [
+        ("O", 0.5, ("O", "I")),
+        ("O", 0.5, ("O", "S", "Q", "Z", "I")),  # the other one is not among the first few
+        ("O", 0.85, ("O", "I")),
+        ("S", 0.5, ("S", "O", "I")),
+        ("S", 0.92, ("S", "O", "I")),  # a good match for a letter that cannot be there
+    ],
+)
+def test_two_letters_that_make_words_are_asked_about(read, score, candidates):
+    for uncertain in (True, False):
+        r = reading(["J.B", "..."])
+        r.cells[0][1] = CellRead(read, False, COMMITTED, uncertain, "", score, candidates)
+        out = settle(r, LEX)
+        if read == "O" and not uncertain:  # a word, read without a doubt
+            assert not out.changed and not out.unresolved and r.confident
+            continue
+        assert out.unresolved == [(0, 1)] and not out.changed
+        assert r.cells[0][1].uncertain and not r.confident
+
+
+def test_a_good_shape_decides_between_two_letters_that_make_words():
+    r = reading(["J.B", "..."])
+    r.cells[0][1] = CellRead("O", False, COMMITTED, True, "unclear", 0.92, ("O", "I"))
+    out = settle(r, LEX)
+    assert r.cells[0][1].letter == "O" and r.confident and not out.unresolved
+
+
+def test_two_unclear_letters_of_a_word_are_asked_about_together():
+    r = reading(["J.B", "A.."])
+    r.cells[0][1] = CellRead("O", False, COMMITTED, True, "unclear", 0.6, ("O", "I"))
+    r.cells[1][1] = CellRead("T", False, COMMITTED, True, "unclear", 0.6, ("T", "N"))
+    out = settle(r, Lexicon.from_words(["JOB", "JIB", "AT", "AN", "OT", "IN"]))
+    assert out.unresolved == [(0, 1), (1, 1)] and not out.changed
 
 
 def test_no_valid_word_leaves_square_unresolved():

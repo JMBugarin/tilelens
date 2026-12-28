@@ -1,7 +1,7 @@
 """Use the word list to settle letters the camera is unsure about.
 
-Every run of two or more tiles on the board is a word, so a square read as I or S is settled by
-whichever choice makes the words through it valid. Letters read with low confidence inside a
+Every run of two or more tiles on the board is a word, so a square read as I or S is settled if
+only one of them makes the words through it valid. Letters read with low confidence inside a
 word that is not in the list are retried the same way.
 """
 
@@ -22,6 +22,7 @@ from tilelens.vision.recognizer import (
 )
 
 SHAKY = 0.93  # a letter read at least this well is not second-guessed by the word list
+STRONG = 0.9  # a shape that matches this well decides between two letters that both make words
 MAX_GROUP = 5
 MAX_CHOICES = 4
 
@@ -126,12 +127,16 @@ def settle(reading: Reading, lexicon: Lexicon) -> LexResult:
             result.unresolved += cells
             continue
         ranked = sorted(product(*[range(len(o)) for o in options]), key=lambda ix: (sum(ix), ix))
-        winner = None
-        for ix in ranked:
-            override = {rc: options[i][k] for i, (rc, k) in enumerate(zip(cells, ix, strict=True))}
-            if all(word(rs, override) in lexicon for rs, ok in touching if ok):
-                winner = override
-                break
+
+        def fits(override, touching=touching):
+            return all(word(rs, override) in lexicon for rs, ok in touching if ok)
+
+        valid = [
+            override
+            for ix in ranked
+            if fits(override := {rc: o[k] for rc, o, k in zip(cells, options, ix, strict=True)})
+        ]
+        winner = valid[0] if valid else None
         checkable = any(ok for _, ok in touching)
         if winner is None or not checkable:
             for rc in cells:
@@ -143,6 +148,15 @@ def settle(reading: Reading, lexicon: Lexicon) -> LexResult:
             continue
         for (r, c), letter in winner.items():
             cell = reading.cells[r][c]
+            rivals = {other[(r, c)] for other in valid}
+            rivals |= {k for k in cell.candidates if fits({**winner, (r, c): k})}
+            weak = cell.letter_score < STRONG or cell.letter != letter
+            if weak and rivals - {letter}:
+                result.unresolved.append((r, c))
+                if not cell.uncertain:
+                    why = "letter is unclear"
+                    reading.cells[r][c] = replace(cell, uncertain=True, reason=why)
+                continue
             # a valid word settles the letter, not whether the tile is a blank
             blank_open = cell.blank_unsure
             if blank_open:
