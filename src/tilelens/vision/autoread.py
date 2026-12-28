@@ -94,6 +94,13 @@ NO_CROP = np.zeros((CROP, CROP, 3), np.uint8)
 NO_CROP.flags.writeable = False
 
 
+def _gone(cell: CellRead, letter: str) -> bool:
+    """The square cannot show this letter."""
+    if cell.uncertain:
+        return cell.letter is not None and letter not in (cell.letter, *cell.candidates)
+    return cell.state != UNSEEN and cell.letter != letter
+
+
 def _copy(cell: CellRead) -> CellRead:
     new = CellRead.__new__(CellRead)
     new.__dict__.update(cell.__dict__)
@@ -514,6 +521,7 @@ class ViewReader:
         self._cache_rev: tuple | None = None
         self.values = ValueVotes()
         self.stamp_memory: dict[tuple[int, int, str], int] = {}
+        self.unconfirmed: set[tuple[int, int, str]] = set()  # numbers since the last confirmed look
         self.known_values: dict[str, int] = dict(profile.letter_values)
         # what the player said a square or rack tile shows, kept with the glyph it was said of
         self.board_fixes: dict[tuple[int, int], list[tuple[np.ndarray, str | None, bool]]] = {}
@@ -709,6 +717,12 @@ class ViewReader:
                 blocked = guard.blocked_map(spans) if watching else None
             cells[r][c] = cell
         self._cache = fresh
+        if any(_gone(cells[r][c], letter) for r, c, letter in self.unconfirmed):
+            # those looks showed another board: the next look reads the numbers afresh
+            for square in self.unconfirmed:
+                self.stamp_memory.pop(square, None)
+            self.unconfirmed.clear()
+            self._cache = {}
         if self._learn_new_colors():
             # read again the squares whose tile color was not known
             for r in range(rows):
@@ -758,7 +772,7 @@ class ViewReader:
         is what the game counts whenever the tile is used again."""
         base = self.known_values.get(letter, 0)
         # a number only a few pixels tall is not worth reading; use what was seen before
-        value = None
+        value, tile = None, (r, c, letter)
         if grid.pitch_x >= MIN_STAMP_PITCH:
             rect = grid.cell_rect(r, c)
             # two readings from slightly different crops must agree, and the digits must be
@@ -766,10 +780,11 @@ class ViewReader:
             a = tile_value(img, rect, MAX_STAMP, base, 0.06, MIN_DIGIT_PX)
             b = tile_value(img, rect, MAX_STAMP, base, 0.03, MIN_DIGIT_PX)
             value = a if a == b else None
-        if value is not None:
-            self.stamp_memory[(r, c, letter)] = value
-        else:
-            value = self.stamp_memory.get((r, c, letter))
+        if value is None:
+            return self.stamp_memory.get(tile)
+        if self.stamp_memory.get(tile) != value:
+            self.stamp_memory[tile] = value
+            self.unconfirmed.add(tile)
         return value
 
     def _revision(self) -> tuple:
@@ -823,9 +838,9 @@ class ViewReader:
         key = self.keys[r][c]
         if glyph is None or glyph.ink_fraction < 0.012:
             return CellRead() if ring_ok else CellRead(state=UNSEEN)
-        for vec, fixed, blank in self.board_fixes.get((r, c), ()):
+        for vec, fixed, blank in reversed(self.board_fixes.get((r, c), ())):
             if float(vec @ glyph.vec) > FIX_MATCH:
-                return CellRead(fixed, blank, COMMITTED) if fixed else CellRead()
+                return CellRead(fixed, blank, COMMITTED, letter_score=1.0) if fixed else CellRead()
         contrast = float(np.linalg.norm(glyph.ink - feat[:3]))
         letter, s1, s2, cands, same = self.rec.match(glyph, "board")
         label_score = max(
@@ -987,8 +1002,10 @@ class ViewReader:
             self.rack_memory.append((vec, tile.letter))
         del self.rack_memory[:-60]
 
-    def forget_empty(self, reading: Reading) -> None:
-        """Drop what was kept for tiles on squares that a confirmed reading shows empty."""
+    def board_confirmed(self, reading: Reading) -> None:
+        """Keep the numbers read so far, and drop what was kept for tiles on squares that are
+        empty now."""
+        self.unconfirmed.clear()
 
         def empty(r, c):
             return reading.cells[r][c].letter is None and reading.cells[r][c].state is None
@@ -1004,6 +1021,7 @@ class ViewReader:
         """Corrections and numbers tied to squares belong to one game."""
         self.board_fixes.clear()
         self.stamp_memory.clear()
+        self.unconfirmed.clear()
         self._cache = {}
 
     def consolidate(

@@ -122,3 +122,107 @@ def test_numbers_that_a_zoom_makes_readable_change_the_scores(cached):
     want = controller([None])[1](near)
     assert snap.pid == want.pid and snap.pid is not None
     assert [m.score for m in snap.result.moves] == [m.score for m in want.result.moves]
+
+
+def without_tile(img, reading, square, empty):
+    """The picture after the tile left: its square shows what an empty one shows."""
+    out = img.copy()
+    x, y, w, h = reading.grid.cell_rect(*square)
+    ex, ey, ew, eh = reading.grid.cell_rect(*empty)
+    out[y : y + h, x : x + w] = cv2.resize(img[ey : ey + eh, ex : ex + ew], (w, h))
+    return out
+
+
+def without_number(img, reading, square):
+    out = img.copy()
+    x, y, w, h = reading.grid.cell_rect(*square)
+    corner = np.s_[y : y + round(0.32 * h), x + w // 2 : x + w]
+    out[corner] = cv2.GaussianBlur(img, (0, 0), 4)[corner]
+    return out
+
+
+@pytest.fixture(scope="module")
+def board():
+    """The real board, the squares of its F (16) and G (8), and an empty square like the F's."""
+    reader, img, reading, tiles = read_at(1.0)
+    at = {t["letter"]: sq for sq, t in tiles.items()}
+    keys = reader.keys
+    empty = next(
+        (r, c)
+        for r, c in zip(*np.nonzero(reading.view.visible), strict=True)
+        if keys[r][c] == keys[at["F"][0]][at["F"][1]]
+        and reading.cells[r][c].letter is None
+        and reading.cells[r][c].state is None
+    )
+    return img, reading, at["F"], at["G"], (int(empty[0]), int(empty[1]))
+
+
+def new_reader():
+    return read_at(1.0)[0]
+
+
+def test_an_answered_tile_keeps_its_number(board):
+    img, _, f_square, *_ = board
+    reader = new_reader()
+    reader.learn(img, reader.read(img), {f_square: ("F", False)})
+    cell = reader.read(img).cells[f_square[0]][f_square[1]]
+    assert (cell.letter, cell.value) == ("F", 16)
+
+
+def test_the_last_answer_for_a_tile_counts(board):
+    img, _, (r, c), *_ = board
+    reader = new_reader()
+    for answer in ("X", "Q"):
+        reader.learn(img, reader.read(img), {(r, c): (answer, False)})
+        assert reader.read(img).cells[r][c].letter == answer
+
+
+@pytest.mark.parametrize("confirmed", [False, True])
+def test_numbers_of_a_passing_look_do_not_reach_another_board(board, confirmed):
+    img, _, f_square, (r, c), empty = board
+    reader = new_reader()
+    first = reader.read(img)
+    assert first.cells[r][c].value == 8
+    if confirmed:
+        reader.board_confirmed(first)
+    unnumbered = without_number(img, first, (r, c))
+    assert reader.read(unnumbered).cells[r][c].value == 8  # one tile, seen before
+    other = without_tile(unnumbered, first, f_square, empty)  # a tile is gone: another board
+    for _ in range(2):
+        cell = reader.read(other).cells[r][c]
+    # after a confirmed look the loop decides if this is another game
+    assert (cell.letter, cell.value) == ("G", 8 if confirmed else None)
+
+
+def test_what_was_kept_for_a_tile_goes_with_it(board):
+    img, _, (r, c), _, empty = board
+    reader = new_reader()
+    first = reader.read(img)
+    reader.board_confirmed(first)
+    reader.learn(img, first, {(r, c): ("F", True)})
+    gone = reader.read(without_tile(img, first, (r, c), empty))
+    assert gone.cells[r][c].letter is None and gone.cells[r][c].state is None
+    assert reader.read(img).cells[r][c].blank and (r, c, "F") in reader.stamp_memory
+    reader.board_confirmed(gone)
+    assert (r, c, "F") not in reader.stamp_memory
+    assert not reader.read(img).cells[r][c].blank
+
+
+def test_a_new_game_starts_without_answers_and_numbers(board):
+    img, _, f_square, g_square, _ = board
+    reader = new_reader()
+    first = reader.read(img)
+    reader.board_confirmed(first)
+    reader.learn(img, first, {f_square: ("X", True)})
+    reader.new_game()
+    again = reader.read(without_number(img, first, g_square))
+    assert again.cells[f_square[0]][f_square[1]].blank is False
+    assert again.cells[g_square[0]][g_square[1]].value is None
+
+
+def test_a_tile_that_shows_its_letters_own_value_says_so(board):
+    _, reading, *_ = board
+    cells = [x for row in reading.cells for x in row if x.letter]
+    own = [x for x in cells if x.own_value]
+    assert len(own) >= 2 and all(x.value is None for x in own)
+    assert reading.renumbered(own[0], 12)

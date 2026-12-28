@@ -53,6 +53,17 @@ def test_memory_own_move_with_identical_refill_stays_partial():
     assert mem.update(moved, rack) == (moved, Coverage.PARTIAL)
 
 
+def test_memory_does_not_take_an_unclear_new_tile_for_an_empty_square():
+    mem = BoardMemory()
+    rack = Counter("XYZ")
+    mem.update(rows_board(["A..", "B..", "..."]), rack)
+    board, coverage = mem.update(rows_board(["A#.", "B..", "..."]), rack, doubted=[(0, 1)])
+    assert board.is_unknown(0, 1) and coverage == Coverage.PARTIAL
+    # it can be the opponent's last tile or the first of several, so what is out of view is open
+    board, coverage = mem.update(rows_board(["A##", "B.#", "###"]), rack, doubted=[(0, 1)])
+    assert board.is_unknown(0, 1) and board.is_unknown(0, 2)
+
+
 def test_memory_own_blank_play_with_identical_refill_stays_partial():
     mem = BoardMemory()
     rack = Counter("XY?")

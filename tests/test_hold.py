@@ -527,3 +527,70 @@ def test_a_changed_number_ends_the_old_plays():
     tick(11)
     assert ctrl.snapshot.board.stamps == {(4, 5): 9}
     assert [(m.tiles, m.score) for m in ctrl.snapshot.result.moves] == fresh_plays(rec)
+
+
+def test_a_tile_that_covers_a_played_one_does_not_wait_forever():
+    rec, ctrl, tick = make("CATSO")
+    rec.current = reading("CATSO", board={(6, 6): "A", (6, 7): "T"})
+    tick(12)
+    rec.current = reading("CATS", board={(6, 6): "O", (6, 7): "T"})
+    tick(40)
+    assert ctrl.snapshot.detail == WAITING
+    tick(30)
+    snap = ctrl.snapshot
+    assert snap.status == Status.READY and not snap.detail and snap.rack == Counter("CATS")
+    assert snap.board.letter(6, 6) == "O"
+
+
+def zoomed(rack, board, size):
+    r = reading(rack, board=board)
+    r.grid = Grid(0, 0, size, size, H, W)
+    return r
+
+
+def game_with_an_answered_blank(row, size=10):
+    """C A T S in one row, where the player named the A a blank."""
+    rec, ctrl, tick = make("CATSO")
+    rec.current = zoomed("CATSO", {(row, 5): "C", (row, 7): "T", (row, 8): "S"}, size)
+    rec.current.cells[row][6] = played("A", blank=True, uncertain=True, blank_unsure=True)
+    tick(12)
+    assert ctrl.confirm_tile("cell", (row, 6), "a")
+    tick(12)
+    assert ctrl.snapshot.board.get(row, 6) == ("A", True)
+    return rec, ctrl, tick
+
+
+def test_a_letter_that_only_a_near_view_reads_right_is_not_another_game():
+    rec, ctrl, tick = game_with_an_answered_blank(6)
+    near = zoomed("CATSO", {(6, 5): "C", (6, 7): "T", (6, 8): "S"}, 20)
+    near.cells[6][6] = played("A", blank=True, uncertain=True, blank_unsure=True)
+    near.cells[6][7] = played("I", letter_score=0.999, candidates=("I", "T"))
+    rec.current = near
+    tick(12)
+    snap = ctrl.snapshot
+    assert snap.board.letter(6, 7) == "I" and snap.board.get(6, 6) == ("A", True)
+    assert not snap.unsure
+
+
+def test_an_old_answer_is_not_used_where_another_tile_cannot_be_the_old_one():
+    rec, ctrl, tick = game_with_an_answered_blank(6)
+    new = zoomed("SOAXT", {(6, 6): "A"}, 20)
+    new.cells[6][5], new.cells[6][8] = CellRead(state="unseen"), CellRead(state="unseen")
+    new.cells[6][7] = played("X", uncertain=True, letter_score=0.5, candidates=("X", "K"))
+    rec.current = new
+    tick(12)
+    assert ctrl.snapshot.board.get(6, 6) == ("A", False)
+
+
+def test_another_game_is_seen_after_a_partial_view():
+    rec, ctrl, tick = game_with_an_answered_blank(10)
+    part = zoomed("CATSX", {(4, 4): "A", (4, 5): "T"}, 20)
+    for row in part.cells[8:]:
+        row[:] = [CellRead(state="unseen") for _ in row]
+    rec.current = part
+    tick(12)
+    assert ctrl.snapshot.coverage == "partial"
+    board = {(4, 4): "A", (4, 5): "T", (10, 5): "D", (10, 6): "A", (10, 7): "T", (10, 8): "S"}
+    rec.current = zoomed("CATSX", board, 20)
+    tick(12)
+    assert ctrl.snapshot.board.get(10, 6) == ("A", False)

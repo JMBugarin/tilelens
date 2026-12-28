@@ -547,7 +547,8 @@ class LiveController:
         self._read = None
         rack = reading.rack_counter()
         taken, new = self._moved(reading) or (0, ())
-        placed = 0 < len(new) <= taken
+        # a tile that lies over a played one is still in the player's hand
+        placed = 0 < len(new) <= taken and not any(self.last_confirmed[0].get(*sq) for sq in new)
         if placed or (taken and now - self._candidate_since < HAND_AFTER):
             if not placed:
                 self._stable_sig = None  # in the player's hand: look again until it is put down
@@ -605,9 +606,9 @@ class LiveController:
         if remember is not None and not reading.rack_uncertain:
             remember(reading)
         self.memory.keep(reading, self._guessed)
-        forget = getattr(self.recognizer, "forget_empty", None)
-        if forget is not None:
-            forget(reading)
+        confirmed = getattr(self.recognizer, "board_confirmed", None)
+        if confirmed is not None:
+            confirmed(reading)
         self._confirm(reading.placed(), rack, order, now, doubted)
 
     def _hard_check(self, reading: Reading) -> None:
@@ -714,22 +715,13 @@ class LiveController:
     def _recall(self, reading: Reading) -> None:
         """Played tiles never change, so a known tile settles an unclear read of its square, if
         the shape there can be its letter. It also settles a clear one that takes it for a similar
-        letter at another zoom. But if some shapes cannot be the known tiles, more tiles must look
-        as they did: this can be another game's board."""
-        tiles = [
-            (reading.cells[r][c], (r, c), known)
-            for (r, c), known in self.memory.tiles.items()
-            if reading.cells[r][c].letter and reading.cells[r][c].state != TENTATIVE
-        ]
-        fits = [known.letter in (cell.letter, *cell.candidates) for cell, _, known in tiles]
-        same = sum(
-            cell.letter == known.letter or self._similar(reading, cell, known)
-            for cell, _, known in tiles
-        )
-        same_board = all(fits) or same > fits.count(False)
-        for (cell, (r, c), known), fit in zip(tiles, fits, strict=True):
+        letter at another zoom."""
+        for (r, c), known in self.memory.tiles.items():
+            cell = reading.cells[r][c]
+            if not cell.letter or cell.state == TENTATIVE:
+                continue
             if cell.uncertain:
-                if not fit or not (same_board or known.score == NAMED):
+                if known.score != NAMED and known.letter not in (cell.letter, *cell.candidates):
                     continue
             elif (cell.letter, cell.blank) == known[:2] or not self._misread(reading, cell, known):
                 continue
@@ -764,22 +756,30 @@ class LiveController:
     def _another_game(self, reading: Reading) -> bool:
         """A played tile never leaves its square or changes, and its number stays, unless the
         board is another game's or a play was taken back. This looks at the view before known
-        tiles settle it."""
-        changed = False
+        tiles settle it. A shape that is unclear, or that another zoom can explain, is no proof:
+        then more tiles must look as they did than look different."""
+        changed, odd, same = False, 0, 0
         for (r, c), known in self.memory.tiles.items():
             cell = reading.cells[r][c]
             if cell.state == TENTATIVE:
                 changed = True
-            elif cell.uncertain or cell.state == UNSEEN:
+            elif cell.state == UNSEEN or (cell.uncertain and cell.letter is None):
                 continue
             elif cell.letter is None:
                 return True
-            elif (cell.letter, cell.blank) != (known.letter, known.blank):
-                changed = changed or not self._misread(reading, cell, known)
-            elif known.stamp and reading.renumbered(cell, known.stamp):
+            elif cell.uncertain:
+                same += cell.letter == known.letter
+                odd += known.letter not in (cell.letter, *cell.candidates)
+            elif (cell.letter, cell.blank) == known[:2]:
+                same += 1
+                changed |= bool(known.stamp) and reading.renumbered(cell, known.stamp)
+            elif not self._similar(reading, cell, known):
                 changed = True
+            else:
+                odd += not self._misread(reading, cell, known)
         # a tile in the player's hand can lie over a played one
-        return changed and self._moved(reading) is None
+        in_hand, _ = self._moved(reading) or (0, ())
+        return (changed or odd >= max(1, same)) and not in_hand
 
     def _start_over(self, reading: Reading, frame) -> Reading:
         """Forget what belonged to the squares of the old board, and read the picture without it."""

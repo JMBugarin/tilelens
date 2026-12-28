@@ -54,6 +54,13 @@ def test_confident_letters_are_left_alone():
     assert not out.changed and r.cells[0][0].letter == "Q"
 
 
+def test_a_number_read_for_another_letter_is_dropped():
+    r = reading(["WEB", "..."])
+    r.cells[0][0] = CellRead("V", False, COMMITTED, False, "", 0.9, ("V", "W"), value=12)
+    settle(r, LEX)
+    assert r.cells[0][0].letter == "W" and r.cells[0][0].value is None
+
+
 def test_weak_letter_in_invalid_word_is_retried():
     r = reading(["WEB", "..."])
     r.cells[0][0] = CellRead("V", False, COMMITTED, False, "", 0.88, ("V", "W"))

@@ -151,6 +151,8 @@ def settle(reading: Reading, lexicon: Lexicon) -> LexResult:
                 continue
             if cell.letter != letter or not blank_open:
                 result.changed.append((r, c, cell.letter or "", letter))
+            if cell.letter != letter:  # a printed number is read for one letter
+                cell = replace(cell, value=None, own_value=False)
             reading.cells[r][c] = replace(
                 cell,
                 letter=letter,
