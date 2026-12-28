@@ -157,7 +157,7 @@ class Reader:
         if view.hidden:
             return out
         for square, tile, submitted in view.tiles:
-            if view.sees(square):
+            if view.sees(square) and square not in view.over:
                 cells[square[0]][square[1]] = self.cell(view, square, tile, submitted)
         for r, c in view.over:
             if view.sees((r, c)):
@@ -587,10 +587,16 @@ class Game:
             self.submit(before)
 
     def recall(self):
-        """Take the tiles that were not submitted back into the rack."""
-        self.rack += [self.tile("?" if t.blank else t.letter) for t in self.placed.values()]
+        """Take the tiles that were not submitted back into the rack. The next tile comes later
+        than in three looks: nobody is faster, and the loop does not count shorter events."""
+        placed = self.placed
+        self.rack += [self.tile("?" if t.blank else t.letter) for t in placed.values()]
         self.rack += [self.hand] if self.hand else []
         self.placed, self.hand, self.over = {}, None, ()
+        view = self.view()
+        for _ in range(4 if placed else 0):
+            self.shot(view)
+            self.look(view)
 
     def submit(self, before):
         tiles = {
