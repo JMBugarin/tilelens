@@ -221,6 +221,16 @@ def test_compact_mode(qapp, plays):
     panel.close()
 
 
+def test_the_compact_dot_says_that_a_tile_needs_an_answer(qapp, plays):
+    panel = GlassPanel()
+    panel.set_compact(True)
+    panel.show_snapshot(snap(plays, unsure=(("rack", 4, "O", ("O", "Q")),)), 0, 0.1)
+    assert panel._bar.dot.tone == "warn" and panel._bar.dot.text() == "Check one tile"
+    panel.show_snapshot(snap(plays), 0, 0.1)
+    assert panel._bar.dot.tone == "ok"
+    panel.close()
+
+
 def test_compact_with_a_single_play_has_no_arrows(qapp, plays):
     panel = GlassPanel()
     panel.show_snapshot(snap(plays, 1), 0, 0.1)

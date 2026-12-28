@@ -1397,7 +1397,10 @@ class GlassPanel(GlassWindow):
         if view.moves:
             at = selected if selected >= 0 else 0
             self._bar.show_play(view.moves[at], at + 1, len(view.moves), view.held == at)
-            self._bar.dot.set_status(view.label, view.tone, False)
+            asks = view.chips is not None  # the letter keys are on the full panel only
+            self._bar.dot.set_status(
+                "Check one tile" if asks else view.label, "warn" if asks else view.tone
+            )
         elif view.empty is not None:
             self._bar.show_status(view.empty[0], view.tone)
         else:
