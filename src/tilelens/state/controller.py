@@ -35,6 +35,7 @@ MIN_HZ, MAX_HZ = 8.0, 12.0
 IDLE_AFTER = 2.0
 IDLE_INTERVAL = 0.5
 WATCH_INTERVAL = 0.25  # the game is in view and the next move can come at any time
+SOLVE_INTERVAL = 0.04  # a search takes a few hundredths of a second
 CACHE_SIZE = 64
 REMEMBERED_MIN = 0.8
 ASSUMED_SHOWN = 8.0
@@ -195,6 +196,8 @@ class LiveController:
         if self.paused:
             return IDLE_INTERVAL
         status = self._snapshot.status
+        if status == Status.SOLVING:
+            return SOLVE_INTERVAL
         if self.clock() - self._last_change > IDLE_AFTER:
             if status == Status.NOT_VISIBLE:
                 return IDLE_INTERVAL

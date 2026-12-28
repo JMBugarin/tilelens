@@ -388,6 +388,15 @@ def test_the_loop_rests_while_the_game_is_hidden(calibration):
     assert h.settle().pid == pid
 
 
+def test_the_loop_looks_more_often_while_a_search_runs(calibration):
+    h = Harness(calibration, solver_delay=6)
+    seen = set()
+    for _ in range(12):
+        h.tick()
+        seen.add((h.ctrl.snapshot.status, h.ctrl.interval()))
+    assert seen == {(Status.READING, 0.1), (Status.SOLVING, 0.04), (Status.READY, 0.1)}
+
+
 def test_corrections_flow(calibration):
     cal = copy.deepcopy(calibration)
     h = Harness(cal)
