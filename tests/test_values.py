@@ -121,6 +121,29 @@ def test_a_narrow_digit_is_not_taken_for_a_one():
             assert values._digit_choices(narrow) != ["1"], (digit, width)
 
 
+@pytest.mark.parametrize(
+    ("scores", "choices"),
+    [
+        ({"3": 0.79}, ""),
+        ({"3": 0.90, "8": 0.82}, "3"),
+        ({"3": 0.90, "8": 0.85}, "38"),
+        ({"3": 0.84, "8": 0.76}, "38"),  # a weak match must lead by more
+        ({"3": 0.90, "1": 0.82}, "13"),  # and any digit must lead a 1 by more
+        ({"1": 0.90, "3": 0.72}, "1"),
+        ({"1": 0.90, "3": 0.75}, "13"),
+        ({"1": 0.85, "3": 0.70}, ""),
+        ({"1": 0.85, "3": 0.60}, "1"),
+        ({"7": 0.84, "1": 0.65}, ""),
+        ({"7": 0.90, "1": 0.65}, "7"),
+    ],
+)
+def test_how_sure_a_digit_must_be(scores, choices, monkeypatch):
+    vecs = np.array([[[scores.get(d, 0.0)] for d in "0123456789"]], np.float32)
+    monkeypatch.setattr(values, "digit_priors", lambda: (list("0123456789"), vecs))
+    monkeypatch.setattr(values, "mask_to_vec", lambda mask: np.ones(1, np.float32))
+    assert "".join(values._digit_choices(np.zeros((9, 9), bool))) == choices
+
+
 def test_a_number_is_read_only_if_one_reading_fits(monkeypatch):
     monkeypatch.setattr(values, "_digit_choices", list)
     assert values._reachable_reading(["35"], 5, 999) == 5

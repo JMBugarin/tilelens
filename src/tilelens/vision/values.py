@@ -149,6 +149,7 @@ def _digit_choices(mask: np.ndarray) -> list[str]:
     """The digits a shape could be: the best match and those too close to it to tell apart.
 
     A weak match must lead by more. So must a 1, because a narrow 3, 4 or 8 can look most like one.
+    A weak 7 can be a slanted 1.
     """
     chars, vecs = digit_priors()
     vec = mask_to_vec(mask)
@@ -156,10 +157,11 @@ def _digit_choices(mask: np.ndarray) -> list[str]:
         return []
     best = (vecs @ vec).max(axis=0)
     second, top = np.sort(best)[-2:]
-    if top < DIGIT_MIN:
+    first = chars[int(best.argmax())]
+    if top < (WEAK if first == "7" else DIGIT_MIN):
         return []
     margin = DIGIT_MARGIN if top >= WEAK else WEAK_MARGIN
-    if chars[int(best.argmax())] == "1":
+    if first == "1":
         if top < ONE_MIN and top - second < ONE_MARGIN:
             return []
         margin = ONE_MARGIN
