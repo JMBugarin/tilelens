@@ -35,6 +35,7 @@ class SearchResult:
     complete: bool
     moves_seen: int
     elapsed: float
+    more: bool = False  # these are the first plays; a longer list follows
 
     @property
     def label(self) -> str:

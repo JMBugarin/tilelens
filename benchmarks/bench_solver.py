@@ -1,6 +1,6 @@
 """Solver benchmark.
 
-Usage: uv run python benchmarks/bench_solver.py [--words PATH] [--games N] [--out FILE]
+Usage: uv run python benchmarks/bench_solver.py [--words PATH] [--games N] [--top K] [--out FILE]
 
 Without --words it uses /usr/share/dict/words when present (read at run time, never shipped),
 falling back to the small demo list.
@@ -85,31 +85,10 @@ def hardware() -> dict:
     }
 
 
-def main() -> int:
-    ap = argparse.ArgumentParser()
-    ap.add_argument("--words", type=Path)
-    ap.add_argument("--games", type=int, default=6)
-    ap.add_argument("--racks", type=int, default=8)
-    ap.add_argument("--seed", type=int, default=7)
-    ap.add_argument("--out", type=Path)
-    args = ap.parse_args()
-
-    profile = demo_profile("demo_garden")
-    lexicon, source = load_words(args.words, profile.alphabet)
-    t0 = time.perf_counter()
-    gen = MoveGenerator(profile, lexicon)
-    build_s = time.perf_counter() - t0
-    tmp = Path(__file__).with_name("results") / "dawg.local.npz"
-    tmp.parent.mkdir(exist_ok=True)
-    gen.dawg.save(tmp)
-    t0 = time.perf_counter()
-    Dawg.load(tmp)
-    load_s = time.perf_counter() - t0
-    tmp.unlink()
-
-    rng = random.Random(args.seed)
+def positions(profile, gen, rng, games: int, racks: int) -> dict[str, list]:
+    """Boards from self-play with the racks to search, for each scenario."""
     boards: dict[str, list[Board]] = {"mid": [], "dense": []}
-    for _ in range(args.games):
+    for _ in range(games):
         turns = play_game(profile, gen, rng, max_turns=60)
         for t in turns:
             filled = len(t.board.tiles())
@@ -126,27 +105,59 @@ def main() -> int:
         "dense, 1 blank": [(b, 1, 7) for b in boards["dense"]],
         "late game, 2-4 tiles": [(b, 0, 0) for b in boards["dense"]],
     }
-    results = {}
+    out = {}
     for name, cases in scenarios.items():
-        cases = rng.sample(cases, min(len(cases), 40))
-        samples = []
-        incomplete = 0
-        for b, blanks, n in cases:
-            for _ in range(args.racks * 5 if b is empty else max(1, args.racks // 4)):
+        out[name] = searches = []
+        for b, blanks, n in rng.sample(cases, min(len(cases), 40)):
+            for _ in range(racks * 5 if b is empty else max(1, racks // 4)):
                 pool = unseen(profile, b)
                 size = n or rng.randint(2, 4)
-                rack = draw(rng, pool, min(size, len(pool)), blanks)
-                t = time.perf_counter()
-                res = gen.solve(b, rack)
-                samples.append(time.perf_counter() - t)
-                incomplete += not res.complete
-        results[name] = stats(samples) | {"boards": len(cases), "incomplete": incomplete}
+                searches.append((b, draw(rng, pool, min(size, len(pool)), blanks)))
+    return out
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--words", type=Path)
+    ap.add_argument("--games", type=int, default=6)
+    ap.add_argument("--racks", type=int, default=8)
+    ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--top", type=int, default=3)
+    ap.add_argument("--out", type=Path)
+    args = ap.parse_args()
+
+    profile = demo_profile("demo_garden")
+    lexicon, source = load_words(args.words, profile.alphabet)
+    t0 = time.perf_counter()
+    gen = MoveGenerator(profile, lexicon)
+    build_s = time.perf_counter() - t0
+    tmp = Path(__file__).with_name("results") / "dawg.local.npz"
+    tmp.parent.mkdir(exist_ok=True)
+    gen.dawg.save(tmp)
+    t0 = time.perf_counter()
+    Dawg.load(tmp)
+    load_s = time.perf_counter() - t0
+    tmp.unlink()
+
+    results = {}
+    cases = positions(profile, gen, random.Random(args.seed), args.games, args.racks)
+    for name, searches in cases.items():
+        samples = []
+        incomplete = 0
+        for b, rack in searches:
+            t = time.perf_counter()
+            res = gen.solve(b, rack, top_k=args.top)
+            samples.append(time.perf_counter() - t)
+            incomplete += not res.complete
+        boards = len({id(b) for b, _ in searches})
+        results[name] = stats(samples) | {"boards": boards, "incomplete": incomplete}
 
     report = {
         "hardware": hardware(),
         "profile": profile.name,
         "word_list": source,
         "words": len(gen.words),
+        "plays_kept": args.top,
         "dawg_nodes": len(gen.dawg),
         "dawg_build_s": round(build_s, 2),
         "dawg_cache_load_s": round(load_s, 2),

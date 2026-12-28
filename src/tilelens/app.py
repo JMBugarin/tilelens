@@ -326,7 +326,7 @@ def cmd_check_screen(args) -> int:
     print(f"settled to {snap.status.value} in {total:.0f} ms of compute")
     if snap.notice:
         print("notice:", snap.notice)
-    for i, m in enumerate(snap.result.moves if snap.result else [], 1):
+    for i, m in enumerate(snap.result.moves[:3] if snap.result else [], 1):
         print(f"{i}. {m.word} {m.score} pts")
     return 0
 
