@@ -473,7 +473,15 @@ class LiveController:
                 return
             if self._soft_sig != sig:
                 self._soft_sig, self._soft_since = sig, now
-            if now - self._soft_since < SOFT_AFTER:
+            # After stable frames a rack-only doubt is safe to omit from the search.
+            # Keep the grace period for board obstructions and incomplete reads.
+            rack_only = (
+                reading.rack_uncertain
+                and not reading.uncertain_cells
+                and not reading.warnings
+                and all(t.letter or t.blank for t in reading.rack)
+            )
+            if not rack_only and now - self._soft_since < SOFT_AFTER:
                 # an animation or a hover can look unclear for a moment; give it time to settle
                 self._set(Status.READING, "Reading")
                 return
@@ -505,7 +513,7 @@ class LiveController:
 
     def _soften(self, reading: Reading, fixed) -> Counter | None:
         """Carry on with what is clear: unclear squares become walls, an unclear rack tile
-        keeps its best guess. None when something cannot be worked around."""
+        is left out. None when something cannot be worked around."""
         if reading.warnings or any(t.letter is None and not t.blank for t in reading.rack):
             return None
         self._unsure_reading = reading
@@ -571,6 +579,9 @@ class LiveController:
             self.recognizer.learn_from_corrections(frame, reading, {}, {where: letter})
         else:
             self.recognizer.learn_from_corrections(frame, reading, {where: (letter, False)})
+        # The rescan publishes Reading immediately. Do not ask about the same tile twice.
+        self.notice, self.unsure = "", ()
+        self._unsure_reading = None
         self.rescan()
         return True
 

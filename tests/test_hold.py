@@ -110,10 +110,15 @@ def test_shuffle_keeps_the_hold():
 def test_unsure_rack_tile_does_not_stop_suggestions():
     rec, ctrl, tick = make("CATSO")
     rec.current = reading("CATSO", uncertain_rack=(4,))
-    tick(10)
+    tick(ctrl.stable_frames - 1)
+    assert not ctrl.snapshot.unsure
+    tick()
     snap = ctrl.snapshot
     assert snap.status == Status.READY and snap.result is not None
     assert snap.unsure and snap.unsure[0][0] == "rack" and "tile 5" in snap.notice
+    assert ctrl.confirm_tile("rack", 4, "O")
+    assert not ctrl.snapshot.unsure
+    assert not ctrl.confirm_tile("rack", 4, "O")
 
 
 def test_unsure_board_square_becomes_a_wall_and_suggestions_continue():
