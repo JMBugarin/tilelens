@@ -1,8 +1,9 @@
 # Synthetic boards
 
-TileLens never uses screenshots of a real game. All of its test images come from its own
-renderer in `src/tilelens/synth/`, which draws boards and racks from a profile with exact
-ground-truth labels.
+Most test images come from TileLens's own renderer in `src/tilelens/synth/`, which draws boards and
+racks from a profile with exact ground-truth labels. This page describes them. The only captures of
+a real game are the eight crops of Letter League in `tests/fixtures/discord/`, see
+[performance](performance.md#letter-league-captures).
 
 ## What it draws
 
