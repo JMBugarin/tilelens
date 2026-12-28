@@ -363,7 +363,7 @@ def test_glass_scene_draws_ghosts_guides_and_rack(qapp, calibration, tmp_path):
     assert near(scene.board.left(), scene.board.top(), [CYAN]), "board bracket in the accent"
     if scene.rack is not None:
         assert near(scene.rack.left() - 6, scene.rack.center().y(), [GREEN, AMBER])
-    assert scene.rank == session.selected + 1 and scene.total == min(3, len(snap.result.moves))
+    assert scene.rank == session.selected + 1 and scene.total == len(snap.result.moves)
     session.stop()
 
 
