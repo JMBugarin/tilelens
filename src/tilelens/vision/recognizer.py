@@ -291,6 +291,7 @@ class CellRead:
     star: bool = False  # the purple star that marks an unplayed start square
     foreign: bool = False  # something that is not the game lies over this square
     blank_unsure: bool = False  # uncertain because it may be a blank, not only for its letter
+    own_value: bool = False  # the number was read, and it is the letter's own value
 
 
 @dataclass
@@ -341,6 +342,16 @@ class Reading:
             and not (self.warnings)
         )
 
+    def stamp(self, cell: CellRead) -> int | None:
+        """The printed number that counts for this tile, if it is not the letter's own value."""
+        if not cell.value or not cell.letter or cell.blank:
+            return None
+        return cell.value if cell.value != self.base_values.get(cell.letter) else None
+
+    def renumbered(self, cell: CellRead, stamp: int) -> bool:
+        """The tile shows another number than this one."""
+        return cell.own_value or self.stamp(cell) not in (None, stamp)
+
     def placed(self, states=(COMMITTED, RECENT)) -> Board:
         rows = len(self.cells)
         cols = len(self.cells[0]) if rows else 0
@@ -354,14 +365,10 @@ class Reading:
             for row in self.cells
         ]
         stamps = {
-            (r, c): cell.value
+            (r, c): value
             for r, row in enumerate(self.cells)
             for c, cell in enumerate(row)
-            if cell.value
-            and cell.letter
-            and not cell.blank
-            and cell.state in states
-            and cell.value != self.base_values.get(cell.letter)
+            if cell.state in states and (value := self.stamp(cell))
         }
         bounds = self.bounds
         if bounds is not None:
@@ -397,20 +404,29 @@ class Reading:
         return out
 
     def signature(self) -> tuple:
+        """Two readings with the same signature give the same plays and the same questions."""
         # an unclear square's best guess can change from frame to frame; that is not a change
         cells = tuple(
             tuple(
                 ("?", False, c.state)
                 if c.uncertain
-                else (c.letter, c.blank, c.state)
+                else (c.letter, c.blank, c.state, self.stamp(c))
                 if c.letter
-                else None
+                else c.state == UNSEEN
                 for c in row
             )
             for row in self.cells
         )
         rack = tuple(sorted(("?" if t.uncertain else t.letter or "", t.blank) for t in self.rack))
-        return (cells, rack, self.bounds)
+        # a shuffle changes nothing, unless it moves a tile that the panel asks about
+        unclear = tuple(i for i, t in enumerate(self.rack) if t.uncertain)
+        return (cells, rack, unclear, self.bounds)
+
+    def guesses(self) -> tuple:
+        """What the unclear tiles look like."""
+        unclear = [c for row in self.cells for c in row if c.uncertain]
+        unclear += [t for t in self.rack if t.uncertain]
+        return tuple((t.letter, t.blank, t.candidates) for t in unclear)
 
 
 _PRIORS: tuple[list[str], np.ndarray] | None = None

@@ -517,6 +517,7 @@ class ViewReader:
         self.known_values: dict[str, int] = dict(profile.letter_values)
         # what the player said a square or rack tile shows, kept with the glyph it was said of
         self.board_fixes: dict[tuple[int, int], list[tuple[np.ndarray, str | None, bool]]] = {}
+        self.answers = 0  # how often board_fixes changed
         self.rack_fixes: list[tuple[np.ndarray, str]] = []
         self.rack_memory: list[tuple[np.ndarray, str]] = []
 
@@ -695,7 +696,10 @@ class ViewReader:
                     and not cell.uncertain
                     and cell.letter_score >= STAMP_LETTER_MIN
                 ):
-                    cell.value = self._stamp(img, grid, r, c, cell.letter)
+                    number = self._stamp(img, grid, r, c, cell.letter)
+                    # a tile still showing its own value needs no stamp
+                    cell.own_value = number == self.known_values.get(cell.letter, 0)
+                    cell.value = None if cell.own_value else number
             feats[r, c] = feat
             crops[key] = crop_
             fresh[key] = (raw, feat, crop_, _copy(cell))
@@ -766,8 +770,7 @@ class ViewReader:
             self.stamp_memory[(r, c, letter)] = value
         else:
             value = self.stamp_memory.get((r, c, letter))
-        # a tile still showing its own value needs no stamp
-        return None if value is None or value == base else value
+        return value
 
     def _revision(self) -> tuple:
         """Changes whenever what was learned could change how a square reads."""
@@ -777,7 +780,7 @@ class ViewReader:
             sum(len(v) for v in cal.rack_templates.values()),
             len(cal.tile_backgrounds),
             sum(len(v) for v in cal.empty_glyphs.values()),
-            sum(len(v) for v in self.board_fixes.values()),
+            self.answers,
             cal.blank_value_ink is None,
             cal.label_ink is None,
         )
@@ -939,6 +942,7 @@ class ViewReader:
         from tilelens.vision.recognizer import as_fix
 
         cols = self.profile.width
+        self.answers += 1
         for (r, c), raw in board_fixes.items():
             fix = as_fix(raw)
             feat = reading.features[r, c]
@@ -983,10 +987,24 @@ class ViewReader:
             self.rack_memory.append((vec, tile.letter))
         del self.rack_memory[:-60]
 
+    def forget_empty(self, reading: Reading) -> None:
+        """Drop what was kept for tiles on squares that a confirmed reading shows empty."""
+
+        def empty(r, c):
+            return reading.cells[r][c].letter is None and reading.cells[r][c].state is None
+
+        for r, c, letter in [k for k in self.stamp_memory if empty(k[0], k[1])]:
+            del self.stamp_memory[(r, c, letter)]
+        for square in [k for k in self.board_fixes if empty(*k)]:
+            # an answer that no tile is here stays: it is about the square's own label
+            self.board_fixes[square] = [f for f in self.board_fixes[square] if f[1] is None]
+            self.answers += 1
+
     def new_game(self) -> None:
-        """Corrections tied to squares belong to one game."""
+        """Corrections and numbers tied to squares belong to one game."""
         self.board_fixes.clear()
         self.stamp_memory.clear()
+        self._cache = {}
 
     def consolidate(
         self,

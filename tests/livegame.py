@@ -1,0 +1,793 @@
+"""A small word game for the live loop, without pictures.
+
+A frame is only a number, and the readers here know what that frame shows. They have the kinds of
+memory that the real readers have: answers kept with a square and the shape on it, and printed
+numbers that were read before. So a random game takes milliseconds.
+"""
+
+import random
+from collections import Counter
+from dataclasses import dataclass, replace
+from types import SimpleNamespace
+
+import numpy as np
+from conftest import make_profile
+
+from tilelens.rules.board import Board, rack_to_str
+from tilelens.rules.lexicon import Lexicon
+from tilelens.solver.movegen import MoveGenerator
+from tilelens.state.controller import WAITING, LiveController
+from tilelens.state.phase import phase_of
+from tilelens.state.worker import InlineSolver
+from tilelens.vision.grid import Grid
+from tilelens.vision.recognizer import (
+    COMMITTED,
+    RECENT,
+    TENTATIVE,
+    UNSEEN,
+    CellRead,
+    RackRead,
+    Reading,
+)
+
+PROFILE = make_profile()
+VALUES = PROFILE.letter_values
+WORDS = """AT TA CAT ACT TAC CATS SCAT CAST COT TO SO OS AS TAO OAT OATS COAT COATS TACO TACOS
+COST COTS SOT OAST ASCOT OCA CO AX OX SAX SOX COX TAX COAX"""
+LEX = Lexicon.from_words(WORDS.split())
+W, H = PROFILE.width, PROFILE.height
+RACK = 5
+BAG = "AAACCOOOSSTTTX"
+LOOKS = {"A": "O", "O": "C", "C": "O", "S": "X", "T": "X", "X": "T"}
+NEAR, FAR = 60, 30  # pixels per square; printed numbers cannot be read from afar
+
+
+class Search:
+    """The real move search, which solves each position only once."""
+
+    def __init__(self):
+        self.gen = MoveGenerator(PROFILE, LEX, use_cache=False)
+        self.known = {}
+
+    def solve(self, board, rack, should_stop=None):
+        key = board, rack_to_str(rack)
+        if key not in self.known:
+            self.known[key] = self.gen.solve(board, rack)
+        return self.known[key]
+
+
+SEARCH = Search()
+
+
+class SlowSolver(InlineSolver):
+    """Answers some looks later. A search that has started ends even if it is cancelled."""
+
+    def __init__(self, delay):
+        super().__init__(SEARCH)
+        self.delay, self.running, self.left = delay, None, 0
+
+    def poll(self):
+        if self.running is None:
+            self.running, self._pending, self.left = self._pending, None, self.delay
+        if self.running is None or self.left > 0:
+            self.left -= 1
+            return []
+        waiting, self._pending, self.running = self._pending, self.running, None
+        out = super().poll()
+        self._pending = waiting
+        return out
+
+
+@dataclass(frozen=True)
+class Tile:
+    id: int
+    letter: str
+    blank: bool = False
+    value: int | None = None  # the printed number, if it is not the letter's own
+    doubt: str = ""  # "letter": unclear; "blank": may be a blank
+    far: str = ""  # the same from afar; "look": reads as another letter without a doubt
+
+
+@dataclass(frozen=True)
+class View:
+    tiles: tuple = ()  # (square, tile, submitted)
+    rack: tuple = ()
+    fresh: frozenset = frozenset()  # squares of the last move
+    dim: frozenset = frozenset()  # tiles that are unclear for a moment
+    over: tuple = ()  # squares under a tile in the player's hand
+    far: bool = False
+    window: tuple = (0, 0, H - 1, W - 1)
+    hidden: bool = False
+
+    def sees(self, square):
+        r0, c0, r1, c1 = self.window
+        return r0 <= square[0] <= r1 and c0 <= square[1] <= c1
+
+    def clear(self, square, tile):
+        return self.sees(square) and not self.doubt(tile) and square not in self.over
+
+    def doubt(self, tile):
+        return "letter" if tile.id in self.dim else (self.far and tile.far) or tile.doubt
+
+
+class Reader:
+    """Like the calibrated reader: the board stays in place, the last move has a highlight and a
+    tile that is not submitted has a color of its own."""
+
+    tracks_view = False
+
+    def __init__(self, shots):
+        self.shots = shots
+        self.cal = SimpleNamespace(
+            image_size=(16, 16),
+            grid=Grid(0, 0, 16 / W, 16 / H, H, W),
+            rack_band=(0, 0, 16, 16),
+            masks=[],
+        )
+        self.locates = 0
+        self.taught = set()
+        self.numbers = set()  # the tiles whose printed number was read
+
+    def view(self, frame):
+        return self.shots[int(frame[0, 0, 0]) * 256 + int(frame[0, 0, 1])]
+
+    def read(self, frame):
+        view = self.view(frame)
+        pitch = FAR if view.far else NEAR
+        cells = [
+            [CellRead(state=None if view.sees((r, c)) else UNSEEN) for c in range(W)]
+            for r in range(H)
+        ]
+        out = Reading(cells, [], Grid(0, 0, pitch, pitch, H, W), not view.hidden, 0.0)
+        out.base_values = VALUES
+        if view.hidden:
+            return out
+        for square, tile, submitted in view.tiles:
+            if view.sees(square):
+                cells[square[0]][square[1]] = self.cell(view, square, tile, submitted)
+        for r, c in view.over:
+            if view.sees((r, c)):
+                cells[r][c] = CellRead("X", False, COMMITTED, True, "unclear", 0.5, ("X", "S"))
+        for i, tile in enumerate(view.rack):
+            out.rack.append(self.slot(view, i, tile))
+        return out
+
+    def cell(self, view, square, tile, submitted):
+        state = COMMITTED if submitted else TENTATIVE
+        if submitted and square in view.fresh:
+            state = RECENT
+        doubt = view.doubt(tile)
+        if tile.id in self.taught and doubt == "letter":
+            doubt = ""
+        return self.show(tile, doubt, state)
+
+    @staticmethod
+    def show(tile, doubt, state):
+        look = LOOKS[tile.letter]
+        if doubt == "letter":
+            why = "letter is unclear"
+            return CellRead(look, tile.blank, state, True, why, 0.5, (look, tile.letter))
+        if doubt == "blank":
+            why, best = "possible blank", (tile.letter, look)
+            return CellRead(tile.letter, True, state, True, why, 0.99, best, blank_unsure=True)
+        if doubt == "look":
+            return CellRead(look, tile.blank, state, False, "", 0.95, (look, tile.letter))
+        return CellRead(tile.letter, tile.blank, state, False, "", 0.99, (tile.letter, look))
+
+    def slot(self, view, i, tile):
+        rect = (i * 12, 0, 10, 10)
+        if tile.letter == "?":
+            return RackRead(None, True, rect=rect)
+        look = LOOKS[tile.letter]
+        if view.doubt(tile) and tile.id not in self.taught:
+            why = "letter is unclear"
+            return RackRead(look, False, True, why, rect, 0.5, (look, tile.letter))
+        return RackRead(tile.letter, False, False, "", rect, 0.99, (tile.letter, look))
+
+    def learn_from_corrections(self, frame, reading, board_fixes, rack_fixes=None):
+        view = self.view(frame)
+        for square, _ in board_fixes.items():
+            self.taught |= {t.id for sq, t, _ in view.tiles if sq == square}
+        for i in rack_fixes or {}:
+            self.taught.add(view.rack[i].id)
+
+
+class ViewReader(Reader):
+    """Like the reader that finds the board itself: the view zooms and moves, placed tiles look
+    like played ones, and numbers are printed on them."""
+
+    tracks_view = True
+
+    def __init__(self, shots):
+        super().__init__(shots)
+        self.fixes, self.stamps, self.seen = {}, {}, None
+
+    def is_aligned(self, frame):
+        view = self.view(frame)
+        return self.seen == (view.far, view.window)
+
+    def read(self, frame):
+        view = self.view(frame)
+        if self.seen != (view.far, view.window):
+            self.locates += 1
+        self.seen = (view.far, view.window)
+        return super().read(frame)
+
+    def cell(self, view, square, tile, submitted):
+        shape = (square, tile.letter)
+        if shape in self.fixes:
+            letter, blank = self.fixes[shape]
+            cell = CellRead(letter, blank, COMMITTED, letter_score=1.0)
+        else:
+            cell = self.show(tile, view.doubt(tile), COMMITTED)
+        if cell.uncertain or cell.blank or cell.letter != tile.letter:
+            return cell
+        if not view.far:
+            self.stamps[shape] = tile.value
+            self.numbers.add((tile.id, tile.value))
+        cell.value = self.stamps.get(shape)
+        cell.own_value = shape in self.stamps and cell.value is None
+        return cell
+
+    def learn_from_corrections(self, frame, reading, board_fixes, rack_fixes=None):
+        view = self.view(frame)
+        for square, fix in board_fixes.items():
+            shapes = [(sq, t.letter) for sq, t, _ in view.tiles if sq == square]
+            self.fixes.update(dict.fromkeys(shapes, fix))
+        for i in rack_fixes or {}:
+            self.taught.add(view.rack[i].id)
+
+    def forget_empty(self, reading):
+        for memory in (self.fixes, self.stamps):
+            for shape in [k for k in memory if reading.cells[k[0][0]][k[0][1]] == CellRead()]:
+                del memory[shape]
+
+    def new_game(self):
+        self.fixes.clear()
+        self.stamps.clear()
+
+
+def shown(snap):
+    """All that the player sees of a snapshot."""
+    result = snap.result
+    moves = None if result is None else [(m.tiles, m.score) for m in result.moves]
+    return {
+        "phase": (snap.status, snap.detail, phase_of(snap).label),
+        "board": snap.board,
+        "rack": snap.rack,
+        "plays": moves,
+        "coverage": snap.coverage,
+        "asks": snap.unsure,
+        "notice": snap.notice,
+        "held": snap.held,
+    }
+
+
+class Game:
+    """Plays random events on a table and shows each one to a controller."""
+
+    def __init__(self, seed, follows, equal_frames=0.5):
+        self.rng = random.Random(seed)
+        self.follows = follows
+        self.equal_frames = equal_frames
+        self.log = []
+        self.shots = []
+        self.time = 100.0
+        self.frame = None
+        self.ids = 0
+        self.epoch = 0  # counts the times that tiles left the board
+        self.old = {}  # square: face and number of the tiles that the loop read clearly
+        self.answered = {}  # tile id: epoch in which the player named it
+        self.numbers = {}  # tile id and number: epoch in which the loop saw it
+        self.asked, self.asking = {}, ()
+        self.on_board = set()
+        self.base = self.confirmed = None  # the position that the loop confirmed last
+        self.at = None  # and the table then
+        self.held = None
+        self.faults = []
+        self.board, self.placed, self.hand = {}, {}, None
+        self.fresh, self.dim, self.over = frozenset(), frozenset(), ()
+        self.far, self.window, self.hidden = False, View.window, False
+        self.rack, self.last_play = self.deal(RACK), None
+        self.reader = (ViewReader if follows else Reader)(self.shots)
+        self.ctrl = self.controller(self.reader, self.rng.choice((0, 0, 1, 3)))
+
+    def controller(self, reader, delay=0):
+        source = SimpleNamespace(grab=lambda: self.frame)
+        return LiveController(
+            source, reader, SlowSolver(delay), PROFILE, "v", clock=lambda: self.time, lexicon=LEX
+        )
+
+    # the table
+
+    def tile(self, letter, blank=False, played=False):
+        self.ids += 1
+        roll, far = self.rng.random(), self.rng.random()
+        if not played:
+            return Tile(self.ids, letter, doubt="letter" if roll < 0.04 and letter != "?" else "")
+        doubt = "letter" if roll < 0.1 else "blank" if roll < (0.5 if blank else 0.15) else ""
+        kinds = {0: "letter", 1: "look", 2: "blank"}
+        return Tile(
+            self.ids,
+            letter,
+            blank,
+            None if blank else self.rng.choice((None, 2, 3, 6)) or None,
+            doubt,
+            doubt or kinds.get(int(far * 20), ""),
+        )
+
+    def played(self, letter, blank=False):
+        tile = self.tile(letter, blank, played=True)
+        return replace(tile, value=tile.value and tile.value * VALUES[letter])
+
+    def deal(self, n):
+        return [
+            self.tile("?" if self.rng.random() < 0.06 else self.rng.choice(BAG)) for _ in range(n)
+        ]
+
+    def view(self):
+        tiles = [(sq, t, True) for sq, t in self.board.items()]
+        tiles += [(sq, t, self.follows) for sq, t in self.placed.items()]
+        return View(
+            tuple(sorted(tiles, key=lambda x: x[0])),
+            tuple(self.rack),
+            frozenset() if self.follows else self.fresh,
+            self.dim,
+            self.over,
+            self.far,
+            self.window,
+            self.hidden,
+        )
+
+    def moves(self, rack):
+        cells = [[None] * W for _ in range(H)]
+        for (r, c), t in self.board.items():
+            cells[r][c] = (t.letter, t.blank)
+        return sorted(SEARCH.gen.all_moves(Board(W, H, cells), rack))
+
+    # what the controller sees
+
+    def show(self, frames=None):
+        """Let the controller look at the table some times."""
+        view = self.view()
+        still = self.rng.random() < self.equal_frames
+        for _ in range(self.rng.choice((1, 1, 2, 3, 4, 8, 20)) if frames is None else frames):
+            if not still or not self.shots or self.shots[-1] != view:
+                self.shot(view)
+            self.look(view)
+
+    def shot(self, view):
+        self.shots.append(view)
+        n = len(self.shots) - 1
+        self.frame = np.full((16, 16, 3), 20 + n * 37 % 200, np.uint8)
+        self.frame[0, 0] = n // 256, n % 256, 0
+
+    def look(self, view):
+        self.time += 0.1
+        self.ctrl.tick()
+        self.note(view)
+
+    def note(self, view):
+        """What the loop may keep: tiles it showed rightly, and numbers it could read."""
+        ctrl, snap = self.ctrl, self.ctrl.snapshot
+        if not view.hidden and not ctrl.paused:
+            now = {t.id for _, t, submitted in view.tiles if submitted}
+            if self.on_board - now:
+                self.epoch += 1
+            self.on_board = now
+        if snap.unsure is not self.asking:
+            self.asking = snap.unsure
+            squares = {sq: t for sq, t, _ in view.tiles}
+            self.asked = {
+                (kind, where): view.rack[where] if kind == "rack" else squares.get(where)
+                for kind, where, *_ in snap.unsure
+            }
+        if self.held is not None and (snap.held is None or self.position() != self.held[:2]):
+            if snap.held is None and self.position() == self.held[:2]:
+                self.faults.append("a hold ended by itself")
+            self.held = None if snap.held is None else self.held
+        if ctrl.last_confirmed is self.confirmed:
+            return
+        self.confirmed = ctrl.last_confirmed
+        if self.other_board(view):
+            self.old = {}
+        if self.confirmed is None:
+            return
+        board, rack, _ = self.confirmed
+        self.base, self.seen = (board, rack), view
+        whole = not self.hand and not self.placed
+        for r, c in ((r, c) for r in range(H) for c in range(W) if not board.is_unknown(r, c)):
+            tile = self.board.get((r, c))
+            whole = whole and board.cells[r][c] == (tile and face(tile))
+        self.at = self.position() if whole else None
+        clear = {
+            sq: t
+            for sq, t, _ in view.tiles
+            if view.clear(sq, t) or (view.sees(sq) and sq in self.old and t.id in self.answered)
+        }
+        read = {(t.row, t.col): (t.letter, t.blank) for t in board.tiles()}
+        there = {sq for sq, *_ in view.tiles} | set(view.over)
+        for sq, t in clear.items():
+            if read.get(sq) == face(t):
+                value = t.value if not view.far else self.old.get(sq, (0, 0, None))[2]
+                self.old[sq] = *face(t), value
+                if not view.far:
+                    self.numbers[t.id, t.value] = self.epoch
+            elif sq in self.board and any(n in there for n in beside(sq)):
+                self.faults.append(f"confirmed {read.get(sq)} at {sq}, which shows {face(t)}")
+        for sq in read:
+            if view.sees(sq) and sq not in there:
+                self.faults.append(f"confirmed {read[sq]} at {sq}, which is empty")
+
+    def position(self):
+        """The board and all of the player's tiles, wherever they are."""
+        mine = Counter(t.letter for t in self.rack + ([self.hand] if self.hand else []))
+        mine += Counter("?" if t.blank else t.letter for t in self.placed.values())
+        return {sq: face(t) for sq, t in self.board.items()}, mine
+
+    # events
+
+    def step(self):
+        events = [
+            (self.they_play, 5),
+            (self.i_play, 6),
+            (self.exchange, 1.5),
+            (self.undo, 1),
+            (self.lift, 2),
+            (self.shuffle, 0.5),
+            (self.hold, 2),
+            (self.answer, 5),
+            (self.blur, 2),
+            (self.pause, 1),
+            (self.cover, 1),
+            (self.new_game, 1),
+            (self.rescan, 0.5),
+        ]
+        if self.follows:
+            events.append((self.zoom, 4))
+        event = self.rng.choices([e for e, _ in events], [w for _, w in events])[0]
+        self.log.append(event.__name__)
+        event()
+
+    def put(self, move):
+        return {(t.row, t.col): self.played(t.letter, t.blank) for t in move}
+
+    def they_play(self, show=True):
+        moves = self.moves(Counter(self.rng.choice(BAG) for _ in range(4)))
+        moves = [m for m in moves if not any((t.row, t.col) in self.placed for t in m)]
+        if not moves:
+            return
+        move = self.rng.choice(moves)
+        tiles = self.put(move)
+        self.last_play = dict(tiles), None
+        self.fresh = frozenset()
+        for square, tile in tiles.items() if show and self.rng.random() < 0.3 else ():
+            self.board[square] = tile
+            self.fresh |= {square}
+            self.show(self.rng.randint(1, 3))
+        self.board.update(tiles)
+        self.fresh = frozenset(tiles)
+        if show:
+            self.show()
+
+    def i_play(self):
+        self.recall()
+        before = list(self.rack)
+        moves = self.moves(Counter(t.letter for t in self.rack))
+        if not moves:
+            return self.exchange()
+        for t in self.rng.choice(moves):
+            want = "?" if t.blank else t.letter
+            self.rack.remove(next(x for x in self.rack if x.letter == want))
+            if self.rng.random() < 0.5:
+                self.show(self.rng.randint(1, 4))
+            self.placed[(t.row, t.col)] = replace(self.played(t.letter, t.blank), value=None)
+            if self.rng.random() < 0.7:
+                self.show(self.rng.randint(1, 4))
+        self.show()
+        end = self.rng.random()
+        if end < 0.2:
+            self.recall()
+            self.show()
+        elif end < 0.9:
+            self.submit(before)
+
+    def recall(self):
+        """Take the tiles that were not submitted back into the rack."""
+        self.rack += [self.tile("?" if t.blank else t.letter) for t in self.placed.values()]
+        self.rack += [self.hand] if self.hand else []
+        self.placed, self.hand, self.over = {}, None, ()
+
+    def submit(self, before):
+        tiles = {
+            sq: t if t.blank else replace(t, value=self.played(t.letter).value)
+            for sq, t in self.placed.items()
+        }
+        self.board.update(tiles)
+        self.fresh, self.last_play, self.placed = frozenset(tiles), (dict(tiles), before), {}
+        for tile in self.deal(len(before) - len(self.rack)):
+            if self.rng.random() < 0.4:
+                self.show(self.rng.randint(1, 4))
+            self.rack.append(tile)
+        self.show()
+
+    def exchange(self):
+        self.recall()
+        n = self.rng.randint(1, max(1, len(self.rack)))
+        old = Counter(t.letter for t in self.rack)
+        while True:
+            rack = self.rack[n:] + self.deal(n)
+            if Counter(t.letter for t in rack) != old:
+                break
+        if self.rng.random() < 0.5:
+            self.rack = self.rack[n:]
+            self.show()
+        self.rack = rack
+        self.show()
+
+    def undo(self):
+        """The last play is taken back."""
+        self.recall()
+        if self.last_play is None:
+            return
+        tiles, rack = self.last_play
+        self.last_play = None
+        if any(self.board.get(sq) != t for sq, t in tiles.items()):
+            return
+        for square in tiles:
+            del self.board[square]
+        self.rack, self.fresh = rack or self.rack, frozenset()
+        self.show()
+
+    def lift(self):
+        """A tile is in the player's hand, sometimes over the board."""
+        self.recall()
+        if not self.rack:
+            return
+        self.hand = self.rack.pop(self.rng.randrange(len(self.rack)))
+        for _ in range(self.rng.randint(1, 2)):
+            r, c = self.rng.randrange(H - 1), self.rng.randrange(W - 1)
+            around = [(r, c), (r, c + 1), (r + 1, c), (r + 1, c + 1)]
+            self.over = tuple(around[: self.rng.choice((0, 0, 1, 2, 4))])
+            self.show()
+        self.over = ()
+        if self.rng.random() < 0.6:
+            self.recall()
+        self.show()
+
+    def shuffle(self):
+        self.rng.shuffle(self.rack)
+        self.show()
+
+    def hold(self):
+        moves = self.ctrl.snapshot.result.moves if self.ctrl.snapshot.result else ()
+        if moves and self.ctrl.hold_move(self.rng.randrange(len(moves))):
+            self.held = None
+            if self.position() == self.at:
+                self.held = *self.at, shown(self.ctrl.snapshot)["plays"]
+        self.show()
+
+    def answer(self):
+        """The player names a tile that the panel asks about, as it was when it was asked."""
+        snap = self.ctrl.snapshot
+        if not snap.unsure or snap.held is not None:
+            return
+        kind, where, *_ = self.rng.choice(snap.unsure)
+        tile = self.asked[kind, where]
+        if tile is None:
+            return  # a tile in the player's hand
+        if self.ctrl.confirm_tile(kind, where, tile.letter.lower() if tile.blank else tile.letter):
+            self.answered[tile.id] = self.epoch
+            if kind == "cell":
+                self.old[where] = *face(tile), None
+        self.show()
+
+    def blur(self):
+        """A tile is hard to read for a moment."""
+        tiles = [*self.rack, *self.board.values()]
+        self.dim = frozenset({self.rng.choice(tiles).id}) if tiles else frozenset()
+        self.show()
+        self.dim = frozenset()
+        self.show()
+
+    def zoom(self):
+        roll = self.rng.random()
+        self.far, self.window = roll < 0.4, View.window
+        if roll > 0.7:
+            r, c = self.rng.randint(0, 3), self.rng.randint(0, 3)
+            self.window = (r, c, r + 3, c + 3)
+        self.show()
+
+    def unseen(self):
+        """What happens while the loop cannot see the table."""
+        for _ in range(self.rng.randint(0, 2)):
+            roll = self.rng.random()
+            if roll < 0.5:
+                self.recall()
+                self.they_play(show=False)
+            elif roll < 0.8:
+                self.start()
+
+    def pause(self):
+        self.held = None
+        self.ctrl.pause()
+        self.show(2)
+        self.unseen()
+        if self.rng.random() < 0.5:
+            self.show(2)
+        self.ctrl.resume()
+        self.show()
+
+    def cover(self):
+        self.hidden = True
+        self.show()
+        self.unseen()
+        self.hidden = False
+        self.show()
+
+    def rescan(self):
+        self.held = None
+        self.ctrl.rescan()
+        self.show()
+
+    def start(self):
+        """Another game: every tile is new, and at least one old square is not as it was."""
+        old = {sq: t.letter for sq, t in self.board.items()}
+        while True:
+            self.recall()
+            self.board, self.fresh, self.last_play = {}, frozenset(), None
+            for _ in range(self.rng.choice((0, 1, 1, 2, 3))):
+                self.they_play(show=False)
+            now = {sq: t.letter for sq, t in self.board.items()}
+            if not old or any(now.get(sq) != ch for sq, ch in old.items()):
+                break
+        self.rack = self.deal(RACK)
+
+    def new_game(self):
+        self.start()
+        self.show()
+
+    # the comparison
+
+    def play(self, most=6):
+        """Play up to that many events, and tell what is wrong at the end."""
+        self.show()
+        for _ in range(self.rng.randint(1, most)):
+            self.step()
+        self.finish()
+        return self.problems()
+
+    def finish(self, whole=True):
+        """Leave the table as it is until the loop must have settled."""
+        if whole:
+            self.window = View.window
+        self.show(120)
+
+    def problems(self):
+        """Compare the controller with a new one that sees only the last view."""
+        view, snap = self.view(), self.ctrl.snapshot
+        got = shown(snap)
+        want = self.fresh_look(view)
+        if self.held is not None and self.held[:2] == self.position() and got["held"] is None:
+            return [*self.faults, "a hold ended"]
+        if got == want or self.waits(view, got) or self.holds(view, got):
+            return self.faults
+        wrong = [f"{k}: shows {got[k]!r}, not {want[k]!r}" for k in got if got[k] != want[k]]
+        return self.faults + wrong
+
+    def fresh_look(self, view):
+        """What a new controller shows for this view, with what the loop may know: the player's
+        answers, and the tiles and numbers from other views of this board. An unclear tile that
+        can be the known one can be taken for it, also if that one is another game's."""
+        snap = self.ctrl.snapshot
+        board = snap.board or Board.empty_like(PROFILE)
+        asks = {where for kind, where, *_ in snap.unsure if kind == "cell"}
+        old = {} if self.other_board(view) else self.old
+        tiles, numbers = [], {}
+        for sq, tile, submitted in view.tiles:
+            *was, number = old.get(sq, (None, None, None))
+            stamp, printed = board.stamp(*sq), (tile.id, tile.value)
+            if self.answered.get(tile.id) == self.epoch:
+                tile = replace(tile, doubt="", far="")
+            elif view.doubt(tile) and was == list(board.get(*sq) or ()) and sq not in asks:
+                tile = Tile(tile.id, *was, number)
+            if stamp and stamp in (printed[1], number):
+                numbers[(sq, tile.letter)] = stamp
+            elif self.numbers.get(printed) == self.epoch:
+                numbers[(sq, tile.letter)] = printed[1]
+            tiles.append((sq, tile, submitted))
+        rack = tuple(replace(t, doubt="") if t.id in self.reader.taught else t for t in view.rack)
+        view = replace(view, tiles=tuple(tiles), rack=rack)
+        return shown(self.watch(view, numbers))
+
+    def other_board(self, view):
+        """A square that showed a tile clearly is empty now, or clearly shows another tile, or a
+        tile that is not submitted."""
+        tiles = {sq: (t, submitted) for sq, t, submitted in view.tiles}
+        for sq, (*was, _) in self.old.items():
+            t, submitted = tiles.get(sq, (None, False))
+            if view.sees(sq) and not submitted:
+                return True
+            if view.sees(sq) and view.clear(sq, t) and face(t) != tuple(was):
+                return True
+        return False
+
+    def watch(self, view, numbers=None):
+        shots, frame, time = [view], self.frame, self.time
+        reader = type(self.reader)(shots)
+        if self.follows:
+            reader.stamps.update(numbers or {})
+        self.frame = np.zeros((16, 16, 3), np.uint8)
+        ctrl = self.controller(reader)
+        for _ in range(14):
+            self.time += 0.1
+            ctrl.tick()
+        self.frame, self.time = frame, time
+        return ctrl.snapshot
+
+    def waits(self, view, got):
+        """The plays from before stay until the player submits: tiles are out of the rack, and
+        all that is new on the board can be those tiles."""
+        if got["phase"][1] != WAITING or self.base is None or not self.unsubmitted(view):
+            return False
+        if all(self.base[0].get(*sq) for sq, *_ in view.tiles if view.sees(sq)):
+            return False  # nothing is new
+        return got["plays"] is None or (got["board"], got["rack"]) == self.base
+
+    def unsubmitted(self, view):
+        """All that is new on the board can be the tiles that are out of the rack."""
+        board, rack = self.base
+        out = rack - racked(view)
+        now = {sq: face(t) for sq, t, _ in view.tiles if view.sees(sq)}
+        new = Counter("?" if t[1] else t[0] for sq, t in now.items() if board.get(*sq) is None)
+        odd = sum((new - out).values()) > out["?"] + self.doubts(view)
+        gone = any(view.sees((t.row, t.col)) and (t.row, t.col) not in now for t in board.tiles())
+        return not gone and not odd and sum(new.values()) <= self.size() - len(view.rack)
+
+    def size(self):
+        return self.ctrl._confirmed_rack_size
+
+    def doubts(self, view):
+        """Rack tiles that were unclear, and new tiles that are, can be any letter."""
+        return (
+            self.size()
+            - sum(self.base[1].values())
+            + sum(bool(view.doubt(t)) for sq, t, _ in view.tiles if self.base[0].get(*sq) is None)
+        )
+
+    def holds(self, view, got):
+        """The held play stays while the board and all the player's tiles are as they were, or
+        can be: an unclear rack tile can be the one that left."""
+        if got["held"] is None or self.base is None:
+            return False
+        if view == self.seen or self.position() == self.at or self.unsubmitted(view):
+            return True
+        same_board = self.at is not None and self.position()[0] == self.at[0]
+        return same_board and pair_up(looks(self.seen), looks(view))
+
+
+def face(tile):
+    return tile.letter, tile.blank
+
+
+def beside(square):
+    r, c = square
+    return (r + 1, c), (r - 1, c), (r, c + 1), (r, c - 1)
+
+
+def looks(view):
+    """The letters that each rack tile can be."""
+    return [{t.letter, LOOKS.get(t.letter) if view.doubt(t) else t.letter} for t in view.rack]
+
+
+def pair_up(some, others):
+    if not some:
+        return True
+    return any(
+        some[0] & look and pair_up(some[1:], others[:i] + others[i + 1 :])
+        for i, look in enumerate(others)
+    )
+
+
+def racked(view):
+    return Counter(t.letter for t in view.rack)
