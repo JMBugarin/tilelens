@@ -15,7 +15,7 @@ from tilelens.rules.profile import load_profile
 from tilelens.solver.movegen import MoveGenerator
 from tilelens.state.controller import LiveController, Status
 from tilelens.state.worker import InlineSolver
-from tilelens.vision.autoread import ViewReader
+from tilelens.vision.autoread import ViewReader, cell_sample, work_frame
 from tilelens.vision.recognizer import Calibration, RackRead
 
 ROOT = Path(__file__).parents[1]
@@ -46,6 +46,22 @@ def test_blanks_are_told_from_normal_tiles(scale):
         cell = reading.cells[r][c]
         assert cell.letter == want["letter"]
         assert (cell.blank, cell.blank_unsure) == (bool(want.get("blank")), False), want
+
+
+@pytest.mark.parametrize("color", [(242, 101, 88), (150, 70, 120), (60, 60, 220)])
+@pytest.mark.parametrize(("right", "down"), [(0.7, 0.2), (0.75, 0.3), (0.8, 0.3)])
+def test_a_window_over_the_number_does_not_make_a_blank(color, right, down):
+    reader, img, reading, tiles = read_at(1.0)
+    asked = 0
+    for (r, c), want in tiles.items():
+        x, y, w, h = reading.grid.cell_rect(r, c)
+        out, bottom = img.copy(), y + round(down * h)
+        out[max(0, bottom - 150) : bottom, x + round(right * w) : x + 3 * w] = color
+        cell = reader._read_cell(r, c, *cell_sample(*work_frame(out, reading.grid), r, c))
+        assert cell.letter == want["letter"]
+        assert cell.blank_unsure or cell.blank == bool(want.get("blank")), want
+        asked += cell.blank_unsure
+    assert asked == len([t for t in tiles.values() if not t.get("blank")])
 
 
 def test_a_named_tile_keeps_its_name():

@@ -608,7 +608,7 @@ class Recognizer:
                 # some games give a blank a mark too, in a color that no normal value has
                 inks = (self.cal.value_ink, glyph.ink)
                 off = min(off_line(glyph.value_ink, ink, background) for ink in inks)
-                if off >= BLANK_COLOR and one_digit(glyph.value_mask):
+                if off >= BLANK_COLOR and one_digit(glyph.value_mask) and not glyph.value_covered:
                     return True, False, ""
                 if off > BLANK_OFF_LINE:
                     return True, True, "possible blank"

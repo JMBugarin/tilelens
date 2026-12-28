@@ -10,6 +10,7 @@ from tilelens.vision.grid import Grid
 PATCH = 32
 CROP = 48
 GLYPH = 24
+COVER_COLOR = 12.0
 
 
 UNIT = np.arange(256, dtype=np.float32) / np.float32(255.0)
@@ -53,6 +54,19 @@ def one_digit(mask: np.ndarray) -> bool:
     solid[0] = False
     ys, xs = np.nonzero(solid[labels])
     return np.ptp(xs) < 0.25 * mask.shape[1] and np.ptp(ys) < 0.3 * mask.shape[0]
+
+
+def runs_off(lab: np.ndarray, ink: np.ndarray) -> bool:
+    """The color of the value mark goes on to the tile's edge, so something lies over the corner.
+    A digit has the tile's color around it."""
+    size = lab.shape[0]
+    near = lab_distance(lab, ink) < COVER_COLOR
+    depth, right = round(size * 0.08) + 1, round(size * 0.6)
+    return bool(
+        near[:, -depth:].all(axis=1).any()
+        or near[:depth, right:].all(axis=0).any()
+        or near[-depth:, right:].all(axis=0).any()
+    )
 
 
 def median_over(a: np.ndarray, axis: int = 0) -> np.ndarray:
@@ -124,6 +138,7 @@ class Glyph:
     value_ink: np.ndarray | None = None
     touches_edge: bool = False
     value_mask: np.ndarray | None = None
+    value_covered: bool = False
 
 
 def _otsu(values: np.ndarray) -> float:
@@ -313,7 +328,8 @@ def extract_glyph(
         float(letter.mean()),
         value_ink,
         bool(touches),
-        value_pixels if value_pixels.sum() >= 3 else None,
+        value_pixels if value_ink is not None else None,
+        value_ink is not None and runs_off(lab, value_ink),
     )
 
 

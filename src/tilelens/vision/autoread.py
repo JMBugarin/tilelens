@@ -642,7 +642,8 @@ class ViewReader:
                 return False, False, ""
             known = self.cal.blank_value_ink
             sure = known is not None and float(np.linalg.norm(mark - known)) < BLANK_MARK
-            if sure or (off >= BLANK_COLOR and one_digit(glyph.value_mask)):
+            sure = sure or (off >= BLANK_COLOR and one_digit(glyph.value_mask))
+            if sure and not glyph.value_covered:
                 return True, False, ""
             return True, True, "possible blank"
         if self.cal.values_expected:
