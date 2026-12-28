@@ -323,15 +323,17 @@ def test_placed_tiles_with_the_highlight_of_the_last_move_still_wait_for_the_sub
     assert not h.violations
 
 
-@pytest.mark.parametrize("theme", ["meadow", "candy"])
-@pytest.mark.parametrize("over", ["rack", "square", "corner"])
+@pytest.mark.parametrize("theme", ["meadow", "candy", "paper"])
+@pytest.mark.parametrize("over", ["rack", "square", "corner", "tile"])
 def test_a_tile_held_still_in_the_hand_keeps_the_suggestion(calibration, theme, over):
     if theme != "meadow":
         samples, hint = calibration_samples([71, 72, 73], theme=theme, cell=36)
         calibration = calibrate(samples, FakeGame(seed=71).profile, board_hint=hint)
-    h = Harness(calibration, theme=theme)
+    h = Harness(calibration, seed=3, theme=theme)
     shown = h.settle().pid
     searches = h.ctrl.searches_started
+    slot = next(i for i, tile in enumerate(h.game.rack) if tile not in (None, "?"))
+    letter = h.game.rack[slot]
     around = [(r, c) for r in (-1, 0, 1) for c in (-1, 0, 1)]
     row, col = next(
         (r, c)
@@ -339,16 +341,17 @@ def test_a_tile_held_still_in_the_hand_keeps_the_suggestion(calibration, theme, 
         for c in range(2, 11)
         if all(h.game.board.get(r + dr, c + dc) is None for dr, dc in around)
     )
+    if over == "tile":
+        row, col = next((t.row, t.col) for t in h.game.board.tiles() if t.letter != letter)
     x, y, w, height = h.game.geometry.cell_rect(row, col)
     rack = h.game.geometry.rack
     place = {
         "rack": (rack[0] + rack[2] / 2, rack[1] - height * 0.6),
         "square": (x + w / 2, y + height / 2),
+        "tile": (x + w / 2, y + height / 2),
         "corner": (x, y),
     }[over]
-    slot = next(i for i, tile in enumerate(h.game.rack) if tile not in (None, "?"))
-    letter, h.game.rack[slot] = h.game.rack[slot], None
-    h.game.drag = (*place, letter)
+    h.game.rack[slot], h.game.drag = None, (*place, letter)
     for _ in range(12):
         h.tick()
         assert h.ctrl.snapshot.result is not None and h.ctrl.snapshot.pid == shown

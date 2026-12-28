@@ -121,8 +121,9 @@ found), and the rack is looked for across the lower part of it. The change check
   in view: zooming, panning, a known tile that is unclear for less than 0.6 s, and tiles the
   player moves out of the rack (dragged, or placed but not submitted) do not clear it. The
   panel then says the suggestion stays until submit. A contradiction clears it on that frame: a
-  tile that changed or vanished, a new letter in the rack, a new tile while the rack is
-  unchanged (someone else moved), or a newly highlighted tile (just played).
+  tile that vanished, a tile that changed while the rack is complete, a new letter in the rack,
+  a new tile while the rack is unchanged (someone else moved), or a newly highlighted tile
+  (just played). While the rack is short, a tile that changed is under the player's hand.
 - **Revealed squares.** When panning reveals squares that were unknown and the board gains
   only those, the search runs again in the background and the old result stays until the new
   one is ready.

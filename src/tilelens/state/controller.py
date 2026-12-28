@@ -707,7 +707,7 @@ class LiveController:
 
         None when the view contradicts that position. Squares that were unknown, unclear squares
         and tiles from the rack do not count as contradictions; a tile that appeared otherwise,
-        or one that changed or vanished, does.
+        or one that changed or vanished without a hand over it, does.
         """
         if self.last_confirmed is None:
             return None
@@ -736,9 +736,12 @@ class LiveController:
                 now = (cell.letter, cell.blank) if cell.letter else None
                 if now == was:
                     continue
-                if was is not None:
+                if was is None:
+                    clear.add((r, c))
+                elif now and taken:
+                    unclear.add((r, c))  # a played tile never changes: the hand is over it
+                else:
                     return None
-                clear.add((r, c))
         # while tiles are out of the rack, unclear new squares are those tiles: placed, or in
         # the player's hand overlapping up to four squares. With the rack unchanged a new tile
         # is someone else's move.
