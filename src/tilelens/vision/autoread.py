@@ -87,6 +87,7 @@ OBSTRUCTION_GRID = (96, 54)  # columns and rows of the screen-space map
 OBSTRUCTION_HEAT = 1.5
 OBSTRUCTION_MAX = 8.0
 OBSTRUCTION_DECAY = 0.93
+SAME_PIXEL = 8  # two pictures of a square are the same if no channel differs by more
 DEFAULT_RACK_ZONE = (0.0, 1.0, 0.35, 1.0)  # whole width: the game window can sit anywhere
 
 
@@ -99,6 +100,10 @@ def _gone(cell: CellRead, letter: str) -> bool:
     if cell.uncertain:
         return cell.letter is not None and letter not in (cell.letter, *cell.candidates)
     return cell.state != UNSEEN and cell.letter != letter
+
+
+def _same_picture(a: np.ndarray, b: np.ndarray) -> bool:
+    return a.shape == b.shape and cv2.norm(a, b, cv2.NORM_INF) <= SAME_PIXEL
 
 
 def _copy(cell: CellRead) -> CellRead:
@@ -508,6 +513,8 @@ class ViewReader:
         )
         self.locates = 0
         self.obstructions = ObstructionMap()
+        self._covers: dict[int, np.ndarray] = {}  # what lies over a square, as last read there
+        self.unchecked = False  # the last look skipped a square that may be open by now
         self.sanitized = self.cal.sanitize()
         self._extent_at = 0.0
         self.hint = BoardHint()
@@ -677,18 +684,25 @@ class ViewReader:
         board_h, board_w = board_img.shape[:2]
         spans = guard.spans(fxs, fys, fw, fh, frame_size)
         blocked = guard.blocked_map(spans) if watching else None
+        covers: dict[int, np.ndarray] = {}
+        self.unchecked = False
         live_rows, live_cols = np.nonzero(view.visible & ~covered)
         for r, c in zip(live_rows.tolist(), live_cols.tolist(), strict=True):
             key = r * cols + c
             frame_rect = (fxs[c], fys[r], fw, fh)
-            if watching and blocked[r, c]:
-                cells[r][c] = CellRead(state=UNSEEN, foreign=True)
-                continue
             x, y = bxs[c], bys[r]
             if x >= 0 and y >= 0 and x + bw <= board_w and y + bh <= board_h:
                 raw = board_img[y : y + bh, x : x + bw]
             else:
                 raw = crop(board_img, (x, y, bw, bh))
+            if watching and blocked[r, c]:
+                cells[r][c] = CellRead(state=UNSEEN, foreign=True)
+                cover = self._covers.get(key)
+                if cover is not None and _same_picture(cover, raw):
+                    covers[key] = cover
+                else:
+                    self.unchecked = True
+                continue
             hit = self._cache.get(key)
             if hit is not None and hit[0].shape == raw.shape and np.array_equal(hit[0], raw):
                 # the square shows exactly what it showed when it was last read
@@ -712,11 +726,12 @@ class ViewReader:
             crops[key] = crop_
             fresh[key] = (raw, feat, crop_, _copy(cell))
             if cell.foreign:
+                covers[key] = raw
                 guard.mark(frame_rect, frame_size)
                 watching = guard.active()
                 blocked = guard.blocked_map(spans) if watching else None
             cells[r][c] = cell
-        self._cache = fresh
+        self._cache, self._covers = fresh, covers
         if any(_gone(cells[r][c], letter) for r, c, letter in self.unconfirmed):
             # those looks showed another board: the next look reads the numbers afresh
             for square in self.unconfirmed:

@@ -42,6 +42,7 @@ ASSUMED_SHOWN = 8.0
 SOFT_AFTER = 0.6
 HAND_AFTER = 5.0
 HELD_UNSEEN = 4.0
+LAST_LOOK = 0.8  # after a change; the reader measures the board's edges every 0.7 s
 
 
 class Status(StrEnum):
@@ -172,6 +173,7 @@ class LiveController:
         self._stable_frame: np.ndarray | None = None
         self._check_reading: Reading | None = None
         self._last_change = clock()
+        self._looked_at = clock()
         self._force = False
         self._confirmed_rack_size: int | None = None
         self._searching: str | None = None  # the position the solver works on for us
@@ -297,6 +299,15 @@ class LiveController:
         self._observe(now)
         self._drain(self.clock())
 
+    def _unfinished(self, now: float) -> bool:
+        """A still picture is not read completely yet: the reader skipped a square that was
+        covered before, or has not measured the board's edges since the last change."""
+        if not getattr(self.recognizer, "tracks_view", False):
+            return False
+        if getattr(self.recognizer, "unchecked", False):
+            return True
+        return self._looked_at < self._last_change + LAST_LOOK <= now
+
     def _observe(self, now: float) -> None:
         if self.paused:
             self._set(Status.PAUSED, "Paused")
@@ -325,8 +336,9 @@ class LiveController:
             and self._guesses == self._stable_guesses
             and (snap.status != Status.READING or snap.detail == WAITING)
         )
-        if not changed and settled and not self._force:
+        if not changed and settled and not self._force and not self._unfinished(now):
             return
+        self._looked_at = now
         locates = getattr(self.recognizer, "locates", 0)
         aligned = getattr(self.recognizer, "is_aligned", None)
         if aligned is not None and not aligned(frame):
@@ -465,8 +477,8 @@ class LiveController:
         changed = self._watch_regions(frame).update(frame)
         if changed:
             self._last_change = now
-        if changed or self._force:
-            self._force = False
+        if changed or self._force or self._unfinished(now):
+            self._force, self._looked_at = False, now
             reading = self.recognizer.read(frame)
             self.last_reading = reading
             if not reading.visible:

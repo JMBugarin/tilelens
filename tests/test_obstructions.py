@@ -6,13 +6,19 @@ color, after which every letter of their text read as a tile.
 """
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
 import pytest
 
+from tilelens.capture.source import CallableSource
 from tilelens.rules.lexicon import Lexicon
 from tilelens.rules.profile import load_profile
+from tilelens.solver.movegen import MoveGenerator
+from tilelens.state.controller import LiveController
+from tilelens.state.worker import InlineSolver
+from tilelens.vision import autoread
 from tilelens.vision.autoread import EXTENT_EVERY, ObstructionMap, ViewReader
 from tilelens.vision.lexfix import valid_word_cells
 from tilelens.vision.recognizer import Calibration, tile_like
@@ -136,3 +142,54 @@ def test_only_tiles_inside_whole_words_are_learned_from(profile, board):
     letters = {reading.cells[r][c].letter for r, c in cells}
     assert len(cells) == 5 + 6 + 7 and letters >= set("FACIDENUROGH")
     assert valid_word_cells(reading, Lexicon.from_words(["ZZ"])) == set()
+
+
+@pytest.mark.parametrize("looks", [1, 6])
+def test_what_a_closed_window_hid_is_read_on_a_still_picture(profile, board, looks, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(
+        autoread, "time", SimpleNamespace(monotonic=lambda: clock[0], perf_counter=lambda: 0.0)
+    )
+    words = Lexicon.from_words(["AT", "TO", "ON"])
+    view = reader(profile)
+    shown = [board]
+    ctrl = LiveController(
+        CallableSource(lambda: shown[0]),
+        view,
+        InlineSolver(MoveGenerator(profile, words, use_cache=False)),
+        profile,
+        words.version,
+        clock=lambda: clock[0],
+        lexicon=words,
+    )
+
+    def tick(n):
+        for _ in range(n):
+            clock[0] += 0.1
+            ctrl.tick()
+
+    def hidden():
+        return {
+            (r, c)
+            for r, row in enumerate(ctrl.last_reading.cells)
+            for c, cell in enumerate(row)
+            if cell.state == "unseen"
+        }
+
+    # a new controller that never saw the window
+    tick(20)
+    want, board_then = hidden(), ctrl.snapshot.board
+    window = cover(board, 270, 140, 700, 480, ["MMMMMM", "WWWWWW", "MWMWMW"])
+    for i in range(looks):
+        shown[0] = window.copy()
+        shown[0][-4:, :40] = 40 * i  # something moves, so each of these looks is read
+        tick(1)
+    assert len(hidden()) > len(want) + 10
+    ctrl.memory.forget()
+    shown[0] = board
+    tick(40)
+    assert hidden() == want and ctrl.snapshot.board == board_then
+    reads, read = [], view.read
+    view.read = lambda frame: reads.append(1) or read(frame)
+    tick(20)
+    assert not reads
