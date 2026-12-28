@@ -358,7 +358,7 @@
       "id": "discord-board-turn4",
       "kind": "moves-on-real-board",
       "racks_are_synthetic": true,
-      "word_list": "/Users/josh/Library/Application Support/tilelens/words/enable1.txt",
+      "word_list": "~/Library/Application Support/tilelens/words/enable1.txt",
       "word_count": 172823,
       "racks": 40,
       "empty_results": 0,

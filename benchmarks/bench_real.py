@@ -235,7 +235,7 @@ def run_moves(case: dict, racks: int, seed: int) -> dict:
         "id": case["id"],
         "kind": "moves-on-real-board",
         "racks_are_synthetic": True,
-        "word_list": str(word_file()),
+        "word_list": str(word_file()).replace(str(Path.home()) + "/", "~/", 1),
         "word_count": len(lexicon.words),
         "racks": racks,
         "empty_results": empty,
