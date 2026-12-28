@@ -52,10 +52,10 @@ class Search:
         self.gen = MoveGenerator(PROFILE, LEX, use_cache=False)
         self.known = {}
 
-    def solve(self, board, rack, should_stop=None):
-        key = board, rack_to_str(rack)
+    def solve(self, board, rack, top_k=3, should_stop=None):
+        key = board, rack_to_str(rack), top_k
         if key not in self.known:
-            self.known[key] = self.gen.solve(board, rack)
+            self.known[key] = self.gen.solve(board, rack, top_k)
         return self.known[key]
 
 
@@ -63,22 +63,29 @@ SEARCH = Search()
 
 
 class SlowSolver(InlineSolver):
-    """Answers some looks later. A search that has started ends even if it is cancelled."""
+    """Answers some looks later: the first plays, and the longer list some looks after them. A
+    search that has started ends even if it is cancelled."""
 
     def __init__(self, delay):
         super().__init__(SEARCH)
         self.delay, self.running, self.left = delay, None, 0
+        self.first = False
 
     def poll(self):
         if self.running is None:
             self.running, self._pending, self.left = self._pending, None, self.delay
+            self.first = self.delay > 0
         if self.running is None or self.left > 0:
             self.left -= 1
             return []
-        waiting, self._pending, self.running = self._pending, self.running, None
-        out = super().poll()
+        waiting, self._pending = self._pending, self.running
+        (out,) = super().poll()
         self._pending = waiting
-        return out
+        if self.first and len(out.result.moves) > 3:
+            self.first, self.left = False, self.delay
+            return [replace(out, result=replace(out.result, moves=out.result.moves[:3], more=True))]
+        self.running = None
+        return [out]
 
 
 @dataclass(frozen=True)

@@ -3,12 +3,16 @@ from __future__ import annotations
 import contextlib
 import multiprocessing as mp
 import queue
+import sys
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 from tilelens.rules.board import Board, parse_rack
 from tilelens.solver.movegen import MoveGenerator, SearchResult
+
+FIRST = 3
+PLAYS = 30
 
 
 @dataclass
@@ -18,10 +22,16 @@ class SolveOutcome:
     error: str | None = None
 
 
-def _solve(gen: MoveGenerator, rows, rack, stamps, bounds, should_stop) -> SearchResult:
+def _solve(gen: MoveGenerator, rows, rack, stamps, bounds, should_stop, top_k) -> SearchResult:
     board = Board.from_rows(rows).with_stamps({(r, c): v for r, c, v in stamps})
     board = board.with_bounds(bounds)
-    return gen.solve(board, parse_rack(rack), should_stop=should_stop)
+    return gen.solve(board, parse_rack(rack), top_k, should_stop)
+
+
+def _extend(first: SearchResult, longer: SearchResult) -> SearchResult:
+    """The longer list, with the first plays in front also when its search was cut short."""
+    moves = first.moves + [m for m in longer.moves if m not in first.moves]
+    return replace(longer, moves=moves[:PLAYS], elapsed=first.elapsed)
 
 
 class InlineSolver:
@@ -48,7 +58,7 @@ class InlineSolver:
             return []
         pid, rows, rack, stamps, bounds = self._pending
         self._pending = None
-        return [SolveOutcome(pid, _solve(self.gen, rows, rack, stamps, bounds, None))]
+        return [SolveOutcome(pid, _solve(self.gen, rows, rack, stamps, bounds, None, PLAYS))]
 
     def close(self) -> None:
         pass
@@ -67,6 +77,8 @@ def _worker_main(profile_path, words_path, jobs, results, generation, time_limit
         return
     results.put(("ready", lexicon.version))
     parent = mp.parent_process()
+    # the queue sends from a thread, which must not wait for the longer search
+    sys.setswitchinterval(0.0001)
     while True:
         try:
             job = jobs.get(timeout=1.0)
@@ -86,7 +98,10 @@ def _worker_main(profile_path, words_path, jobs, results, generation, time_limit
             return generation.value != g or time.monotonic() > deadline
 
         try:
-            res = _solve(gen, rows, rack, stamps, bounds, stop)
+            res = _solve(gen, rows, rack, stamps, bounds, stop, FIRST)
+            if generation.value == g and res.complete and len(res.moves) == FIRST:
+                results.put(("first", g, pid, replace(res, more=True)))
+                res = _extend(res, _solve(gen, rows, rack, stamps, bounds, stop, PLAYS))
         except Exception as exc:
             results.put(("error", g, pid, str(exc)))
             continue
@@ -100,7 +115,8 @@ class ProcessSolver:
     """Runs searches in a separate process with one job running and at most one waiting.
 
     Submitting a new position cancels the running search and replaces whatever was waiting,
-    so only the newest position is ever worked on.
+    so only the newest position is ever worked on. The best plays are delivered first, then
+    a second search delivers the longer list.
     """
 
     def __init__(
@@ -175,9 +191,11 @@ class ProcessSolver:
                 self._pending = None
                 continue
             _, _g, pid = msg[:3]
-            if pid == self._running:
+            if pid == self._running and kind != "first":
                 self._running = None
-            if kind == "done":
+            if kind in ("first", "done"):
+                if out and out[-1].pid == pid and out[-1].result is not None:
+                    out.pop()
                 out.append(SolveOutcome(pid, msg[3]))
             elif kind == "error":
                 out.append(SolveOutcome(pid, None, msg[3]))

@@ -616,3 +616,57 @@ def test_the_app_keeps_running_when_its_windows_close(qapp):
     QTimer.singleShot(400, QApplication.quit)
     assert app_main.run(demo=True) == 0
     assert QApplication.quitOnLastWindowClosed() is False
+
+
+def test_the_arrows_preview_the_next_plays_and_leave_a_held_play(qapp, calibration, tmp_path):
+    session, game, frame, _ = make(qapp, calibration, tmp_path)
+    snap = until(qapp, session)
+    moves = snap.result.moves
+    assert len(moves) > 6
+    pager, cards = session.panel.pager, session.panel.cards
+    pager.next.click()
+    assert session.selected == 3 and session.controller.hold is None
+    scene = session.overlay_scene()
+    assert scene.move == moves[3] and (scene.rank, scene.total) == (4, len(moves))
+    assert cards[0].move_shown == moves[3] and cards[0].selected
+
+    cards[1].click()
+    assert session.controller.hold.index == 4 and pager.range.text() == "4 to 6"
+    pager.next.click()
+    session.refresh_panel()
+    assert session.controller.hold.index == session.selected == 4
+    assert session.overlay_scene().move == moves[4]
+    assert pager.range.text() != "4 to 6"
+    first = cards[0].index
+    cards[0].click()
+    assert session.controller.hold.index == session.selected == first
+    session.stop()
+
+
+def test_shortcuts_and_the_next_play_use_the_whole_list(qapp, calibration, tmp_path):
+    session, _, _, _ = make(qapp, calibration, tmp_path)
+    n = len(until(qapp, session).result.moves)
+    win = MainWindow(session)
+    for want in (1, 2, 3):
+        win.shortcuts["next_card"].activated.emit()
+        assert session.selected == want
+    assert session.panel.pager.range.text() == "4 to 6"
+    win.shortcuts["select_2"].activated.emit()
+    assert session.controller.hold.index == 1 and session.panel.pager.range.text() == "1 to 3"
+    session.select(n - 1)
+    win.shortcuts["next_card"].activated.emit()
+    assert session.selected == 0
+    win.close()
+    session.stop()
+
+
+def test_a_new_position_starts_on_the_first_page(qapp, calibration, tmp_path):
+    session, _, _, _ = make(qapp, calibration, tmp_path)
+    snap = until(qapp, session)
+    session.panel.pager.next.click()
+    fewer = replace(snap.result, moves=snap.result.moves[:5])
+    session.controller._publish(replace(snap, result=fewer))
+    assert session.selected == 3 and session.panel.pager.range.text() == "4 to 5"
+    session.controller._publish(replace(snap, pid="another"))
+    assert session.selected == 0 and session.panel.pager.range.text() == "1 to 3"
+    session.stop()
