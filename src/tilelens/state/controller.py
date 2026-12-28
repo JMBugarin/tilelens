@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import copy
 import time
 from collections import Counter, OrderedDict
 from collections.abc import Callable
@@ -147,7 +148,7 @@ class LiveController:
         self._last_change = clock()
         self._force = False
         self._confirmed_rack_size: int | None = None
-        self._submitted_at: float | None = None
+        self._searching: str | None = None  # the position the solver works on for us
         self._confirmed_at: float | None = None
         self.last_confirmed: tuple[Board, Counter, list[str]] | None = None
         self.last_grid = None
@@ -200,7 +201,7 @@ class LiveController:
             self.event("hold released: paused")
         self.hold = None
         self.paused = True
-        self.solver.cancel()
+        self._cancel_search()
         self._reset_stability()
         self._set(Status.PAUSED, "Paused")
 
@@ -227,6 +228,7 @@ class LiveController:
         self._count = 0
         self._stable_sig = None
         self._check_reading = None
+        self._searching = None
         if self._change:
             self._change.reset()
 
@@ -335,6 +337,7 @@ class LiveController:
         else:
             self._candidate_sig = sig
             self._count = 1
+            self._searching = None
         if sig == self._stable_sig and not self._force and self._snapshot.status != Status.READING:
             return
         if self._count >= self.stable_frames:
@@ -347,6 +350,8 @@ class LiveController:
             if detail == "Reading" and now - self._aligned_at < 1.0:
                 detail = "Aligning"
             self._set(Status.READING, detail)
+            if self._count == self.stable_frames - 1:
+                self._look_ahead(reading)
 
     def hold_move(self, index: int) -> bool:
         """Freeze the shown suggestion while the player places its tiles."""
@@ -363,7 +368,7 @@ class LiveController:
             self.event(f"hold started on card {index + 1}")
         else:
             self.hold.index = index
-        self.solver.cancel()
+        self._cancel_search()
         self._refining = None
         self._set(Status.READY, HELD, result=snap.result, published_at=snap.published_at,
                   solve_ms=snap.solve_ms, **self._keep(snap))  # fmt: skip
@@ -450,7 +455,7 @@ class LiveController:
             self.release_hold("rack refilled with new letters")
 
     def _not_visible(self, why: str) -> None:
-        self.solver.cancel()
+        self._cancel_search()
         self._reset_stability()
         self._set(Status.NOT_VISIBLE, why)
 
@@ -518,7 +523,7 @@ class LiveController:
     def _hard_check(self, reading: Reading) -> None:
         self._check_reading = reading
         self.notice, self.unsure = "", ()
-        self.solver.cancel()
+        self._cancel_search()
         self._set(Status.CHECK, self._check_detail(reading), reading=reading)
 
     def _soften(self, reading: Reading, frame) -> Counter | None:
@@ -654,7 +659,7 @@ class LiveController:
 
     def _wait_for_submit(self) -> None:
         """Tiles are being placed: keep the suggestion in view until they are submitted."""
-        self.solver.cancel()
+        self._cancel_search()
         self._refining = None
         if self._showing():
             snap = self._snapshot
@@ -772,11 +777,7 @@ class LiveController:
             empty = SearchResult([], True, 0, 0.0)
             self._set(Status.READY, "Rack is empty", result=empty, published_at=now, **base)
             return
-        self._submitted_at = now
-        self.searches_started += 1
-        self.solver.submit(
-            pid, board.to_rows(), rack_to_str(rack), board.stamp_list(), board.bounds
-        )
+        self._search(pid, board, rack)
         if self._showing() and self._refines(board, rack):
             snap = self._snapshot
             self._refining = (pid, base)
@@ -791,6 +792,40 @@ class LiveController:
             return
         self._refining = None
         self._set(Status.SOLVING, "Solving", **base)
+
+    def _search(self, pid: str, board: Board, rack: Counter) -> None:
+        if pid == self._searching:
+            return
+        self._searching = pid
+        self.searches_started += 1
+        self.solver.submit(
+            pid, board.to_rows(), rack_to_str(rack), board.stamp_list(), board.bounds
+        )
+
+    def _cancel_search(self) -> None:
+        self._searching = None
+        self.solver.cancel()
+
+    def _look_ahead(self, reading: Reading) -> None:
+        """Start the search one frame before the position is confirmed. Its result is shown only
+        if the last frame agrees; otherwise it is dropped like any other old result."""
+        rack = reading.rack_counter()
+        if not rack or reading.tentative_squares() or self._placing(reading, rack):
+            return
+        reading = copy.copy(reading)
+        reading.cells = [list(row) for row in reading.cells]
+        if self.soft:
+            drop_isolated(reading)
+        if self.lexicon is not None:
+            settle(reading, self.lexicon)
+        if not reading.confident:
+            return
+        board = reading.placed()
+        memory = BoardMemory() if self._tiles_removed(board) else copy.copy(self.memory)
+        board, _ = memory.update(board, rack)
+        pid = position_id(board, rack, self.profile, self.lexicon_version)
+        if pid not in self.cache:
+            self._search(pid, board, rack)
 
     def _refines(self, board: Board, rack: Counter) -> bool:
         """The new board only reveals squares the shown one did not know; same rack."""
@@ -813,6 +848,9 @@ class LiveController:
             self._set(Status.CHECK, f"Solver stopped: {fatal}", **self._keep(self._snapshot))
         for outcome in outcomes:
             res = outcome.result
+            ahead = outcome.pid == self._searching
+            if ahead:
+                self._searching = None
             if res is not None and res.complete:
                 self.cache[outcome.pid] = res
                 self.cache.move_to_end(outcome.pid)
@@ -833,7 +871,7 @@ class LiveController:
                     )
                     continue
             if snap.status != Status.SOLVING or outcome.pid != snap.pid:
-                self.stale_discarded += 1
+                self.stale_discarded += not ahead
                 continue
             if res is None:
                 self._set(Status.CHECK, f"Search failed: {outcome.error}", **self._keep(snap))

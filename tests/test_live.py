@@ -204,6 +204,50 @@ def test_opponent_animation_clears_immediately_and_searches_once(calibration):
     assert not h.violations
 
 
+def test_the_search_starts_one_frame_before_its_result_may_show(calibration):
+    h = Harness(calibration, solver_delay=2)
+    h.settle()
+    searches = h.ctrl.searches_started
+    for _ in h.game.opponent_move(frames=4):
+        pass
+    h.tick()
+    assert h.ctrl.searches_started == searches
+    h.tick()
+    assert h.ctrl.searches_started == searches + 1 and h.solver.submitted[-1] == h.truth_pid()
+    assert h.ctrl.snapshot.status == Status.READING and h.ctrl.snapshot.result is None
+    h.tick()
+    snap = h.ctrl.snapshot
+    assert snap.status == Status.READY and snap.pid == h.truth_pid()
+    assert h.ctrl.searches_started == searches + 1 and h.ctrl.stale_discarded == 0
+    assert not h.violations
+
+
+def test_a_search_started_early_is_never_shown_when_the_board_moves_on(calibration):
+    h = Harness(calibration, solver_delay=2)
+    h.settle()
+    for _ in h.game.opponent_move(frames=4):
+        pass
+    h.tick(2)
+    early = h.solver.submitted[-1]
+    for _ in h.game.opponent_move(frames=4):
+        pass
+    snap = h.settle()
+    assert snap.status == Status.READY and snap.pid == h.truth_pid() != early
+    assert early not in h.published
+    assert not h.violations
+
+
+def test_a_solver_replaced_during_an_early_search_does_not_stop_the_loop(calibration):
+    h = Harness(calibration, solver_delay=5)
+    h.tick(2)
+    assert h.solver.submitted == [h.truth_pid()]
+    h.ctrl.solver = DelayedSolver(h.game.gen, 2)
+    h.ctrl.cache.clear()
+    h.ctrl.rescan()
+    snap = h.settle()
+    assert snap.status == Status.READY and snap.pid == h.truth_pid()
+
+
 def test_drag_and_tentative_tiles_keep_the_suggestion_without_searching(calibration):
     h = Harness(calibration)
     shown = h.settle().pid

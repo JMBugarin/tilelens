@@ -61,7 +61,10 @@ Every start and release is written, with its reason, to `events.log` in the data
 3. **Read.** The recognizer reads the board and rack. If what it reads differs from the
    position currently shown, the preview is cleared on that same frame.
 4. **Stability.** The same reading must appear on three consecutive frames before anything is
-   decided, so animations, fades, drags and shuffles never start a search.
+   decided or shown. When the second one agrees and every tile is clear, the search starts
+   early, so its result is usually there when the third frame confirms the position. If the
+   third frame differs, that result is dropped. Fades, drags and shuffles seldom give two equal
+   frames of a new position, so they seldom start a search.
 5. **Decision.**
    - Tentative tiles (a learned tentative color, or an unknown tile color while the rack has
      shrunk) show "Waiting for board".
@@ -122,6 +125,8 @@ after every tick, and fails if a shown result's ID differs from the ID of what i
 
 - **Opponent move with a 4-frame fade:** the preview clears on the first changed frame, and
   exactly one search runs, for the final position.
+- **Early search:** the search starts on the second equal frame, nothing shows before the third,
+  and an early result is never shown after the board has moved on.
 - **Drag and tentative placement:** the suggestion stays in view with no search, then the
   new result shows after submit.
 - **Recall and rack shuffle:** the cached result returns, with no new search.
