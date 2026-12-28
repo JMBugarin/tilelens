@@ -1,5 +1,6 @@
 from collections import Counter
 
+import cv2
 import numpy as np
 import pytest
 
@@ -80,6 +81,44 @@ def stamped_tile(number: str, x: float, letter_ink=BLACK) -> np.ndarray:
 def test_a_number_that_touches_its_letter(number, base, x, letter_ink, want):
     img = stamped_tile(number, x, letter_ink)
     assert tile_value(img, (0, 0, 64, 64), MAX_STAMP, base) == want
+
+
+def worn_tile(number: str, digit: int, ink=GREEN, rows=slice(0, 64)) -> np.ndarray:
+    """A played tile on which one digit of the number has another ink in these rows."""
+    img = np.full((64, 64, 3), GREEN, np.uint8)
+    _text(img, "T", (33, 42), 25, UI_FONT, BLACK, 0.12)
+    for i, ch in enumerate(number):
+        x = 54 - 10 * (len(number) - 1 - i)
+        worn = img.copy()
+        _text(img, ch, (x, 13), 12, UI_FONT, GRAY, 0.12)
+        if i == digit:
+            _text(worn, ch, (x, 13), 12, UI_FONT, ink, 0.12)
+            img[rows] = worn[rows]
+    return img
+
+
+@pytest.mark.parametrize("inset", [0.06, 0.03])
+@pytest.mark.parametrize(
+    ("number", "base", "digit"), [("32", 1, 1), ("16", 2, 0), ("120", 5, 1), ("12", 2, 1)]
+)
+def test_no_digit_is_left_out(number, base, digit, inset):
+    def read(img):
+        return tile_value(img, (0, 0, 64, 64), MAX_STAMP, base, inset)
+
+    assert read(worn_tile(number, digit, GRAY)) == int(number)
+    broken = worn_tile(number, digit, rows=slice(12, 14))
+    assert read(broken) in (None, int(number))
+    faint = tuple(round(0.6 * a + 0.4 * b) for a, b in zip(GREEN, GRAY, strict=True))
+    assert read(worn_tile(number, digit, faint)) in (None, int(number))
+
+
+def test_a_narrow_digit_is_not_taken_for_a_one():
+    for digit in "23456789":
+        img = np.zeros((60, 60, 3), np.uint8)
+        _text(img, digit, (30, 30), 40, UI_FONT, WHITE, 0.12)
+        for width in range(24, 61, 4):
+            narrow = cv2.resize(img[..., 0], (width, 60), interpolation=cv2.INTER_AREA) > 127
+            assert values._digit_choices(narrow) != ["1"], (digit, width)
 
 
 def test_a_number_is_read_only_if_one_reading_fits(monkeypatch):

@@ -12,7 +12,12 @@ from tilelens.vision.cells import PATCH, crop, mask_to_vec, patch_features, to_l
 
 DIGIT_MIN = 0.80
 DIGIT_MARGIN = 0.06
+WEAK, WEAK_MARGIN = 0.85, 0.085
+ONE_MIN, ONE_MARGIN = 0.86, 0.165
 MIN_AREA = 6
+FAINT = 0.3  # a pixel with this share of the number's contrast can be part of a thin stroke
+FAINT_MIN = 8.0
+SPILL = 0.2  # share of a number's ink that can lie outside its digits
 SIDE = 96
 VOTES_NEEDED = 3
 VOTE_SHARE = 0.8
@@ -99,24 +104,67 @@ def _digits(inner: np.ndarray, ring: np.ndarray) -> list[tuple[int, int, int, in
         rows = slice(top, top + round(0.7 * tall))  # the letter starts right below the number
         return bool(own[rows, max(0, left - round(0.6 * tall)) : left].any())
 
-    if not cut_off(found):
-        return found
     letter = (dist > contrast + max(8.0, 0.2 * contrast)).astype(np.uint8)
-    rest = zone & (cv2.dilate(letter, np.ones((3, 3), np.uint8), iterations=2) == 0)
-    more = _shapes(rest, round(size * 0.36))
-    return more if len(more) > len(found) and not cut_off(more) else []
+    beside = cv2.dilate(letter, np.ones((3, 3), np.uint8), iterations=2) == 0
+    if cut_off(found):
+        more = _shapes(zone & beside, round(size * 0.36))
+        if len(more) <= len(found) or cut_off(more):
+            return []
+        found = more
+    along = (lab - ring[:3]) @ ((ink - ring[:3]) / contrast)
+    across = np.sqrt(np.maximum(dist * dist - along * along, 0))
+    amount = np.where(beside & (across < 0.5 * along), along, 0)
+    return found if _whole(found, amount, contrast, x1) else []
+
+
+def _whole(shapes, amount: np.ndarray, contrast: float, x1: int) -> bool:
+    """No more ink of the number is beside its digits. A thin stroke is fainter than the rest, so
+    a digit can lose a part, or fall apart and be left out."""
+    digits = np.zeros(amount.shape, np.uint8)
+    for x, y, w, h, mask in shapes:
+        digits[y : y + h, x : x + w] |= mask
+    top, bottom = min(s[1] for s in shapes), max(s[1] + s[3] for s in shapes)
+    tall = max(s[3] for s in shapes)
+    near = round(0.6 * tall)
+    left, right = max(0, shapes[0][0] - near), min(x1, shapes[-1][0] + shapes[-1][2] + near)
+    close = cv2.dilate(digits, np.ones((3, 3), np.uint8)) > 0
+    spill = np.where(~close & (amount > max(4.0, 0.15 * contrast)), amount, 0)
+    if spill[top:bottom, left:right].sum() > SPILL * amount[close].sum():
+        return False
+    rest = amount > max(FAINT_MIN, FAINT * contrast)
+    rest &= cv2.dilate(digits, np.ones((5, 5), np.uint8)) == 0
+    rest[:, x1:] = False
+    n, labels, stats, _ = cv2.connectedComponentsWithStats(rest.astype(np.uint8), connectivity=8)
+    for i in range(1, n):
+        x, y, w, h, _ = (int(v) for v in stats[i])
+        edge = x + w >= x1 and (w <= 4 or h > 1.3 * tall)
+        if edge or y + h == rest.shape[0]:
+            continue  # the edge of the tile, or the letter
+        if int((labels[top:bottom, left:right] == i).sum()) >= MIN_AREA:
+            return False
+    return True
 
 
 def _digit_choices(mask: np.ndarray) -> list[str]:
-    """The digits a shape could be: the best match and those too close to it to tell apart."""
+    """The digits a shape could be: the best match and those too close to it to tell apart.
+
+    A weak match must lead by more. So must a 1, because a narrow 3, 4 or 8 can look most like one.
+    """
     chars, vecs = digit_priors()
     vec = mask_to_vec(mask)
     if vec is None or not chars:
         return []
     best = (vecs @ vec).max(axis=0)
-    if best.max() < DIGIT_MIN:
+    second, top = np.sort(best)[-2:]
+    if top < DIGIT_MIN:
         return []
-    return [c for c, score in zip(chars, best, strict=True) if score >= best.max() - DIGIT_MARGIN]
+    margin = DIGIT_MARGIN if top >= WEAK else WEAK_MARGIN
+    if chars[int(best.argmax())] == "1":
+        if top < ONE_MIN and top - second < ONE_MARGIN:
+            return []
+        margin = ONE_MARGIN
+    margins = [max(margin, WEAK_MARGIN) if c == "1" else margin for c in chars]
+    return [c for c, s, m in zip(chars, best, margins, strict=True) if s >= top - m]
 
 
 def tile_value(
