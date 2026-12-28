@@ -517,6 +517,17 @@ def test_a_question_follows_its_rack_tile():
     assert ctrl.snapshot.unsure[0][:2] == ("rack", 0) and "tile 1" in ctrl.snapshot.notice
 
 
+@pytest.mark.parametrize("leave", ["rescan", "release_hold", "pause"])
+def test_a_question_goes_at_once_when_its_position_is_left(leave):
+    rec, ctrl, tick = make("CATSO")
+    rec.current = reading("CATSO", uncertain_rack=(4,))
+    tick(10)
+    assert ctrl.snapshot.unsure and ctrl.hold_move(0)
+    getattr(ctrl, leave)()
+    assert not ctrl.snapshot.unsure and not ctrl.snapshot.notice
+    assert not ctrl.confirm_tile("rack", 4, "O")
+
+
 def test_a_guessed_letter_is_looked_at_again():
     rec, ctrl, tick = make("CATSO")
 

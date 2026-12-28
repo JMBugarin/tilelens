@@ -242,7 +242,6 @@ class LiveController:
         self.paused = True
         self._cancel_search()
         self._reset_stability()
-        self._drop_question()
         self._set(Status.PAUSED, "Paused")
 
     def resume(self) -> None:
@@ -264,6 +263,7 @@ class LiveController:
         self.rescan()
 
     def _reset_stability(self) -> None:
+        self._drop_question()
         self._candidate_sig = None
         self._count = 0
         self._stable_sig = None
@@ -548,7 +548,6 @@ class LiveController:
     def _not_visible(self, why: str) -> None:
         self._cancel_search()
         self._reset_stability()
-        self._drop_question()
         self._set(Status.NOT_VISIBLE, why)
 
     def _on_stable(self, reading: Reading, frame, sig, now) -> None:
@@ -708,8 +707,6 @@ class LiveController:
             tile = (answer.upper(), answer.islower())
             self.recognizer.learn_from_corrections(frame, reading, {where: tile})
             self.memory.remember(*where, tile, reading.grid.pitch_x)
-        # The rescan publishes Reading immediately. Do not ask about the same tile twice.
-        self._drop_question()
         still = self.hold is None and self._candidate_sig == self._stable_sig is not None
         self.rescan()
         self._answered = still
