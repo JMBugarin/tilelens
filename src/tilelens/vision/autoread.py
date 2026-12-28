@@ -80,6 +80,7 @@ LETTER_CONTRAST = 45.0
 MIN_STAMP_PITCH = 44.0  # full-resolution pixels per square
 MIN_DIGIT_PX = 8.0
 STAR_FRACTION = 0.015
+STAR_EDGE = 0.15  # violet along this much of one side of a square is a panel, not the star
 EXTENT_EVERY = 0.7  # seconds between measurements of the board's edges
 LIGHT_INK = 60.0
 STAMP_LETTER_MIN = 0.9  # only a tile whose letter is certain is stamped
@@ -364,12 +365,16 @@ def calibrate_auto(frame: np.ndarray, profile: Profile, rack: str) -> Calibratio
 
 
 def has_star(crop_: np.ndarray) -> bool:
-    """Violet pixels in the middle of a square: the star drawn on the start square."""
+    """Violet pixels in the middle of a square: the star drawn on the start square. A violet
+    panel over a part of the square comes in from a side."""
     hsv = cv2.cvtColor(crop_, cv2.COLOR_BGR2HSV)
     h, w = hsv.shape[:2]
-    mid = hsv[h // 8 : h - h // 8, w // 8 : w - w // 8].reshape(-1, 3)
-    violet = (mid[:, 0] >= 118) & (mid[:, 0] <= 158) & (mid[:, 1] >= 70) & (mid[:, 2] >= 90)
-    return float(violet.mean()) >= STAR_FRACTION
+    violet = cv2.inRange(hsv, (118, 70, 90), (158, 255, 255)) > 0
+    if violet[h // 8 : h - h // 8, w // 8 : w - w // 8].mean() < STAR_FRACTION:
+        return False
+    a, b = max(1, h // 24), max(1, w // 24)
+    sides = violet[:a], violet[-a:], violet[:, :b], violet[:, -b:]
+    return max(side.mean() for side in sides) < STAR_EDGE
 
 
 def _corner_covered(crop_: np.ndarray, feat: np.ndarray, lab: np.ndarray | None = None) -> bool:

@@ -123,6 +123,44 @@ def test_tiles_seen_elsewhere_while_the_star_shows_are_not_played_tiles(start_se
     assert not reading.placed().tiles() and reading.tentative_squares()
 
 
+@pytest.mark.parametrize("color", [VIOLET, (150, 70, 120)])
+def test_a_purple_popup_over_the_start_square_does_not_empty_the_board(start_setup, color):
+    profile, scene, _ = start_setup
+    ctrl, source, solver, played = make_with_clock(start_setup)
+    r, c = profile.start_squares[0]
+    played.tiles[(r, c)] = ("A", False, "committed")
+    img, labels = render_view(played, ViewSpec(zoom=0.75))
+    view = labels["view"]
+    x, y = (round(view[k] + v * view["pitch"]) for k, v in (("x0", c - 0.4), ("y0", r - 2.0)))
+    side = round(view["pitch"] * 2.25)
+    cv2.rectangle(img, (x, y), (x + side, y + side), color, -1)
+    source.frame = img
+    for _ in range(12):
+        ctrl.tick_time[0] += 0.1
+        ctrl.tick()
+    reading, board = ctrl.last_reading, ctrl.snapshot.board
+    assert not reading.star_seen and not reading.tentative_squares()
+    assert board is not None and board.is_unknown(r, c) and len(board.tiles()) > 3
+
+
+def test_violet_that_comes_in_from_a_side_is_not_the_star():
+    beige = np.full((48, 48, 3), (200, 225, 250), np.uint8)
+    labels = {"view": {"x0": 0, "y0": 0, "pitch": 48}}
+    assert all(has_star(with_star(beige, labels, (0, 0), width)) for width in SPIN)
+    for near in (10, 14, 24, 34):
+        for rows, cols in [
+            (slice(0, near), slice(None)),
+            (slice(48 - near, 48), slice(None)),
+            (slice(None), slice(0, near)),
+            (slice(None), slice(48 - near, 48)),
+            (slice(0, near), slice(0, near)),
+            (slice(48 - near, 48), slice(48 - near, 48)),
+        ]:
+            covered = beige.copy()
+            covered[rows, cols] = VIOLET
+            assert not has_star(covered)
+
+
 def test_the_star_is_found_by_its_violet():
     beige = np.full((48, 48, 3), (200, 225, 250), np.uint8)
     assert not has_star(beige)
