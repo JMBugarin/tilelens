@@ -287,6 +287,7 @@ class Game:
         self.ids = 0
         self.epoch = 0  # counts the times that tiles left the board
         self.old = {}  # square: tile and number, of the tiles that the loop read clearly
+        self.lately = set()  # those that it read since a tile was last seen to go
         self.printed = {}  # square: tile, of the numbers that were close enough to read
         self.answered = {}  # tile id: epoch in which the player named it
         self.numbers = {}  # tile id and number: epoch in which the loop saw it
@@ -412,6 +413,7 @@ class Game:
             now = {sq: t.id for sq, t, _ in view.tiles}
             self.old = {sq: x for sq, x in self.old.items() if x[0].id == now.get(sq)}
             self.numbers = {}
+            self.lately = set()
         if self.confirmed is None:
             return
         board, rack, _ = self.confirmed
@@ -430,7 +432,10 @@ class Game:
         there = {sq for sq, *_ in view.tiles} | set(view.over)
         for sq, t in clear.items():
             if read.get(sq) == face(t):
-                self.old[sq] = t, self.old.get(sq, (t, None))[1] if view.far else t.value
+                # a number can also be known from a near look that was not confirmed
+                known = not view.far or board.stamp(*sq) == t.value
+                self.old[sq] = t, t.value if known else self.old.get(sq, (t, None))[1]
+                self.lately.add(sq)
                 if not view.far:
                     self.numbers[t.id, t.value] = self.epoch
             elif not view.clear(sq, t):
@@ -602,6 +607,7 @@ class Game:
             self.answered[tile.id] = self.epoch
             if kind == "cell":
                 self.old[where] = tile, None
+                self.lately.add(where)
         self.show()
 
     def blur(self):
@@ -693,13 +699,15 @@ class Game:
             return [*self.faults, "a hold ended"]
         if got == want or self.waits(view, got) or self.holds(view, got):
             return self.faults
+        if got == self.fresh_look(view, lately=True):
+            return self.faults  # the loop forgets the tiles when a play is taken back
         if got == self.fresh_look(view, known=False):
             self.lost += 1
             return self.faults
         wrong = [f"{k}: shows {got[k]!r}, not {want[k]!r}" for k in got if got[k] != want[k]]
         return self.faults + wrong
 
-    def fresh_look(self, view, known=True):
+    def fresh_look(self, view, known=True, lately=False):
         """What a new controller shows for this view, with what the loop may know: the player's
         answers, and the tiles and numbers from other views of this board. An unclear tile that
         can be the known one can be taken for it, also if that one is another game's, as long as
@@ -708,6 +716,7 @@ class Game:
         board = snap.board or Board.empty_like(PROFILE)
         asks = {where for kind, where, *_ in snap.unsure if kind == "cell"}
         old = self.old if known and not self.other_board(view) else {}
+        old = {sq: x for sq, x in old.items() if sq in self.lately or not lately}
         tiles, numbers = [], {}
         for sq, tile, submitted in view.tiles:
             was, number = old.get(sq, (None, None))
