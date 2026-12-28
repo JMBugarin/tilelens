@@ -524,8 +524,12 @@ def test_real_windows_stay_blurred_excluded_and_on_every_space():
         out.append(good(session.panel))
         session.panel.set_compact(False); pump()
         out.append(good(session.panel))
-        session.panel._open_menu(); pump()
-        out.append(good(session.panel.menu))
+        # the menu closes when another program takes the focus
+        for _ in range(10):
+            session.panel._open_menu(); pump()
+            if session.panel.menu.isVisible():
+                break
+        out.append(session.panel.menu.isVisible() and good(session.panel.menu))
         session.panel.menu.hide()
         session.toast("Saved")
         pump(20)
