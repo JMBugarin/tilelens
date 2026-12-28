@@ -167,6 +167,7 @@ class LiveController:
         self.stale_discarded = 0
         self.searches_started = 0
         self._change: ChangeDetector | None = None
+        self._watched: tuple[int, int] | None = None  # frame size of the change detector
         self._snapshot = Snapshot(Status.READING, "Starting")
         self._candidate_sig = None
         self._candidate_since = 0.0
@@ -279,9 +280,10 @@ class LiveController:
         self._answered = False
 
     def _watch_regions(self, frame) -> ChangeDetector:
-        if self._change is None:
+        h, w = frame.shape[:2]
+        if self._change is None or self._watched != (w, h):
+            self._watched = (w, h)
             cal = self.recognizer.cal
-            h, w = frame.shape[:2]
             if getattr(self.recognizer, "tracks_view", False):
                 # the board moves with zoom and pan, so any pixel may matter
                 self._change = ChangeDetector([(0, 0, w, h)])

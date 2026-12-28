@@ -3,6 +3,7 @@ import os
 import random
 import time
 
+import cv2
 import numpy as np
 import pytest
 
@@ -562,6 +563,27 @@ def test_change_detector_adds_up_a_slow_fade():
         frame[8:16, 8:16] = level
         seen += det.update(frame.copy())
     assert seen >= 4 and not det.update(frame)
+
+
+def test_a_move_is_seen_after_the_frame_got_another_size(calibration):
+    """The player selects a larger region, or the display gets another resolution."""
+    h = Harness(calibration, seed=1)
+    scale = [0.6]
+
+    def grab():
+        frame = h.game.frame()
+        size = [round(n * scale[0]) for n in frame.shape[1::-1]]
+        return cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+
+    h.ctrl.source = CallableSource(grab)
+    assert h.settle().status == Status.READY
+    scale[0] = 1.0
+    h.tick(8)
+    for _ in range(4):
+        h.run(h.game.opponent_move(frames=4), settle=8)
+        snap = h.settle()
+        assert snap.status == Status.READY and snap.pid == h.truth_pid()
+    assert not h.violations
 
 
 @pytest.mark.parametrize("frames", [8, 20])

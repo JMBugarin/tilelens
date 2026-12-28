@@ -125,6 +125,21 @@ def test_unsure_rack_tile_does_not_stop_suggestions():
     assert not ctrl.confirm_tile("rack", 4, "O")
 
 
+@pytest.mark.parametrize("size", [(200, 100), (100, 200), (40, 60)])
+def test_every_part_of_a_frame_of_another_size_is_watched(size):
+    rec, ctrl, tick = make("CATSO")
+    frame = [np.zeros((100, 100, 3), np.uint8)]
+    ctrl.source = CallableSource(lambda: frame[0])
+    tick(8)
+    frame[0] = np.zeros((*size, 3), np.uint8)
+    tick(30)
+    rec.current = reading("CATSO", {(6, 6): "A", (6, 7): "T"})
+    frame[0] = frame[0].copy()
+    frame[0][-20:, -20:] = 255
+    tick(8)
+    assert ctrl.snapshot.status == Status.READY and ctrl.snapshot.board.get(6, 7)
+
+
 @pytest.mark.parametrize("frames, asks", [(2, False), (3, False), (8, False), (12, True)])
 def test_the_plays_stay_while_a_known_rack_tile_is_unclear_for_a_moment(frames, asks):
     rec, ctrl, tick = make("CATSO")
