@@ -1,4 +1,5 @@
 from collections import Counter
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
@@ -15,6 +16,8 @@ from tilelens.rules.profile import (
 from tilelens.state.position import position_id
 from tilelens.synth.render import UI_FONT, _text
 from tilelens.vision import values
+from tilelens.vision.autoread import ViewReader
+from tilelens.vision.recognizer import RackRead
 from tilelens.vision.values import MAX_STAMP, ValueVotes, tile_value
 
 GREEN, GRAY, BLACK, WHITE = (134, 223, 150), (112, 112, 112), (0, 0, 0), (255, 255, 255)
@@ -163,10 +166,59 @@ def test_how_sure_a_digit_must_be(scores, choices, monkeypatch):
     assert "".join(values._digit_choices(np.zeros((9, 9), bool))) == choices
 
 
-def test_a_number_is_read_only_if_one_reading_fits(monkeypatch):
+@pytest.mark.parametrize(
+    ("digits", "base", "limit", "want"),
+    [
+        (["35"], 5, 999, 5),
+        (["36"], 3, 999, None),
+        (["35"], None, 20, None),
+        (["1", "08"], None, 20, None),
+        (["13", "0"], None, 20, 10),  # no letter is worth 30
+        (["0", "5"], None, 20, None),  # no number starts with a 0
+        (["03"], None, 20, 3),
+        (["8", ""], None, 20, None),
+    ],
+)
+def test_a_number_is_read_only_if_one_reading_fits(digits, base, limit, want, monkeypatch):
     monkeypatch.setattr(values, "_digit_choices", list)
-    assert values._reachable_reading(["35"], 5, 999) == 5
-    assert values._reachable_reading(["36"], 3, 999) is None
+    assert values._only_reading(digits, base, limit) == want
+
+
+def rack_tile(number: str, width: float, size: int) -> np.ndarray:
+    """A tile with a number that is narrower than the digits of the stock fonts."""
+    img, drawn = np.full((64, 64, 3), GREEN, np.uint8), np.zeros((60, 100, 3), np.uint8)
+    _text(img, "T", (30, 38), 25, UI_FONT, BLACK, 0.12)
+    _text(drawn, number, (50, 30), 40, UI_FONT, WHITE, 0.12)
+    ys, xs = np.nonzero(drawn[..., 0] > 127)
+    ink = drawn[ys.min() : ys.max() + 1, xs.min() : xs.max() + 1]
+    w = round(ink.shape[1] * 16 / ink.shape[0] * width)
+    amount = cv2.resize(ink, (w, 16), interpolation=cv2.INTER_AREA) / 255
+    corner = img[6:22, 60 - w : 60]
+    corner[:] = corner * (1 - amount) + np.array(GRAY) * amount
+    return cv2.resize(img, (size, size), interpolation=cv2.INTER_AREA)
+
+
+@pytest.mark.parametrize(
+    ("number", "width", "size", "want"),
+    [
+        ("5", 1.0, 64, 5),
+        ("4", 0.7, 64, 4),
+        ("4", 1.0, 34, 4),
+        ("4", 1.0, 30, None),  # digits that are a few pixels tall
+        ("3", 0.8, 64, None),  # like a 7
+        ("3", 0.5, 64, None),  # like a 1
+        ("8", 0.5, 64, None),
+        ("10", 0.5, 64, None),  # like 11
+    ],
+)
+def test_a_letter_takes_its_value_from_the_rack_only_if_the_number_is_certain(
+    number, width, size, want
+):
+    img, votes = rack_tile(number, width, size), ValueVotes()
+    rack = SimpleNamespace(rack=[RackRead("T", False, rect=(0, 0, size, size))])
+    for _ in range(values.VOTES_NEEDED):  # one still picture is enough
+        ViewReader._vote_values(SimpleNamespace(values=votes), img, rack, None)
+    assert votes.trusted() == ({} if want is None else {"T": want})
 
 
 def test_a_shape_that_is_no_digit_is_not_read():

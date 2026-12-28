@@ -44,7 +44,7 @@ from tilelens.vision.recognizer import (
     Calibration,
     stock_letter,
 )
-from tilelens.vision.values import tile_value
+from tilelens.vision.values import MAX_VALUE, sure_value
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / "benchmarks" / "real" / "cases.json"
@@ -276,10 +276,11 @@ def run_rack(case: dict, scales: list[float]) -> dict:
             letter, clear = stock_letter(glyph.vec, string.ascii_uppercase)
             letters.append(letter)
             sure += clear
-            values.append(tile_value(img, b.rect))
+            values.append(sure_value(img, b.rect, MAX_VALUE))
         ms = (time.perf_counter() - t0) * 1000
         truth = case["letters"]
         got = "".join(letters)
+        read = [(a, b) for a, b in zip(values, case["values"], strict=False) if a is not None]
         out.append(
             {
                 "scale": scale,
@@ -287,9 +288,8 @@ def run_rack(case: dict, scales: list[float]) -> dict:
                 "tiles_labelled": len(truth),
                 "letters_correct": sum(1 for a, b in zip(got, truth, strict=False) if a == b),
                 "letters_named_with_confidence": sure,
-                "values_correct": sum(
-                    1 for a, b in zip(values, case["values"], strict=False) if a == b
-                ),
+                "values_correct": sum(a == b for a, b in read),
+                "values_wrong": sum(a != b for a, b in read),
                 "read_ms": round(ms, 1),
                 "derived_from_real_frame": scale != 1.0,
             }

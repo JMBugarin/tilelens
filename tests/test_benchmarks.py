@@ -91,3 +91,15 @@ def test_more_calibration_screens_leave_fewer_letters_unseen(boards):
         assert seen["wrong_without_a_question"] == 0
         assert seen["asked_about"] <= seen["tiles"] <= n["rack_tiles"]
     assert more["rack_flagged_pct"] < few["rack_flagged_pct"]
+
+
+@pytest.mark.parametrize("scale", [1.0, 0.5])
+def test_the_replay_counts_the_rack_numbers_that_the_app_accepts(replay, monkeypatch, scale):
+    racks = [c for c in json.loads(replay.CASES.read_text())["cases"] if c["kind"] == "rack"]
+    for case in racks:
+        (n,) = replay.run_rack(case, [scale])["results"]
+        assert n["letters_correct"] == n["tiles_found"] == n["tiles_labelled"]
+        assert 0 < n["values_correct"] <= n["tiles_found"] and n["values_wrong"] == 0
+    monkeypatch.setattr(replay, "sure_value", lambda img, rect, limit: 99)
+    (n,) = replay.run_rack(racks[0], [scale])["results"]
+    assert n["values_correct"] == 0 and n["values_wrong"] == n["tiles_found"]

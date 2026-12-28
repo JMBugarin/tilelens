@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections import Counter
+from itertools import product
 from pathlib import Path
 
 import cv2
@@ -19,6 +20,7 @@ FAINT = 0.3  # a pixel with this share of the number's contrast can be part of a
 FAINT_MIN = 8.0
 SPILL = 0.2  # share of a number's ink that can lie outside its digits
 SIDE = 96
+MIN_DIGIT_PX = 8.0
 VOTES_NEEDED = 3
 VOTE_SHARE = 0.8
 MAX_VALUE = 20
@@ -39,18 +41,6 @@ def digit_priors() -> tuple[list[str], np.ndarray]:
         except (OSError, ValueError, KeyError):
             _DIGITS = ([], np.zeros((0, 0, 0), np.float32))
     return _DIGITS
-
-
-def _digit(mask: np.ndarray) -> str | None:
-    chars, vecs = digit_priors()
-    vec = mask_to_vec(mask)
-    if vec is None or not chars:
-        return None
-    best = (vecs @ vec).max(axis=0)
-    order = np.argsort(-best)
-    if best[order[0]] < DIGIT_MIN or best[order[0]] - best[order[1]] < DIGIT_MARGIN:
-        return None
-    return chars[int(order[0])]
 
 
 def _shapes(zone: np.ndarray, x0: int) -> list[tuple[int, int, int, int, np.ndarray]]:
@@ -179,8 +169,8 @@ def tile_value(
 ) -> int | None:
     """The number printed on the tile at rect (full-resolution pixels), or None.
 
-    With base (the letter's own value) a stamped number is accepted when just one close reading
-    of its digits is the base times premiums, which settles 3 against 5 on a thick font.
+    It is accepted when just one close reading of its digits is possible. With base (the letter's
+    own value) it must be the base times premiums, which settles 3 against 5 on a thick font.
     """
     x, y, w, h = rect
     if w < 24 or h < 24:
@@ -208,24 +198,24 @@ def tile_value(
         _, _, cw, ch, mask = found[0]
         if cw > 1.15 * ch:  # two touching digits
             masks = [mask[:, : cw // 2], mask[:, cw // 2 :]]
-    if base:
-        return _reachable_reading(masks, base, limit)
-    text = ""
-    for m in masks:
-        d = _digit(m)
-        if d is None:
-            return None
-        text += d
-    value = int(text)
-    return value if 0 < value <= limit else None
+    return _only_reading(masks, base, limit)
 
 
-def _reachable_reading(masks, base: int, limit: int) -> int | None:
-    from itertools import product
-
-    readings = {int("".join(digits)) for digits in product(*map(_digit_choices, masks))}
-    fits = [v for v in readings if 0 < v <= limit and reachable(v, base)]
+def _only_reading(masks, base: int | None, limit: int) -> int | None:
+    readings = {int("".join(d)) for d in product(*map(_digit_choices, masks)) if d[0] != "0"}
+    fits = [v for v in readings if v <= limit and (not base or reachable(v, base))]
     return fits[0] if len(fits) == 1 else None
+
+
+def sure_value(
+    img: np.ndarray, rect: tuple[int, int, int, int], limit: int, base: int | None = None
+) -> int | None:
+    """The number on a tile if two slightly different crops agree on it and its digits are big
+    enough to tell apart. A number must pass this before it changes a score."""
+    value = tile_value(img, rect, limit, base, 0.06, MIN_DIGIT_PX)
+    if value is None or value != tile_value(img, rect, limit, base, 0.03, MIN_DIGIT_PX):
+        return None
+    return value
 
 
 class ValueVotes:

@@ -57,7 +57,7 @@ from tilelens.vision.recognizer import (
     stock_letter,
     tile_like,
 )
-from tilelens.vision.values import MAX_STAMP, ValueVotes, reachable, tile_value
+from tilelens.vision.values import MAX_STAMP, MAX_VALUE, ValueVotes, reachable, sure_value
 
 RING_OK = 16.0
 PANEL_COLOR = 4.0  # an empty square that is further from its color may be a panel
@@ -81,7 +81,6 @@ LABEL_MATCH = 0.85
 LABEL_CONTRAST = 35.0
 LETTER_CONTRAST = 45.0
 MIN_STAMP_PITCH = 44.0  # full-resolution pixels per square
-MIN_DIGIT_PX = 8.0
 STAR_FRACTION = 0.015
 STAR_EDGE = 0.15  # violet along this much of one side of a square is a panel, not the star
 EXTENT_EVERY = 0.7  # seconds between measurements of the board's edges
@@ -827,12 +826,7 @@ class ViewReader:
         # a number only a few pixels tall is not worth reading; use what was seen before
         value, tile = None, (r, c, letter)
         if grid.pitch_x >= MIN_STAMP_PITCH:
-            rect = grid.cell_rect(r, c)
-            # two readings from slightly different crops must agree, and the digits must be
-            # big enough to tell apart; a number that cannot be read counts at the letter's value
-            a = tile_value(img, rect, MAX_STAMP, base, 0.06, MIN_DIGIT_PX)
-            b = tile_value(img, rect, MAX_STAMP, base, 0.03, MIN_DIGIT_PX)
-            value = a if a == b else None
+            value = sure_value(img, grid.cell_rect(r, c), MAX_STAMP, base)
         if value is None:
             return self.stamp_memory.get(tile)
         if self.stamp_memory.get(tile) != value:
@@ -860,7 +854,7 @@ class ViewReader:
             letter = tile.letter
             if tile.uncertain or tile.blank or not letter or letter in trusted:
                 continue
-            value = tile_value(img, tile.rect)
+            value = sure_value(img, tile.rect, MAX_VALUE)
             if value is not None:
                 self.values.add(letter, value)
 
