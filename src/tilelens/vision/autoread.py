@@ -244,7 +244,11 @@ def _in_column(b: Blob, grid: Grid) -> bool:
 def _on_board_square(b: Blob, view: BoardView | None, expected, tile_lab) -> bool:
     """A board square that happens to share the rack tile color, seen through the rack zone."""
     square = None if expected is None else _square_under(b, view)
-    return square is not None and float(np.linalg.norm(expected[square] - tile_lab[:3])) < 25
+    if square is None:
+        return False
+    color, tile = expected[square], tile_lab[:3]
+    own = np.linalg.norm(b.ring[:3] - color) < np.linalg.norm(b.ring[:3] - tile)
+    return bool(own and np.linalg.norm(color - tile) < 25)
 
 
 def find_rack(
