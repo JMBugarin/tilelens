@@ -33,7 +33,7 @@
     can still read it as a normal tile without a warning. Calibrate that game again. Letter
     League uses the automatic calibration and does not need this.
   - On [synthetic zoomed views](../benchmarks/results/vision.json) with panels over the board, the
-    reader for automatic calibrations doubted 21 of 276 blanks. The panel asked about 15 of them,
+    reader for automatic calibrations doubted 20 of 275 blanks. The panel asked about 15 of them,
     and the word list settled the others. No blank was shown as a normal tile.
 - **Tile values.** Rack tiles show a letter's own value, which TileLens learns if it can read the
   number without a doubt. Until then it uses the value in the profile. Played tiles show
