@@ -187,6 +187,17 @@ def test_no_rack_tile_that_is_covered_in_part_is_left_out_without_a_word(side):
             assert len(reading.rack) + reading.rack_covered == 7, (slot, share, rack_of(reading))
 
 
+def test_a_cover_that_moves_a_little_does_not_stop_the_plays():
+    """The smaller cover leaves enough of the N to see that something lies over it, and the larger
+    one does not. The rack is AJAIKW both times."""
+    clean = gameui.screen(bag_at=None)
+    tile = new_reader().read(clean).rack[1].rect
+    looks = [covered(clean, tile, "right", share) for share in (0.18, 0.21)]
+    assert {rack_of(new_reader().read(look)) for look in looks} == {"AJAIKW"}
+    _, loop = watch(new_reader(), looks * 10)
+    assert loop.searches_started and "covered" in loop.snapshot.notice
+
+
 @pytest.mark.parametrize("look", LOOKS)
 @pytest.mark.parametrize("view", VIEWS, ids=lambda v: f"zoom {v[0]}")
 def test_the_bag_over_the_board_is_no_tile(view, look):
