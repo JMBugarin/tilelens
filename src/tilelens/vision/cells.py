@@ -18,6 +18,7 @@ FLAT = 4  # a surface of one color has channels that differ by at most this much
 ACROSS = 0.15  # of a side of a square; a tile that nothing covers has less than 0.06
 A_LITTLE = 0.08  # enough to explain why a letter is unclear
 TOUCHING = 0.7  # of the side between two tiles that touch
+WHOLE = 0.95  # of its box; a corner that something hides takes more than the round corners do
 SOLID = 0.82  # a tile fills this much of its box, a small one too; a circle less than 0.8
 
 
@@ -128,6 +129,38 @@ def lies_across(
         if near.mean() > 0.5:
             return None
     return found, inside
+
+
+def reach_of(size: int) -> int:
+    return round(0.3 * size)
+
+
+def is_whole(img: np.ndarray, rect: tuple[int, int, int, int]) -> bool:
+    """A tile lies on this square, and nothing hides a part of it: its color ends on all sides, and
+    no corner is missing. The square can be found a little beside the tile."""
+    x, y, w, h = rect
+    mx, my, a, b = reach_of(w), reach_of(h), w // 5, h // 5
+    lab = to_lab(crop(img, (x - mx, y - my, w + 2 * mx, h + 2 * my)))
+    inner = slice(my + b, my + h - b), slice(mx + a, mx + w - a)
+    dist = lab_distance(lab, median_over(lab[inner].reshape(-1, 3)))
+    H, W = dist.shape
+    for limit in (8.0, 5.0, 3.0):  # the border of the board can have nearly the tile's color
+        near = (dist < limit).astype(np.uint8)
+        _, labels, stats, _ = cv2.connectedComponentsWithStats(near, connectivity=4)
+        inside = np.bincount(labels[inner][near[inner] > 0], minlength=1)
+        left, top, width, height, _ = stats[inside.argmax()]
+        if not (left and top and left + width < W and top + height < H):
+            continue
+        beside = abs(left + width / 2 - W / 2) / w, abs(top + height / 2 - H / 2) / h
+        if (
+            min(width / w, height / h) >= 0.8
+            and abs(width - height) <= max(1, 0.05 * w)
+            and max(beside) < 0.22
+        ):
+            box = labels[top : top + height, left : left + width] == inside.argmax()
+            if fill_of(box.astype(np.uint8)) >= WHOLE:
+                return True
+    return False
 
 
 def _outlines(img: np.ndarray, rect, m: int, color: np.ndarray) -> bool:
