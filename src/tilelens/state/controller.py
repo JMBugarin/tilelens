@@ -246,6 +246,7 @@ class LiveController:
         self._bounds_logged = None
         self._soft_sig = None
         self._soft_since = 0.0
+        self._confirmed_sig = None  # of the look that the confirmed position comes from
         self._assumed: tuple[str, float] | None = None
         self._guessing = False  # the note is about a letter that the word list settles now
         self._guessed: set[tuple[int, int]] = set()
@@ -451,6 +452,8 @@ class LiveController:
             self._candidate_since = now
             self._count = 1
             self._searching = None
+            if sig == self._confirmed_sig and self._showing():
+                self._soft_sig = None  # the look was only different for a moment
         if self._answered and not changed:
             # the answer changed the reading, not the picture, which was stable already
             self._count = self.stable_frames
@@ -649,7 +652,9 @@ class LiveController:
         reading.read_as = {(r, c): looked[r][c] for r, c in (*alone, *self._guessed)}
         unclear = self._unclear_tiles(reading)
         doubted = ()
-        if not reading.confident:
+        if reading.confident:
+            self._soft_sig = None  # what was unclear for a moment can be so again
+        else:
             if not self.soft:
                 self._hard_check(reading)
                 return
@@ -696,7 +701,7 @@ class LiveController:
         if confirmed is not None:
             confirmed(reading, self._guessed)
         self._confirm(reading.placed(), rack, order, now, doubted)
-        self._read_as = reading.read_as
+        self._read_as, self._confirmed_sig = reading.read_as, sig
 
     def _settle(self, reading: Reading) -> LexResult:
         """Let the word list decide about unclear tiles. If it finds a disputed tile again, that
@@ -1350,7 +1355,8 @@ class LiveController:
             self._candidate_sig = self._stable_sig
         self.memory.keep(reading, self._guessed, {})
         self._confirm(board, rack_counter, letters, self.clock())
-        self._read_as = reading.read_as
+        self._read_as, self._confirmed_sig = reading.read_as, self._candidate_sig
+        self._soft_sig = None
         for (r, c), fix in fixes.items():
             self.memory.tiles.pop((r, c), None)
             if fix.letter and fix.played:

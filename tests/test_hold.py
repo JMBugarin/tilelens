@@ -154,6 +154,40 @@ def test_the_plays_stay_while_a_known_rack_tile_is_unclear_for_a_moment(frames, 
     assert ctrl.snapshot.result is shown and not ctrl.snapshot.unsure
 
 
+@pytest.mark.parametrize("before", ["nothing", "label", "question"])
+@pytest.mark.parametrize("clear", [1, 5, 20])
+@pytest.mark.parametrize("where", ["rack", "board"])
+def test_the_plays_stay_each_time_that_a_known_tile_is_unclear_for_a_moment(where, clear, before):
+    rec, ctrl, tick = make("CATSO")
+    rec.current = view = reading("CATSO", {(6, 5): "C", (6, 6): "A", (6, 7): "T"})
+    if before == "label":
+        view.cells[9][9] = X_OR_K
+    tick(12)
+    if before == "question":
+        rec.current = copy.deepcopy(view)
+        rec.current.rack[4].uncertain = True
+        tick(12)
+        assert ctrl.snapshot.unsure
+        rec.current = view
+        tick(12)
+    shown, seen = ctrl.snapshot.result, []
+    ctrl.on_update = seen.append
+    for _ in range(4):
+        rec.current = copy.deepcopy(view)
+        if where == "rack":
+            rec.current.rack[4].uncertain = True
+        else:
+            rec.current.cells[6][7] = X_OR_K
+        tick(4)
+        rec.current = view
+        tick(clear)
+    assert all(snap.result is shown and not snap.unsure for snap in [*seen, ctrl.snapshot])
+    rec.current = copy.deepcopy(view)
+    rec.current.rack[4].uncertain = True
+    tick(12)
+    assert ctrl.snapshot.unsure  # it does not pass
+
+
 @pytest.mark.parametrize("before", [(), (4,)])
 def test_a_new_clear_tile_ends_the_old_plays_although_another_is_unclear(before):
     rec, ctrl, tick = make("CATSO")
