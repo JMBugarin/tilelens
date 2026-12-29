@@ -70,6 +70,7 @@ from tilelens.vision.recognizer import (
     least_across,
     left_out,
     letter_like,
+    open_starts,
     premium_key,
     stock_letter,
     tile_like,
@@ -893,6 +894,8 @@ class ViewReader:
                 for c in range(cols):
                     if cells[r][c].reason == NEW_COLOR:
                         cells[r][c] = self._read_cell(r, c, feats[r, c], crops[r * cols + c])
+        seen = {(r, c) for r, c in self.starts if view.visible[r, c] and not covered[r, c]}
+        open_starts(cells, seen, lambda r, c: self._own_color(r, c, feats[r, c]), is_clear)
         reading = Reading(cells, rack, grid, True, time.perf_counter() - t0, [])
         self._mark_start(reading, view, covered)
         reading.features = feats

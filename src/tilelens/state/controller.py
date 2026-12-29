@@ -857,10 +857,13 @@ class LiveController:
             return None
         self._asked = (reading, frame)
         asked = []
+        clear = any(x.letter and not x.uncertain for row in reading.cells for x in row)
+        first = [] if clear else [*map(tuple, self.profile.start_squares)]  # all plays go over it
         for r, c in reading.uncertain_cells:
             cell = reading.cells[r][c]
             # a tile that is not submitted yet is the player's own
-            if cell.state != TENTATIVE and self._touches_tile(reading, r, c):
+            worth = (r, c) in first or self._touches_tile(reading, r, c)
+            if cell.state != TENTATIVE and worth:
                 asked.append((r, c, *tile_answers(cell)))
         self._walled = asked
         for r, c in reading.uncertain_cells:

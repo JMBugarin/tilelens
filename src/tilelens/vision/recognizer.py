@@ -4,6 +4,7 @@ import base64
 import json
 import time
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -643,6 +644,17 @@ def is_clear(cell: CellRead) -> bool:
     return bool(cell.letter) and not cell.uncertain and not cell.blank
 
 
+def open_starts(cells: list[list[CellRead]], starts, own: Callable, tile: Callable) -> None:
+    """The first word covers a start square. While no other square has a tile, a start square in
+    its own color is empty, whatever sign the game draws on it."""
+    rows = enumerate(cells)
+    if any(tile(x) for r, row in rows for c, x in enumerate(row) if (r, c) not in starts):
+        return
+    for r, c in starts:
+        if not (cells[r][c].star or is_clear(cells[r][c])) and own(r, c):
+            cells[r][c] = CellRead()
+
+
 def least_across(cell: CellRead) -> float:
     return A_LITTLE if cell.uncertain and not cell.only_blank else ACROSS
 
@@ -657,6 +669,7 @@ class Recognizer:
             [premium_key(profile, r, c) for c in range(profile.width)]
             for r in range(profile.height)
         ]
+        self._starts = {tuple(square) for square in profile.start_squares}
         self._rebuild_templates()
 
     def _rebuild_templates(self) -> None:
@@ -911,6 +924,11 @@ class Recognizer:
         self._uncover(cells, img, grid, feats)
         if self.cal.no_tiles:
             self._leave_out(cells, img, grid, feats, crops)
+
+        def own(r: int, c: int) -> bool:  # its color is not known: a word covered it before
+            return all(p.distance(feats[r, c]) >= MATCH for p in self.cal.tiles)
+
+        open_starts(cells, self._starts, own, lambda x: x.letter)
 
         rack = self._read_rack(img, grid)
         visible = matched >= 0.6 * rows * cols

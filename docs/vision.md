@@ -119,6 +119,8 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   elsewhere are treated as tiles being placed, not as played ones. Once a tile covers the
   square the star is gone and the board is read as usual. The star stays inside its square.
   Purple that comes in from a side is a popup over the square, and then the square is not read.
+  Another game can show another sign there. The first word covers the start square, so while no
+  other square has a tile, a start square in its own color is empty, whatever sign is on it.
 - **Squares only inside the game's canvas.** Squares must lie inside the area where board
   colors are common, so the sidebar, the letterbox bars and video tiles that surround an
   activity are never read as tiles.
