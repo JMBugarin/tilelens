@@ -40,7 +40,13 @@ from tilelens.synth.themes import THEMES
 from tilelens.synth.views import ViewSpec, random_view, render_view, with_appearance
 from tilelens.vision import autoread, locate
 from tilelens.vision.autoread import ViewReader, add_screen, calibrate_auto
-from tilelens.vision.cells import corner_mark_ink, extract_glyph, find_tile_blobs, to_lab
+from tilelens.vision.cells import (
+    corner_mark_ink,
+    extract_glyph,
+    find_tile_blobs,
+    least_above,
+    to_lab,
+)
 from tilelens.vision.evaluate import calibrate_on
 from tilelens.vision.locate import BoardNotFound, locate_board
 from tilelens.vision.recognizer import Calibration, CalibrationError, Recognizer
@@ -867,6 +873,16 @@ def test_best_phase_matches_scoring_every_phase(pitch):
                 assert locate._best_phase(prof, pitch, step) == _best_phase_reference(
                     prof, pitch, step
                 )
+
+
+@pytest.mark.parametrize("share", [0.6, 0.7])
+def test_least_above_takes_the_same_pixels_as_a_percentile(share):
+    rng = np.random.default_rng(3)
+    for size in (*range(1, 80), 333, 2000):
+        for a in (rng.uniform(0, 90, size), np.round(rng.uniform(0, 9, size))):
+            a = a.astype(np.float32)
+            taken = a >= least_above(a, share)
+            assert (taken == (a >= np.percentile(a, 100 * share))).all()
 
 
 def test_digest_covers_exactly_the_cases(stored):
