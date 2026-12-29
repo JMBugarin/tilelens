@@ -606,9 +606,13 @@ class RackPlace:
 
     @property
     def step(self) -> float:
-        """From one tile to the next, or 0 if only one was there."""
+        """From one place to the next, or 0 if only one tile was there."""
         wide = max(self.xs) - min(self.xs)
-        return wide / round(wide / min(np.diff(sorted(self.xs)))) if wide else 0.0
+        if not wide:
+            return 0.0
+        least = min(np.diff(sorted(self.xs)))
+        least /= max(1, round(least / (1.15 * self.side)))  # over places without a tile
+        return wide / round(wide / least)
 
     def band(self, tiles: int) -> tuple[int, int, int, int]:
         """The part of the picture that a rack of so many tiles can take."""
