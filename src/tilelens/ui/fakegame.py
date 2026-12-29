@@ -11,6 +11,7 @@ from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from tilelens.platforms.base import Region
 from tilelens.synth.game import FakeGame
+from tilelens.synth.lively import LivelyGame
 from tilelens.ui.calibrate_dialog import to_qimage
 
 
@@ -32,10 +33,12 @@ class FakeGameWindow(QWidget):
         cell: int = 36,
         step_ms: int = 100,
         script: bool = True,
+        lively: bool = False,
     ):
         super().__init__()
         self.setWindowTitle("Fake tile game")
-        self.game = FakeGame(seed=seed, theme=theme, cell=cell)
+        self.lively = lively  # drawn at each look, because it moves by itself
+        self.game = (LivelyGame if lively else FakeGame)(seed=seed, theme=theme, cell=cell)
         self.rng = random.Random(seed)
         self.view = QLabel()
         self.view.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
@@ -63,6 +66,8 @@ class FakeGameWindow(QWidget):
         self.view.setFixedSize(pix.size())
 
     def current_frame(self) -> np.ndarray | None:
+        if self.lively:
+            self.redraw()
         return None if self.frame_cache is None else self.frame_cache.copy()
 
     def capture_region(self) -> Region:
@@ -116,7 +121,8 @@ class FakeGameWindow(QWidget):
         self._idle = self.HAND_STEPS
         act(event.position().x(), event.position().y())
         self.last_change_at = time.monotonic()
-        self.redraw()
+        if not self.lively:
+            self.redraw()
 
     def mousePressEvent(self, event) -> None:
         self._by_hand(self.game.press, event)
