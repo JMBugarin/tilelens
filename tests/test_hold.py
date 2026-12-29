@@ -20,13 +20,13 @@ W, H = PROFILE.width, PROFILE.height
 GRID = Grid(0, 0, 10, 10, H, W)
 
 
-def reading(rack, board=None, uncertain_rack=()):
+def reading(rack, board=None, uncertain_rack=(), maybe=("A", "O")):
     cells = [[CellRead() for _ in range(W)] for _ in range(H)]
     for (r, c), ch in (board or {}).items():
         cells[r][c] = CellRead(ch, False, COMMITTED, False, "", 0.99)
     tiles = [
         RackRead(ch, False, i in uncertain_rack, "unclear" if i in uncertain_rack else "",
-                 (i * 12, 0, 10, 10), 0.99, ("A", "O"))
+                 (i * 12, 0, 10, 10), 0.99, maybe)
         for i, ch in enumerate(rack)
     ]  # fmt: skip
     return Reading(cells, tiles, GRID, True, 0.0)
@@ -154,9 +154,11 @@ def test_the_plays_stay_while_a_known_rack_tile_is_unclear_for_a_moment(frames, 
     assert ctrl.snapshot.result is shown and not ctrl.snapshot.unsure
 
 
-def test_a_new_clear_tile_ends_the_old_plays_although_another_is_unclear():
+@pytest.mark.parametrize("before", [(), (4,)])
+def test_a_new_clear_tile_ends_the_old_plays_although_another_is_unclear(before):
     rec, ctrl, tick = make("CATSO")
-    tick(8)
+    rec.current = reading("CATSO", uncertain_rack=before)
+    tick(12)
     rec.current = reading("CATXO", uncertain_rack=(4,))
     tick()
     assert ctrl.snapshot.result is None
@@ -401,23 +403,25 @@ def test_a_hold_ends_when_a_tile_shows_another_letter_that_may_be_a_blank(rack, 
     assert (ctrl.hold is not None) == stays
 
 
+@pytest.mark.parametrize("unclear", [(), (3,)])
 @pytest.mark.parametrize("new", [played("C"), played("C", blank=True)])
-def test_an_opponents_move_is_not_taken_for_a_lifted_tile(new):
+def test_an_opponents_move_is_not_taken_for_a_lifted_tile(new, unclear):
+    """Also not if a tile that stays in the rack is unclear."""
     rec, ctrl, tick = make("TAXEL")
-    board = {(6, 6): "A", (6, 7): "T"}
-    rec.current = reading("TAXEL", board=board)
+    look = {"board": {(6, 6): "A", (6, 7): "T"}, "uncertain_rack": unclear, "maybe": ("E", "F")}
+    rec.current = reading("TAXEL", **look)
     tick(12)
     shown = ctrl.snapshot.result
-    rec.current = reading("TAXE", board=board)
+    rec.current = reading("TAXE", **look)
     tick(6)
     assert ctrl.snapshot.result is shown and ctrl.snapshot.detail == WAITING
-    rec.current = reading("TAXE", board=board)
+    rec.current = reading("TAXE", **look)
     rec.current.cells[6][5] = new
     tick()
     assert ctrl.snapshot.result is None
     tick(11)
     snap = ctrl.snapshot
-    assert snap.status == Status.READY and snap.rack == Counter("TAXE")
+    assert snap.status == Status.READY and snap.rack == Counter("TAX" if unclear else "TAXE")
     assert snap.board.get(6, 5) == ("C", new.blank)
 
 
@@ -528,6 +532,29 @@ def test_an_unclear_rack_tile_ends_a_hold_only_if_it_is_another_letter(seen, sta
     assert ctrl.hold is not None
     tick(40)
     assert (ctrl.hold is not None) == stays
+
+
+@pytest.mark.parametrize("unclear", [(), (0,)])
+def test_a_new_tile_ends_a_hold_although_another_is_unclear(unclear):
+    rec, ctrl, tick = make("CATSO")
+    for rack, looks in (("CATSO", 12), ("CATS", 6), ("CATSX", 5)):
+        rec.current = reading(rack, uncertain_rack=unclear, maybe=("C", "G"))
+        tick(looks)
+        assert rack != "CATSO" or ctrl.hold_move(0)
+    assert ctrl.hold is None
+
+
+def test_a_hold_stays_when_another_rack_tile_becomes_the_unclear_one():
+    """The unclear O is lifted and put back. It reads well then, and the S does not."""
+    rec, ctrl, tick = make("CATSO")
+    rec.current = reading("CATSO", uncertain_rack=(4,), maybe=("O", "Q"))
+    tick(12)
+    assert ctrl.hold_move(0)
+    rec.current = reading("CATS")
+    tick(6)
+    rec.current = reading("CATSO", uncertain_rack=(3,), maybe=("S", "Z"))
+    tick(70)
+    assert ctrl.hold is not None
 
 
 def with_labels(rack, count, new=()):
@@ -1009,16 +1036,35 @@ def test_a_tile_in_the_hand_covers_the_number_of_a_played_one(held):
     assert (ctrl.hold is not None) == held and ctrl.memory.tiles[(6, 7)].stamp == 3
 
 
-@pytest.mark.parametrize("letter", ["X", "O"])
-def test_a_new_game_is_seen_although_a_tile_left_the_rack(letter):
-    """The O of the rack can lie over one square, but not over two. It does not look like an X."""
+@pytest.mark.parametrize("letter, unclear", [("X", ()), ("X", (0,)), ("O", ())])
+def test_a_new_game_is_seen_although_a_tile_left_the_rack(letter, unclear):
+    """The O of the rack can lie over one square, but not over two. It does not look like an X,
+    and a tile that is still in the rack lies nowhere else."""
     rec, ctrl, tick = game_with_an_answered_blank(6)
-    rec.current = reading("CATS", {(6, 5): letter, (6, 7): "T", (6, 8): "S"})
+    look = {"uncertain_rack": unclear, "maybe": ("C", "G")}
+    rec.current.rack = reading("CATSO", **look).rack
+    tick(12)
+    rec.current = reading("CATS", {(6, 5): letter, (6, 7): "T", (6, 8): "S"}, **look)
     rec.current.cells[6][6] = maybe_blank("A") if letter == "X" else played("O")
     tick(12)
     snap = ctrl.snapshot
     assert snap.status == Status.READY and snap.board.letter(6, 5) == letter
-    assert [where for _, where, *_ in snap.unsure] == ([(6, 6)] if letter == "X" else [])
+    assert ((6, 6) in [where for _, where, *_ in snap.unsure]) == (letter == "X")
+
+
+def test_a_new_tile_in_a_short_rack_shows_that_none_is_in_the_hand():
+    """The bag is empty: an X came for the S and the O. The next game can be told apart then."""
+    rec, ctrl, tick = game_with_an_answered_blank(6)
+    look = {"uncertain_rack": (0,), "maybe": ("C", "G")}
+    for rack in ("CATSO", "CATX"):
+        rec.current = copy.deepcopy(rec.current)
+        rec.current.rack = reading(rack, **look).rack
+        tick(60)
+    rec.current = copy.deepcopy(rec.current)
+    rec.current.cells[6][5] = rec.current.cells[6][7] = X_OR_K
+    rec.current.cells[6][8] = OUT_OF_VIEW
+    tick(12)
+    assert ctrl.snapshot.board.get(6, 6) != ("A", True)
 
 
 def test_the_tiles_of_another_game_are_known_after_a_doubt():
