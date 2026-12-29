@@ -38,6 +38,20 @@ the standard anchor, cross-check and left-part pruning. The mid-game median went
 1.9 ms. The slowest dense boards got slower: with two blanks, p95 went from 95 to 113 ms.
 The search has its own process, so a slow one doesn't hold up the capture loop.
 
+On a real board the score bounds save more. `benchmarks/profile_solver.py` searched the same positions
+with `951a013`, the last commit before the bounds, and with `929ae90`. The board is the Discord capture
+in `tests/fixtures/discord`, played on by the program, with the ENABLE word list. Each cell is the median
+of 30 searches.
+
+| Position | [Before](../benchmarks/results/solver-bounds-before.json) | [After](../benchmarks/results/solver-bounds-after.json) |
+| --- | ---: | ---: |
+| Board as read from the screen, 2 blanks | 727 ms | 199 ms |
+| Full board (160 tiles), 2 blanks | 328 ms | 245 ms |
+| Full board (160 tiles), 1 blank | 73 ms | 59 ms |
+
+Both versions found the same plays with the same scores, in the same order (`plays_sha256` in the JSON).
+Measured on December 28, 2026. A second pair of runs gave 792 and 206 ms for the first row.
+
 ## Correctness checks
 
 - `tests/test_search.py` compares the complete set of legal placements and their scores
