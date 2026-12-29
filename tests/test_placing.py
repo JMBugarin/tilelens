@@ -553,6 +553,23 @@ def test_the_last_tile_goes_back_to_a_rack_that_lies_over_the_board(now):
     assert let_go == [(x + w / 2, y + h / 2)]
 
 
+def test_the_button_comes_up_when_the_window_cannot_be_asked():
+    table = Table()
+    over, frame_of = drags(table), table.hand.frame_of
+
+    def ask(window):
+        if over():
+            raise KeyError("no bounds")
+        return frame_of(window)
+
+    table.hand.frame_of = ask
+    table.each_step = lambda: over() and table.placer.stop("Stopped")
+    with pytest.raises(KeyError):
+        table.run(*SEATS)
+    assert table.ended == ["Stopped"] and not table.placer.running
+    assert not table.hand.down and not table.hand.watching
+
+
 def test_the_hand_goes_back_to_the_rack_although_the_player_goes_on_moving():
     table = Table()
     over = drags(table)

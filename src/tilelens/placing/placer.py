@@ -105,7 +105,11 @@ class Placer:
             return
         if self._down:
             self._down = False
-            self.hand.move(at := self._back())
+            try:
+                at = self._back()
+            except Exception:
+                at = self._from  # the button must come up in any case
+            self.hand.move(at)
             self.hand.release(at)
         self._end(self._why or why)
 
