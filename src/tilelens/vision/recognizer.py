@@ -360,7 +360,8 @@ class Reading:
 
     def renumbered(self, cell: CellRead, stamp: int) -> bool:
         """The tile shows another number than this one."""
-        return cell.own_value or self.stamp(cell) not in (None, stamp)
+        number = self.base_values.get(cell.letter) if cell.own_value else self.stamp(cell)
+        return number not in (None, stamp)
 
     def placed(self, states=(COMMITTED, RECENT)) -> Board:
         rows = len(self.cells)

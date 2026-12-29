@@ -626,6 +626,25 @@ def test_a_changed_number_ends_the_old_plays():
     assert [(m.tiles, m.score) for m in ctrl.snapshot.result.moves] == fresh_plays(rec)
 
 
+@pytest.mark.parametrize("value, stays", [(3, True), (1, False)])
+def test_a_learned_letter_value_is_not_another_number(value, stays):
+    """The T shows a 3. That becomes its letter's own value, or the T shows a 1 instead."""
+    rec, ctrl, tick = game_with_an_answered_blank(6)
+    rec.current = reading("CATSO", board={(6, 5): "C", (6, 7): "T", (6, 8): "S"})
+    rec.current.cells[6][6] = maybe_blank("A")
+    rec.current.cells[6][7] = played("T", value=3)
+    tick(12)
+    assert ctrl.snapshot.board.stamps == {(6, 7): 3} and ctrl.hold_move(0)
+    rec.current = copy.deepcopy(rec.current)
+    rec.current.base_values = {"T": value}
+    rec.current.cells[6][7] = played("T", own_value=True)
+    tick(12)
+    assert (ctrl.hold is not None) == stays
+    ctrl.release_hold()
+    tick(12)
+    assert (ctrl.snapshot.board.get(6, 6) == ("A", True)) == stays
+
+
 def slow_search(ctrl):
     """The answers of the solver wait in the list until its poll returns them."""
     late, poll = [], ctrl.solver.poll
