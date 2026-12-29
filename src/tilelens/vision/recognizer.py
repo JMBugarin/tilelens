@@ -42,6 +42,7 @@ MAX_TEMPLATES = 8
 EMPTY_MATCH = 0.85
 SCALE_TOLERANCE = 0.03
 SCALE_CHANGED = "board size changed since calibration; recalibrate"
+OTHER_COLOR = "tile color not seen during calibration"
 
 
 PRIOR_MIN = 0.85  # a stock-font shape must match this well to name a letter never seen
@@ -302,6 +303,15 @@ class CellRead:
         """The square clearly shows another letter, also if that tile may be a blank."""
         clear = self.only_blank or not self.uncertain
         return clear and self.letter is not None and self.letter != letter
+
+    @property
+    def only_color(self) -> bool:
+        """The letter is certain, but no played tile had this color."""
+        return self.reason == OTHER_COLOR
+
+    @property
+    def unclear_letter(self) -> bool:
+        return self.uncertain and not (self.only_blank or self.only_color)
 
 
 @dataclass
@@ -703,10 +713,11 @@ class Recognizer:
                 played = d_tile < MATCH and not self._from_rack(v, tp)
                 cell.state = tp.state if played else UNKNOWN
                 if cell.state == UNKNOWN:
-                    cell.uncertain, cell.reason = True, "tile color not seen during calibration"
+                    cell.uncertain, cell.reason = True, OTHER_COLOR
                 letter, s1, s2, cands, same = self.match(glyph, "board")
                 cell.letter, cell.letter_score, cell.candidates = letter, s1, cands
-                if not self.accept("board", letter, s1, s2, same):
+                # the edge of a tile in the player's hand looks like an I at the side of a square
+                if glyph.touches_edge or not self.accept("board", letter, s1, s2, same):
                     cell.uncertain, cell.reason = True, "letter is unclear"
                 blank, unsure, why = self._blank_decision(glyph, v[:3])
                 cell.blank = blank
@@ -819,16 +830,8 @@ class Recognizer:
         return out
 
     def _sanity(self, cells, rack) -> list[str]:
-        counts: Counter = Counter()
-        for row in cells:
-            for c in row:
-                if c.letter:
-                    counts[BLANK if c.blank else c.letter] += 1
-        for t in rack:
-            if t.blank:
-                counts[BLANK] += 1
-            elif t.letter:
-                counts[t.letter] += 1
+        tiles = [tile for row in (*cells, rack) for tile in row if not tile.uncertain]
+        counts = Counter(BLANK if t.blank else t.letter for t in tiles if t.blank or t.letter)
         out = []
         for letter, n in counts.items():
             limit = (

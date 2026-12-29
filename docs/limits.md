@@ -57,7 +57,10 @@
   tiles are missing from it. A tile that you hold in your hand for more than 5 seconds, away from
   the board, counts as gone. Clicking a card holds the suggestion, so your own placing never
   counts as a change. If a label appears on the board while a tile is missing from the rack,
-  TileLens can take it for that tile.
+  TileLens can take it for that tile. If the letters of your placed tiles are unclear, or if one of
+  them stands alone, TileLens can take one new tile of the other player for a tile of yours. A
+  held suggestion then stays until you submit or take your tiles back. If a play is taken back and
+  you put a tile down less than a second later, TileLens can take your tile for a played one.
 - **The end of a game.** When the bag is empty, the rack does not refill after your move. With
   automatic calibration, or in a game that does not highlight the last move, TileLens cannot
   know that the move is complete. It keeps the old suggestion with "Waiting for board" until

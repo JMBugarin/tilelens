@@ -198,7 +198,8 @@ For each square, color and glyph evidence are combined:
   unknown: it is on the board but not submitted.
 - A letter is accepted only when its best score is at least 0.8 and clearly ahead of the
   runner-up. If some letters have no template yet, the bar rises to 0.95 so an unseen letter
-  is not read as a lookalike.
+  is not read as a lookalike. A glyph that touches the edge of its square is never accepted: it can
+  be the edge of a tile that lies over the square.
 - The blank decision combines three cues: a missing value mark, the color of the letter, and
   the color of the value mark. Small digits mix with the tile's color, so a normal mark lies on
   the line between the tile's color and the color of normal values or of the letter. A mark well
@@ -208,7 +209,7 @@ For each square, color and glyph evidence are combined:
   the tile's edge: then a window lies over the number.
 
 Anything uncertain goes to the correction grid: a tile in an unknown color, an unclear letter,
-a possible blank, a square that matches nothing, or more copies of a letter than the set
+a possible blank, a square that matches nothing, or more clear copies of a letter than the set
 contains. Corrections are learned immediately as new templates, colors or label shapes. If the
 board's size changes by more than 3% since calibration, no result shows until you recalibrate or
 the board has its old size again.

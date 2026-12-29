@@ -1,5 +1,6 @@
 import copy
 import json
+from dataclasses import replace
 
 import cv2
 import numpy as np
@@ -23,6 +24,7 @@ from tilelens.vision.recognizer import (
     SCALE_CHANGED,
     Calibration,
     CalibrationError,
+    CellRead,
     Recognizer,
     calibrate,
 )
@@ -265,6 +267,15 @@ def test_scale_change_is_reported(profile, calibrations):
     img, _ = render(random_scene(5, theme="meadow", cell=36, scale=1.25, tentative=False))
     reading = rec.read(img)
     assert SCALE_CHANGED in reading.warnings and not reading.confident
+
+
+@pytest.mark.parametrize("uncertain", [False, True])
+def test_only_clear_copies_can_be_too_many_for_the_set(uncertain, profile, calibrations):
+    rec = recognizer_for("meadow", profile, calibrations)
+    clear = CellRead("K", state=COMMITTED)
+    row = [clear] * profile.distribution["K"]
+    assert not rec._sanity([row], [])
+    assert bool(rec._sanity([[*row, replace(clear, uncertain=uncertain)]], [])) != uncertain
 
 
 def test_not_visible(profile, calibrations):

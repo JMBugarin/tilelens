@@ -76,7 +76,7 @@ def calibration():
 
 
 class Harness:
-    def __init__(self, calibration, seed=1, solver_delay=0, theme="meadow"):
+    def __init__(self, calibration, seed=1, solver_delay=0, theme="meadow", soft=False):
         self.game = FakeGame(seed=seed, theme=theme)
         self.clock = Clock()
         self.recognizer = Recognizer(copy.deepcopy(calibration), self.game.profile)
@@ -102,7 +102,7 @@ class Harness:
             self.lexicon_version,
             clock=self.clock,
             on_update=self.check,
-            soft=False,
+            soft=soft,
         )
 
     def truth_pid(self):
@@ -361,6 +361,38 @@ def test_a_tile_held_still_in_the_hand_keeps_the_suggestion(calibration, theme, 
     assert h.settle().pid == shown
     assert h.ctrl.searches_started == searches
     assert not h.violations
+
+
+@pytest.mark.parametrize("seed", [2, 4, 6, 9, 15])
+def test_the_plays_stay_while_tiles_are_dragged_to_their_squares(calibration, seed):
+    """On the way, a tile covers thin strips of the next squares that look like an I."""
+    h = Harness(calibration, seed=seed, soft=True)
+    plays = h.settle().result
+    for tile in plays.moves[0].tiles:
+        slot = h.game.rack.index("?" if tile.blank else tile.letter)
+        for _ in h.game.drag_to(slot, (tile.row, tile.col), 10):
+            h.tick()
+            assert h.ctrl.snapshot.result is plays
+
+
+@pytest.mark.parametrize(
+    "seed, letter, square, at",
+    [(101, "R", (4, 3), (0.99, 0.55)), (317, "F", (10, 1), (0.92, 0.32)),
+     (323, "L", (1, 11), (-0.01, 0.58)), (1, "T", (9, 8), (1.35, 1.26))],
+)  # fmt: skip
+def test_a_strip_beside_the_tile_in_the_hand_is_no_other_letter(
+    calibration, seed, letter, square, at
+):
+    """What stays in view of a played tile looks like an I, or the edge of the tile in the hand
+    does so on the next empty square."""
+    h = Harness(calibration, seed=seed, soft=True)
+    plays = h.settle().result
+    x, y, w, height = h.game.geometry.cell_rect(*square)
+    h.game.rack[h.game.rack.index(letter)] = None
+    h.game.drag = x + at[0] * w, y + at[1] * height, letter
+    for _ in range(60):
+        h.tick()
+        assert h.ctrl.snapshot.result is plays
 
 
 def test_a_rack_that_stays_short_without_a_new_tile_is_believed_after_a_while(calibration):
