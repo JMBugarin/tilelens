@@ -16,7 +16,7 @@ from tilelens.solver.movegen import Move
 from tilelens.state.names import square_name
 
 FRAME = 0.012  # between two events of one movement
-GLIDE = 0.15
+GLIDE = 0.12
 LONGEST_STEP = 0.25  # of a movement
 REST = 0.05  # the game needs a moment to notice a press or a release
 # in the game a tile trails behind the pointer, and it drops on the square under its own middle

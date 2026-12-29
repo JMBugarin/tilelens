@@ -170,7 +170,7 @@ def premium(profile, name):
     return has
 
 
-def check(p, move, times=None):
+def check(p, move):
     """Place this play and see that its tiles lie there and nothing else happened."""
     p.run(lambda: any(wants(m) == wants(move) for m in p.moves))
     index = next(i for i, m in enumerate(p.moves) if wants(m) == wants(move))
@@ -185,8 +185,6 @@ def check(p, move, times=None):
     assert len(drags) == len(move.tiles), log
     assert sorted(keys) == sorted(t.letter for t in move.tiles if t.blank)
     assert p.ctrl.hold is not None and p.ctrl.hold.index == index
-    if times is not None:
-        times.append((took, len(move.tiles)))
     return took
 
 
@@ -292,7 +290,8 @@ def test_each_kind_of_play_ends_with_exactly_its_tiles_on_the_board(begin, theme
             first = begin(theme=theme, cell=cell, seed=seed, rack=rack)
             wishes |= {kind: premium(first.game.profile, kind) for kind in kinds}
             for move in first.some(*wishes.values()):
-                check(begin(theme=theme, cell=cell, seed=seed, rack=rack), move)
+                took = check(begin(theme=theme, cell=cell, seed=seed, rack=rack), move)
+                assert took < 1.6 + len(move.tiles), move.word
                 met |= {name for name, wish in wishes.items() if wish(move)}
                 plays += 1
     assert plays > 30 and met == wishes.keys()
