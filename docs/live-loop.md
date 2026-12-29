@@ -34,8 +34,8 @@ When a tile is unclear the loop works in this order before it asks anything:
    A letter settled this way is reported in a notice. It is not remembered: the next look
    decides again.
 3. **Neighbors.** A tile always joins the others, so a lone unclear square with no tile beside
-   it is part of the game's interface and is ignored without asking. A lone clear letter is left
-   out too, until another tile is beside it.
+   it is part of the game's interface and is ignored without asking. A lone tile with a certain
+   letter is left out too, also if it may be a blank, until another tile is beside it.
 4. **Walls and questions.** What is still unclear after about 0.6 s (so animations and hover
    states can pass) is carried on: an unclear board square becomes a wall that no suggestion
    may touch, and an unclear rack tile is left out of the search. In a new position the plays
@@ -211,16 +211,15 @@ The loop then forgets the known tiles, the answers for squares, the numbers and 
 It reads the same picture again without them.
 
 **The player's hand.** The loop knows which tiles the player has. A tile that left the rack and is
-not on the board is in the hand, unless the rack shows a tile that the player did not have. A tile
-in the hand can lie over a played one:
+not on the board can be in the hand, and it can lie over a played one:
 
 - The played tile is still there, and the loop reads it as before. For this, at least two other
   tiles must look as before. Each changed square needs its own tile in the hand, and it must show
-  one of the player's tiles.
+  one of the player's tiles. The rack must have no tile that is new to the loop.
 - Otherwise the loop checks if all that is new can be the player's tiles. If so, a changed square
   is no proof for 5 seconds. After that, the loop takes the board for another one.
-- An unclear shape proves nothing while a tile is in the hand, also if an opponent plays at the
-  same time.
+- An unclear shape proves nothing while the rack misses a tile, also if the rack was filled again
+  or an opponent plays at the same time.
 
 **The place of the board.** The board of Letter League repeats its pattern, so a view of a part of
 it can fit at several places. A new game does not move the board, and a play that was taken back
@@ -278,7 +277,9 @@ what a new loop shows that only saw the last view. The test permits only these d
   tiles and numbers.
 - An unclear tile that is taken for the known one, while nothing in view tells the games apart.
 - A question about a clear tile that can also be the known one, seen at another zoom.
-- The plays from before, while the player's tiles are out of the rack and on the board.
+- A known tile, while its square shows the letter of the tile in the player's hand.
+- The plays from before, while the player's tiles are out of the rack and on the board. A new label
+  can look like one of them, and an unclear tile that was alone can look like a label.
 - A held play, while the view fits its position, or while one tile in the hand can explain the
   unclear squares.
 - A question that is asked again although it was answered, if a new loop would ask it too.
@@ -308,7 +309,11 @@ placement keeping the suggestion, and corrections that stick.
   same letters on the same squares, it keeps the numbers of the one before.
 - An opponent can play the same letter that you hold in your hand. If the game does not
   highlight the last move, the loop takes the new tile for yours. The old plays stay until your
-  tile is back in the rack.
+  tile is back in the rack. If a play was taken back and that letter is now on the square of a known
+  tile, the loop keeps the known tile until then.
+- With an empty bag, a submitted play looks like tiles that are only placed, if the game does not
+  highlight the last move. The loop then says "Waiting for board" until the board or the rack
+  changes. An unclear tile that had no tile beside it counts as a label there.
 - A letter that looks like another letter from afar, without a doubt, ends a held play after 5
   seconds.
 - While a tile is in your hand, a new lone shape that looks a little like a letter can be taken for
