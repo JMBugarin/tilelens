@@ -45,6 +45,7 @@ BLANK_COLOR = 25.0
 RACK_LEAD = 5.0
 MAX_TEMPLATES = 8
 MAX_NO_TILES = 40
+HOME = {"cell": "board", "rack": "rack"}
 NO_INK = 0.012  # less of a square than this is no letter
 
 
@@ -62,6 +63,7 @@ LETTER_MIN_STRICT = 0.95
 SAME_PICTURE = 0.92  # the player's answer that something is no tile holds for a shape this like it
 SAME_COLOR = 20.0
 NEAR = 0.75  # of a square: what stays there on the screen is still the same thing
+CROSS_WEIGHT = 0.3  # a shape learned from the rack says less about a tile on the board
 ROUND = "CDGOQ"  # a small picture can lose the stroke that tells these letters apart
 SAME_SHAPE = 0.98  # below this a round letter can also be another one
 ROUND_LEAD = 0.12  # then its stock-font shape must lead the other round letters by this much
@@ -393,6 +395,7 @@ class CellRead:
     own_value: bool = False  # the number was read, and it is the letter's own value
     covered: bool = False  # not read, because something lies over a part of the tile here
     no_tile: bool = False  # the player said that what lies here is no tile
+    answers: tuple[str, ...] = ()  # what to offer the player, the likeliest first
 
     def is_other(self, letter: str) -> bool:
         """The square clearly shows another letter, also if that tile may be a blank."""
@@ -409,6 +412,7 @@ class RackRead:
     rect: tuple[int, int, int, int] = (0, 0, 0, 0)
     letter_score: float = 0.0
     candidates: tuple[str, ...] = ()
+    answers: tuple[str, ...] = ()
 
 
 @dataclass
@@ -650,6 +654,31 @@ class Recognizer:
                 if s > best.get(letter, -2.0):
                     best[str(letter)] = float(s)
         return best
+
+    def likeness(self, vec: np.ndarray, home: str) -> dict[str, float]:
+        """How well each letter explains an unclear shape: the stock fonts know every letter. A
+        letter that this game has shown before would match its own shape almost exactly, so a
+        lower match speaks against it."""
+        stock = font_prior_scores(vec)
+        here = self._scores(home, vec)
+        there = self._scores("rack" if home == "board" else "board", vec)
+        out = {}
+        for ch in self.profile.alphabet:
+            own = max(here.get(ch, -1.0), there.get(ch, -1.0))
+            weight = 1.0 if ch in here else CROSS_WEIGHT if ch in there else 0.0
+            if ch in stock or weight:
+                out[ch] = stock.get(ch, own) - weight * (1.0 - own)
+        return out
+
+    def likeness_at(self, img, reading: Reading, kind: str, where) -> dict[str, float]:
+        if kind == "rack":
+            blobs = self.rack_blobs(img, reading.grid)
+            glyph = extract_glyph(blobs[where].crop, blobs[where].ring)
+        else:
+            glyph = extract_glyph(
+                reading.crops[where[0] * reading.grid.cols + where[1]], reading.features[where]
+            )
+        return {} if glyph is None else self.likeness(glyph.vec, HOME[kind])
 
     def match(self, glyph: Glyph, home: str = "board"):
         """Best letter for a glyph, preferring templates captured from the same place.

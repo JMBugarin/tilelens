@@ -6,6 +6,7 @@ from collections import Counter, OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
+from functools import partial
 
 import numpy as np
 
@@ -17,6 +18,7 @@ from tilelens.solver.movegen import SearchResult
 from tilelens.state.memory import NAMED, BoardMemory, Coverage, KnownTile
 from tilelens.state.names import square_name
 from tilelens.state.position import position_id
+from tilelens.vision.answers import suggest
 from tilelens.vision.lexfix import LexResult, drop_isolated, settle, valid_word_cells
 from tilelens.vision.recognizer import (
     COMMITTED,
@@ -61,6 +63,8 @@ HELD = "Holding this suggestion"
 
 def tile_answers(cell: CellRead) -> tuple[str, tuple[str, ...]]:
     """The best guess for an unclear square, and all it can be. A small letter is a blank."""
+    if cell.answers:
+        return cell.answers[0], cell.answers
     letters = dict.fromkeys(ch for ch in (cell.letter, *cell.candidates) if ch)
     if cell.blank_unsure:
         out = tuple(shown for ch in letters for shown in (ch, ch.lower()))[:4]
@@ -594,6 +598,7 @@ class LiveController:
         unclear = self._unclear_tiles(reading)
         doubted = self._covered(reading, self.memory)
         if not reading.confident:
+            self._suggest(reading, frame)
             if not self.soft:
                 self._hard_check(reading)
                 return
@@ -670,6 +675,13 @@ class LiveController:
         """Squares that hide a tile nobody has read yet: something lies over a part of it."""
         return [square for square in reading.covered_cells if square not in memory.tiles]
 
+    def _suggest(self, reading: Reading, frame) -> None:
+        likeness_at = getattr(self.recognizer, "likeness_at", None)
+        if likeness_at is not None:
+            likeness = partial(likeness_at, frame, reading)
+            known = self.memory.tiles if self._disputed else ()
+            suggest(reading, likeness, self.profile, self.lexicon, known)
+
     def _hard_check(self, reading: Reading) -> None:
         self._check_reading = reading
         self._drop_question()
@@ -710,7 +722,9 @@ class LiveController:
     def _notes(self, reading: Reading, fixed) -> None:
         """What the player should know, without stopping the suggestions."""
         unsure = [
-            ("rack", i, t.letter, t.candidates) for i, t in enumerate(reading.rack) if t.uncertain
+            ("rack", i, *((t.answers[0], t.answers) if t.answers else (t.letter, t.candidates)))
+            for i, t in enumerate(reading.rack)
+            if t.uncertain
         ]
         unsure += [("cell", (r, c), letter, cands) for r, c, letter, cands in self._walled]
         self._walled = []

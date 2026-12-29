@@ -1,6 +1,7 @@
 import dataclasses
 import os
 import string
+from itertools import pairwise
 
 import pytest
 
@@ -234,6 +235,26 @@ def test_every_answer_is_two_clicks_away(qapp, plays, question, material, scale)
         assert got[-1] == (kind, where, letters[i])
         assert panel.letter_board.isHidden() and not panel.cards[0].isHidden()
     assert len(got) == 1 + len(letters)
+    panel.close()
+
+
+@pytest.mark.parametrize("normal", [True, False])
+@pytest.mark.parametrize("scale", [0.85, 1.0, 1.5])
+def test_the_widest_row_of_letters_fits(qapp, plays, scale, normal):
+    panel = GlassPanel()
+    panel.set_scale(scale)
+    panel.show_snapshot(snap(plays, unsure=(("cell", (7, 7), "I", ("I",)),)), 0, 0.1)
+    panel.show()
+    width = panel.sizeHint().width()
+    letters = ("M", "W", "m", "w", "Q") if normal else tuple("mwqgo")
+    panel.show_snapshot(snap(plays, unsure=(("cell", (7, 7), letters[0], letters),)), 0, 0.1)
+    keys = [k for k in panel.chip_btns if not k.isHidden()]
+    assert tuple(k.answer for k in keys) == letters[: 4 if normal else 3]
+    boxes = [QRect(k.mapTo(panel, QPoint(0, 0)), k.size()) for k in keys]
+    assert all(panel.rect().contains(box) for box in boxes)
+    assert all(a.right() < b.left() for a, b in pairwise(boxes))
+    assert all(k.width() >= k.sizeHint().width() for k in keys)
+    assert panel.sizeHint().width() == width
     panel.close()
 
 

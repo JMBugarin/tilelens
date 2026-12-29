@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import math
 from dataclasses import dataclass
+from itertools import accumulate
 
 from PySide6.QtCore import QMetaMethod, QPoint, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QFontMetricsF, QGuiApplication, QKeySequence, QPainter
@@ -68,6 +69,7 @@ BAR_HEIGHT = 44
 HEADER_HEIGHT = 32
 STALE_AFTER = 10.0
 MAX_CHIPS = 5
+CHIP_ROOM = 6
 
 ERROR, ANSWER, INFO = "error", "answer", "info"
 _RANK = {ERROR: 0, ANSWER: 1, INFO: 2}
@@ -133,7 +135,8 @@ def _letters(entry) -> tuple[str, ...]:
     for ch in ([guess] if guess else []) + list(cands):
         if ch and ch not in found:
             found.append(ch)
-    return tuple(found[:MAX_CHIPS])
+    room = accumulate(2 if ch.islower() else 1 for ch in found)  # "M blank" is a wide key
+    return tuple(ch for ch, used in zip(found, room, strict=True) if used <= CHIP_ROOM)[:MAX_CHIPS]
 
 
 def _capital(text: str) -> str:

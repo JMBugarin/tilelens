@@ -48,6 +48,7 @@ from tilelens.vision.recognizer import (
     BLANK_COLOR,
     BLANK_OFF_LINE,
     COMMITTED,
+    HOME,
     NO_INK,
     RECENT,
     TENTATIVE,
@@ -1159,6 +1160,16 @@ class ViewReader:
         for look in looks:
             self.cal.add_no_tile(look)
         self._rack_band = None
+
+    def likeness_at(self, img, reading: Reading, kind: str, where) -> dict[str, float]:
+        if kind == "rack":
+            vec = reading.rack_glyphs[where]
+        else:
+            r, c = where
+            crop_ = reading.crops[r * reading.grid.cols + c]
+            glyph = self._outline(r, c, reading.features[r, c], crop_)
+            vec = None if glyph is None else glyph.vec
+        return {} if vec is None else self.rec.likeness(vec, HOME[kind])
 
     def forget_no_tiles(self) -> None:
         """The player takes back what was called no tile, and the rack is looked for afresh."""
