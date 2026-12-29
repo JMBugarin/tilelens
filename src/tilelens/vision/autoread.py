@@ -171,22 +171,27 @@ def rack_zone(profile: Profile) -> tuple[float, float, float, float]:
     return app.rack_zone if app and app.rack_zone else DEFAULT_RACK_ZONE
 
 
-def _on_board_square(b: Blob, view: BoardView | None, expected, tile_lab) -> bool:
-    """A board square that happens to share the rack tile color, seen through the rack zone."""
-    if view is None or expected is None:
-        return False
+def _square_under(b: Blob, view: BoardView | None) -> tuple[int, int] | None:
+    """The board square that this shape fills exactly."""
+    if view is None:
+        return None
     g = view.grid
     x, y, w, h = b.rect
     cx, cy = x + w / 2, y + h / 2
     c = int((cx - g.x0) // g.pitch_x)
     r = int((cy - g.y0) // g.pitch_y)
     if not (0 <= r < g.rows and 0 <= c < g.cols):
-        return False
+        return None
     ccx, ccy = g.cell_center(r, c)
     near = abs(cx - ccx) < 0.15 * g.pitch_x and abs(cy - ccy) < 0.15 * g.pitch_y
     same_size = abs((w + h) / 2 - g.pitch_x) < 0.15 * g.pitch_x
-    looks_alike = float(np.linalg.norm(expected[r, c] - tile_lab[:3])) < 25
-    return near and same_size and looks_alike
+    return (r, c) if near and same_size else None
+
+
+def _on_board_square(b: Blob, view: BoardView | None, expected, tile_lab) -> bool:
+    """A board square that happens to share the rack tile color, seen through the rack zone."""
+    square = None if expected is None else _square_under(b, view)
+    return square is not None and float(np.linalg.norm(expected[square] - tile_lab[:3])) < 25
 
 
 def find_rack(
@@ -229,7 +234,7 @@ def find_rack(
         else:
             rows.append([b])
     best: list[Blob] = []
-    best_mass = 0.0
+    most = (False, 0.0)
     for row in rows:
         # a row can hold tiles and other tile-colored shapes of another size (letters of a
         # button label): the rack is the group of one size that covers the most area
@@ -238,9 +243,11 @@ def find_rack(
             sides = [s for b in group for s in b.rect[2:]]
             if known and len(group) < RACK_ROW and np.ptp([known, *sides]) > 0.12 * known:
                 continue
-            mass = len(group) * side**2
-            if mass > best_mass:
-                best, best_mass = group, mass
+            # played tiles in a row are larger than the rack on a zoomed board
+            beside = 2 * sum(_square_under(b, view) is None for b in group) > len(group)
+            size = beside and bool(known or len(group) >= RACK_ROW), len(group) * side**2
+            if size > most:
+                best, most = group, size
     best.sort(key=lambda b: b.rect[0])
     return best[: profile.rack_size]
 

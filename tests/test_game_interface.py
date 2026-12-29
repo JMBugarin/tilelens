@@ -2,6 +2,7 @@
 number and its speech bubble, in the color of a rack tile. They never become a question, and
 never a letter."""
 
+import copy
 import random
 
 import cv2
@@ -14,7 +15,7 @@ from tilelens.state.controller import LiveController
 from tilelens.synth.render import TENTATIVE, render
 from tilelens.synth.scenes import random_scene
 from tilelens.synth.themes import THEMES
-from tilelens.synth.views import ViewSpec, render_view, with_appearance
+from tilelens.synth.views import ViewSpec, random_view, render_view, with_appearance
 from tilelens.vision.autoread import ViewReader, calibrate_auto
 from tilelens.vision.cells import lies_across
 from tilelens.vision.evaluate import calibrate_on, truth_rack
@@ -177,6 +178,22 @@ def test_a_bag_on_a_drawn_board_is_no_tile(theme):
                         assert tile and cell.letter == tile["letter"], (x, y, r, c, cell)
     # by hand, a square's own label beside the bag can look like a blank tile
     assert len(asked) <= 1 and all(reader is Recognizer for reader, *_ in asked), asked
+
+
+def test_a_row_of_played_tiles_is_not_the_rack():
+    """On a zoomed board the played tiles are larger than the rack, and in the same color."""
+    profile = with_appearance(demo_profile("demo_garden"), "slate")
+    first = random_scene(1000, theme="slate", cell=40, tentative=False, min_turn=8)
+    img, labels = render_view(first, ViewSpec())
+    cal = calibrate_auto(img, profile, truth_rack(labels))
+    for seed in range(6):
+        scene = random_scene(seed, theme="slate", cell=48, tentative=False, min_turn=8)
+        size = ((700, 470), (960, 640))[seed % 2]
+        img, labels = render_view(scene, random_view(random.Random(seed), size))
+        slots = labels["view"]["rack_slots"]
+        for tile in ViewReader(copy.deepcopy(cal), profile).read(img).rack:
+            x, y = tile.rect[0] + tile.rect[2] / 2, tile.rect[1] + tile.rect[3] / 2
+            assert any(a <= x <= a + w and b <= y <= b + h for a, b, w, h in slots), (seed, tile)
 
 
 def test_tiles_that_touch_do_not_lie_over_each_other():
