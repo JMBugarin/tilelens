@@ -264,6 +264,18 @@ def test_a_stop_is_explained_and_the_next_click_goes_on(start):
     assert p.session.controller.hold is None and not p.session.placing
 
 
+def test_a_note_about_something_else_stays_when_the_hold_ends(start):
+    p = start(rack="STONEAR")
+    p.click(p.panel.cards[0])
+    p.until(lambda: p.hand.down)
+    p.hand.player = "You pressed Escape"
+    p.wait_for_hand()
+    p.session.note("Confirm rack tile 2")
+    p.session.release_hold()
+    p.pause()
+    assert p.session.controller.hold is None and p.panel.banner.text() == "Confirm rack tile 2"
+
+
 def test_letting_go_of_the_play_stops_the_hand(start):
     p = start()
     p.click(p.panel.cards[0])

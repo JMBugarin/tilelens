@@ -321,6 +321,7 @@ class LiveSession(QObject):
         self._shown(int(self.panel.winId()))
 
     def note(self, text: str) -> None:
+        self._noted = False
         self.panel.set_note(text)
         self.message.emit(text)
 
