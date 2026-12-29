@@ -245,15 +245,31 @@ def find_rack(
             if known and len(group) < RACK_ROW and np.ptp([known, *sides]) > 0.12 * known:
                 continue
             # played tiles in a row are larger than the rack on a zoomed board
-            beside = 2 * sum(_square_under(b, view) is None for b in group) > len(group)
+            beside = 3 * sum(_square_under(b, view) is None for b in group) > len(group)
             size = beside and bool(known or len(group) >= RACK_ROW), len(group) * side**2
             if size > most:
                 best, most = group, size
     best.sort(key=lambda b: b.rect[0])
     return best[: profile.rack_size]
+    if most[0]:
+        best = _without_played(best, view)
 
 
 def _size_groups(row: list[Blob]) -> list[list[Blob]]:
+def _without_played(rack: list[Blob], view: BoardView | None) -> list[Blob]:
+    """A played tile can lie level with the rack: it fills a square, and it is out of step."""
+    while len(rack) > RACK_ROW:
+        steps = np.diff([b.rect[0] for b in rack])
+        for end, gap in ((0, steps[0]), (-1, steps[-1])):
+            places = gap / np.median(steps)  # a tile that was taken out leaves a whole place
+            if abs(places - round(places)) > 0.12 and _square_under(rack[end], view):
+                del rack[end]
+                break
+        else:
+            break
+    return rack
+
+
     """Blobs of one row grouped by size, each group within 20% of its median."""
     items = sorted(row, key=lambda b: (b.rect[2] + b.rect[3]) / 2)
     groups: list[list[Blob]] = []

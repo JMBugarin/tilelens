@@ -186,7 +186,7 @@ def test_a_row_of_played_tiles_is_not_the_rack():
     first = random_scene(1000, theme="slate", cell=40, tentative=False, min_turn=8)
     img, labels = render_view(first, ViewSpec())
     cal = calibrate_auto(img, profile, truth_rack(labels))
-    for seed in range(6):
+    for seed in (*range(6), 103, 104, 106, 107):
         scene = random_scene(seed, theme="slate", cell=48, tentative=False, min_turn=8)
         size = ((700, 470), (960, 640))[seed % 2]
         img, labels = render_view(scene, random_view(random.Random(seed), size))
