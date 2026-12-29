@@ -146,15 +146,19 @@ def test_the_reader_learns_the_rack_that_the_player_typed():
     assert ctrl.snapshot.rack == Counter("COTS?")
 
 
-def test_a_tile_that_the_player_has_not_submitted_is_not_left_out():
+@pytest.mark.parametrize("state", ["unknown", "tentative"])
+def test_a_tile_that_the_player_has_not_submitted_is_not_left_out(state):
+    """If the reader does not know the color of the tile, the player has to say it."""
     rec, ctrl, tick = make()
     show = still(rec, ctrl, tick)
     now = odd("CATS")
     now.cells[6][8] = played("O", uncertain=True)
-    now.cells[6][8].state = "tentative"
-    asked = show(now).reading
-    assert ctrl.apply_corrections({(6, 8): CellFix("O", played=False)}, rack="CATS", asked=asked)
-    tick(12)
+    now.cells[6][8].state = state
+    snap, fix = show(now), {(6, 8): CellFix("O", played=False)}
+    assert (snap.status == Status.CHECK) == (state == "unknown")
+    if snap.status == Status.CHECK:
+        assert ctrl.apply_corrections(fix, rack="CATS", asked=snap.reading)
+        tick(12)
     assert (ctrl.snapshot.status, ctrl.snapshot.detail) == (Status.READING, WAITING)
     assert show(reading("CATSX", {**BOARD, (6, 8): "O"})).rack == Counter("CATSX")
 

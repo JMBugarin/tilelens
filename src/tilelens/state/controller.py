@@ -655,8 +655,7 @@ class LiveController:
                 self._stable_sig = None  # in the player's hand: look again until it is put down
             self._wait_for_submit()
             return
-        tentative = [reading.cells[r][c] for r, c in reading.tentative_squares()]
-        if not all(cell.uncertain for cell in tentative):
+        if self._unsubmitted(reading):
             self._cancel_search()
             self._drop_plays(WAITING)  # more is new than the player's tiles
             return
@@ -717,6 +716,19 @@ class LiveController:
             confirmed(reading, self._guessed)
         self._confirm(reading.placed(), rack, order, now, doubted)
         self._read_as, self._confirmed_sig = reading.read_as, sig
+
+    def _unsubmitted(self, reading: Reading) -> bool:
+        """The board shows tiles of the player that are not submitted. Unclear ones can also be
+        labels, or the squares under a tile in the hand. So they count if they were not there
+        before, and if the rack misses a tile for each of them."""
+        squares = reading.tentative_squares()
+        if any(not reading.cells[r][c].uncertain for r, c in squares):
+            return True
+        if self.last_confirmed is not None:
+            known = self.last_confirmed[0]
+            squares = [s for s in squares if s not in self._read_as and not known.is_unknown(*s)]
+        own = sum(reading.cells[r][c].state == TENTATIVE for r, c in squares)
+        return 0 < own <= self.profile.rack_size - len(reading.rack)
 
     def _settle(self, reading: Reading) -> LexResult:
         """Let the word list decide about unclear tiles. If it finds a disputed tile again, that

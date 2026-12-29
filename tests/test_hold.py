@@ -943,18 +943,54 @@ def test_an_old_answer_is_not_used_where_another_tile_cannot_be_the_old_one():
     assert ctrl.snapshot.board.get(6, 6) == ("A", False)
 
 
-@pytest.mark.parametrize("unclear", [(), (6,), (5, 6)])
-def test_tiles_that_are_not_submitted_are_never_left_out_of_the_board(unclear):
+@pytest.mark.parametrize(
+    "rack, placed, unclear",
+    [
+        ("CATSO", (5, 6, 7), ()),
+        ("CATSO", (5, 6, 7), (6,)),
+        ("CATSO", (5, 6, 7), (5, 6)),
+        ("CATO", (7,), (7,)),
+        ("ATO", (5, 7), (5, 7)),
+    ],
+)
+def test_tiles_that_are_not_submitted_are_never_left_out_of_the_board(rack, placed, unclear):
     """No play may be shown for a board without tiles that are in view."""
     rec, ctrl, tick = make("CATSO")
-    rec.current = reading("CATSO", board={(6, 5): "C", (6, 6): "A", (6, 7): "T"})
-    for c in (5, 6, 7):
+    rec.current = reading(rack, board={(6, 5): "C", (6, 6): "A", (6, 7): "T"})
+    for c in placed:
         cell, doubt = rec.current.cells[6][c], c in unclear
         rec.current.cells[6][c] = replace(cell, state=TENTATIVE, uncertain=doubt)
     for _ in range(30):
         tick()
         assert ctrl.snapshot.result is None
     assert (ctrl.snapshot.status, ctrl.snapshot.detail) == (Status.READING, WAITING)
+
+
+def test_unclear_tiles_that_are_not_submitted_count_also_after_another_move():
+    rec, ctrl, tick = make("CATSO")
+    word = {(6, 6): "A", (6, 7): "T"}
+    rec.current = reading("CATSO", word)
+    tick(12)
+    rec.current = reading("ATO", {**word, (7, 7): "O"})  # the opponent made TO
+    for c in (5, 8):
+        rec.current.cells[6][c] = replace(X_OR_K, state=TENTATIVE)
+    tick(70)
+    assert (ctrl.snapshot.status, ctrl.snapshot.detail) == (Status.READING, WAITING)
+
+
+@pytest.mark.parametrize("squares", [((9, 9),), ((8, 8), (8, 9))])
+def test_before_the_first_play_not_every_shape_is_a_tile_that_is_not_submitted(squares):
+    """The reader marks all of them so. A label is there while the rack is full, and a tile in the
+    hand can lie over two squares."""
+    rack = "CATSOTE"[: PROFILE.rack_size]
+    rec, ctrl, tick = make(rack)
+    label = len(squares) == 1
+    for tiles, looks, shapes in ((rack, 12, squares if label else ()), (rack[:-1], 60, squares)):
+        rec.current = reading(tiles)
+        for r, c in shapes:
+            rec.current.cells[r][c] = replace(X_OR_K, state=TENTATIVE)
+        tick(looks)
+        assert ctrl.snapshot.status == Status.READY and ctrl.snapshot.rack == Counter(tiles)
 
 
 def test_known_tiles_under_a_lifted_one_are_not_another_game():
