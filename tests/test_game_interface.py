@@ -205,13 +205,15 @@ def test_small_rack_tiles_with_round_corners_are_tiles(theme):
 
 
 def test_tiles_that_touch_do_not_lie_over_each_other():
-    """Tiles that were just placed are larger than their squares, so they touch."""
+    """Tiles that were just placed are larger than their squares, so they touch. Some themes draw
+    an outline around them."""
     pairs = 0
-    for theme in ("mosaic", "apricot"):
+    sizes = {"mosaic": 36, "apricot": 36, "candy": 48, "ember": 52, "harbor": 44, "meadow": 44}
+    for theme, size in sizes.items():
+        reader = Recognizer(calibrate_on(theme, [1000, 1001], size), demo_profile("demo_garden"))
         for seed in (1, 2, 3):
-            scene = random_scene(seed, theme=theme, cell=36, tentative=True)
+            scene = random_scene(seed, theme=theme, cell=size, tentative=True)
             img, labels = render(scene)
-            reader = Recognizer(calibrate_on(theme, [1000, 1001], 36), demo_profile("demo_garden"))
             reading = reader.read(img)
             placed = {
                 (r, c)
@@ -223,7 +225,7 @@ def test_tiles_that_touch_do_not_lie_over_each_other():
             for r, c in placed:
                 assert lies_across(img, reading.grid.cell_rect(r, c)) is None
                 assert reading.cells[r][c].letter == labels["board"][r][c]["letter"]
-    assert pairs >= 4
+    assert pairs >= 12
 
 
 def test_a_covered_tile_is_a_wall_and_a_known_one_stays_known():
