@@ -192,9 +192,10 @@ one of these:
 
 The loop then forgets the known tiles, the answers for squares, the numbers and the open question.
 It reads the same picture again without them. While a tile is out of the rack, a changed square
-can be under the player's hand, so it is no proof. An unclear shape proves nothing then, also if
-an opponent plays at the same time. A tile is out while the rack has fewer tiles than the fullest
-rack of this game.
+can be under the player's hand. So for 5 seconds it is no proof. After that, the loop takes the
+board for another one. An unclear shape proves nothing while a tile is out, also if an opponent
+plays at the same time. A tile is out while the rack has fewer tiles than the fullest rack of this
+game.
 
 The board of Letter League repeats its pattern, so the tiles of the old game can put an empty new
 board in the wrong place. The [star on the start square](vision.md) shows this. The next look then
@@ -202,7 +203,8 @@ finds the board without the old tiles.
 
 Answers and numbers also go when a confirmed look shows their square empty. Numbers can come from
 looks that were never confirmed, for example of a board that was in view for a moment. They go as
-soon as one of their tiles is gone.
+soon as one of their tiles is gone. A look confirms the number of a tile only if it shows the tile
+clearly. It is not enough that the word list settles the letter.
 
 ## Guarantees and how they are tested
 
@@ -264,6 +266,8 @@ placement keeping the suggestion, and corrections that stick.
   zoom, if more tiles in view look as before than differ. A blank and a normal tile with the same
   letter are lookalikes too. If another game has such a tile on the same square, and nothing else
   in view differs, the loop cannot tell the games apart.
+- A game that is in view for less than three looks can go unseen. If the next game then has the
+  same letters on the same squares, it keeps the numbers of the one before.
 - An opponent can play the same letter that you hold in your hand. If the game does not
   highlight the last move, the loop takes the new tile for yours. The old plays stay until your
   tile is back in the rack.
