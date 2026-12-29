@@ -196,6 +196,14 @@ def test_a_row_of_played_tiles_is_not_the_rack():
             assert any(a <= x <= a + w and b <= y <= b + h for a, b, w, h in slots), (seed, tile)
 
 
+@pytest.mark.parametrize("theme", ["slate", "harbor"])
+def test_small_rack_tiles_with_round_corners_are_tiles(theme):
+    """They fill less of their box than large ones, but more than the bag does."""
+    img, labels = render(random_scene(21, theme=theme, cell=24))
+    reader = Recognizer(calibrate_on(theme, [1000, 1001, 1002], 24), demo_profile("demo_garden"))
+    assert "".join(t.letter or "?" for t in reader.read(img).rack) == truth_rack(labels)
+
+
 def test_tiles_that_touch_do_not_lie_over_each_other():
     """Tiles that were just placed are larger than their squares, so they touch."""
     pairs = 0

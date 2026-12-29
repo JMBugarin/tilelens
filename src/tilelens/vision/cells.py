@@ -17,7 +17,7 @@ FLAT = 4  # a surface of one color has channels that differ by at most this much
 ACROSS = 0.15  # of a side of a square; a tile that nothing covers has less than 0.06
 A_LITTLE = 0.08  # enough to explain why a letter is unclear
 TOUCHING = 0.7  # of the side between two tiles that touch
-SOLID = 0.86  # a tile fills this much of its box, a circle less than 0.8
+SOLID = 0.82  # a tile fills this much of its box, a small one too; a circle less than 0.8
 
 
 UNIT = np.arange(256, dtype=np.float32) / np.float32(255.0)
