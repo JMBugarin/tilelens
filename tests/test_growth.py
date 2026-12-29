@@ -494,14 +494,14 @@ def test_a_chance_fit_of_a_few_squares_is_not_a_board(grown_profile, grown, crop
         locate_board(packed(*grown, 0.7, crop, seed), grown_profile)
 
 
-def same_squares(view, grid, squares, zoom=1.0):
+def same_squares(view, grid, squares, zoom=1.0, within=0.25):
     """Do these squares of the grid keep their row and column in the view?"""
     for r, c in squares:
         x, y, w, h = grid.cell_rect(r, c)
         now = view.grid
         row = (zoom * (y + h / 2) - now.y0) / now.pitch_y - 0.5
         col = (zoom * (x + w / 2) - now.x0) / now.pitch_x - 0.5
-        if max(abs(row - r), abs(col - c)) > 0.25:
+        if max(abs(row - r), abs(col - c)) > within:
             return False
     return True
 
@@ -842,3 +842,34 @@ def test_what_the_reader_knows_about_a_square_moves_with_it(grown_profile):
     reader.shift(12, 0)
     assert reader.board_fixes == {(17, 6): ["fix"]}
     assert reader.stamp_memory == {(17, 6, "A"): 3} and reader.unconfirmed == {(17, 6, "A")}
+
+
+@pytest.mark.parametrize("right,down", [(6, 0), (14, 0), (22, 0), (0, 10), (0, -14)])
+def test_a_small_movement_along_one_side_is_seen(grown_profile, grown, right, down):
+    """Most squares keep their color then. The word that is played after it counts."""
+    grid, img = grown
+    before = taken_back(grid, img, LAST_WORD)
+    ctrl, frames, clock = live(grown_profile)
+    move = 1.0, right, down
+    watch(ctrl, frames, clock, before, zoomed(before, *move), zoomed(img, *move))
+    there = moved_grid(grid, *move)
+    squares = [(r, c) for r in range(15, 30) for c in range(14, 40)]
+    assert same_squares(ctrl.recognizer.view, there, squares, within=0.06)
+    assert board_of_the_plays(ctrl, there) == WORDS | LAST_WORD
+
+
+@pytest.mark.parametrize("over", ["the picture", "a window"])
+def test_what_changes_in_each_look_is_not_a_movement(grown_profile, grown, over):
+    """The noise of a stream, or a video in a window over a part of the board."""
+    rng, img = np.random.default_rng(4), grown[1]
+    reader = new_reader(grown_profile)
+    reader.read(img)
+    for _ in range(6):
+        look = img.copy()
+        if over == "a window":
+            video = rng.integers(0, 256, (20, 12, 3), np.uint8)
+            look[200:1000, 900:1500] = cv2.resize(video, (600, 800))
+        else:
+            look = np.clip(img + rng.normal(0, 4, img.shape), 0, 255).astype(np.uint8)
+        assert reader.read(look).visible
+    assert reader.locates == 1
