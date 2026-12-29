@@ -8,7 +8,7 @@ from tilelens.rules.profile import demo_profile
 from tilelens.state.controller import NO_TILE, WAITING, LiveController, Status
 from tilelens.state.worker import InlineSolver
 from tilelens.synth.game import FakeGame
-from tilelens.synth.views import with_appearance
+from tilelens.synth.views import ViewSpec, render_view, with_appearance
 from tilelens.vision.autoread import ViewReader, calibrate_auto
 from tilelens.vision.evaluate import calibrate_on
 from tilelens.vision.recognizer import COMMITTED, UNSEEN, CellRead, Recognizer
@@ -19,15 +19,15 @@ START = (6, 6)
 class FirstTurn:
     """A game without a word on its board, and the live loop that watches it."""
 
-    def __init__(self, kind, theme, rack="WHISTLE"):
-        self.game = FakeGame(seed=5, theme=theme, cell=44)
+    def __init__(self, kind, theme, rack="WHISTLE", cell=44):
+        self.game = FakeGame(seed=5, theme=theme, cell=cell)
         self.empty = Board(self.game.profile.width, self.game.profile.height)
         self.game.board, self.game.recent, self.game.rack = self.empty, (), list("WHISTLE")
         if kind == "found":
             profile = with_appearance(demo_profile("demo_garden"), theme)
             self.reader = ViewReader(calibrate_auto(self.game.frame(), profile, "WHISTLE"), profile)
         else:
-            calibration = calibrate_on(theme, [1000, 1001, 1002], 44)
+            calibration = calibrate_on(theme, [1000, 1001, 1002], cell)
             self.reader = Recognizer(calibration, self.game.profile)
         self.game.rack = [None if ch == "." else ch for ch in rack]
         self.now = 0.0
@@ -125,3 +125,60 @@ def test_a_tile_beside_the_start_square_is_the_first_word():
     turn.game.board = turn.empty.with_tiles((Tile(6, 7, "A", False),))
     cells = turn.reader.read(turn.game.frame()).cells
     assert cells[6][7].state == COMMITTED and cells[6][6] != CellRead()
+
+
+@pytest.mark.parametrize(
+    "theme,cell",
+    [("slate", 44), ("paper", 38), ("meadow", 48), ("apricot", 40), ("mosaic", 36), ("candy", 46)],
+)
+def test_the_sign_is_known_with_a_tile_beside_it(theme, cell):
+    """The edge of that tile reaches into the start square."""
+    turn = FirstTurn("calibrated", theme, cell=cell)
+    for square in ((6, 5), (6, 7), (5, 6), (7, 6)):
+        turn.game.tentative = {square: ("H", False)}
+        assert turn.reader.read(turn.game.frame()).cells[6][6] == CellRead()
+
+
+@pytest.mark.parametrize("theme", ["ember", "meadow", "apricot", "slate"])
+def test_the_sign_is_known_at_another_zoom(theme):
+    turn = FirstTurn("found", theme)
+
+    def shown(zoom):
+        spec = ViewSpec((1100, 900), zoom, (0.5, 0.56))
+        return render_view(turn.game.scene(), spec)[0]
+
+    profile = turn.reader.profile
+    reader = ViewReader(calibrate_auto(shown(1.0), profile, "WHISTLE"), profile)
+    reader.board_confirmed(reader.read(shown(1.0)))
+    turn.game.rack[2], turn.game.tentative = None, {(6, 7): ("I", False)}
+    for zoom in (0.7, 0.8, 1.2, 1.4, 1.8):
+        assert reader.read(shown(zoom)).cells[6][6] == CellRead()
+
+
+@pytest.mark.parametrize("theme", ["meadow", "apricot", "slate", "candy", "ember"])
+@pytest.mark.parametrize("word", ["HE", "MUG"])
+def test_a_blank_that_lands_first_is_no_sign(theme, word):
+    """For one look the first tile of the word is the only one on the board."""
+    turn = FirstTurn("calibrated", theme)
+    r, c = START
+    tiles = [Tile(r, c + k, ch, k == 0) for k, ch in enumerate(word)]
+    for landed, looks in ((1, 1), (len(tiles), 60)):
+        turn.game.board = turn.empty.with_tiles(tuple(tiles[:landed]))
+        turn.look(looks)
+    assert turn.loop.last_reading.cells[r][c] != CellRead() and not turn.over_start()
+
+
+def test_rescan_forgets_the_sign():
+    """The app started when the first tile of a word was alone on the board."""
+    turn = FirstTurn("calibrated", "meadow")
+    r, c = START
+    tiles = Tile(r, c, "H", True), Tile(r, c + 1, "E", False)
+    turn.reader._signs.clear()
+    turn.game.board = turn.empty.with_tiles(tiles[:1])
+    turn.reader.board_confirmed(turn.reader.read(turn.game.frame()))
+    turn.game.board = turn.empty.with_tiles(tiles)
+    turn.look(20)
+    assert turn.over_start()
+    turn.loop.rescan(take_back=True)
+    turn.look(20)
+    assert not turn.over_start()

@@ -654,7 +654,8 @@ class LiveController:
             old = cell.state != TENTATIVE and not self._fresh_letters(reading, [_shows(cell)])
             return cell.only_color or old
 
-        unclear = {(r, c) for r, c in new if reading.cells[r][c].unclear_letter}
+        cells = {(r, c): reading.cells[r][c] for r, c in new}
+        unclear = {square for square, x in cells.items() if x.unclear_letter or x.own_look}
         shown = {square for square in {*new} - unclear if named(*square)}
         hands = (len(hand & unclear) + bool(hand & shown) for hand in _hands(unclear, unclear))
         return len(new) - max(hands, default=1) + 1
@@ -687,7 +688,16 @@ class LiveController:
         self._check_reading = None
         self._read = None
         rack = reading.rack_counter()
-        taken, new = self._moved(reading) or (0, ())
+        moved = self._moved(reading)
+        taken, new = moved or (0, set())
+        own = self._own_over(reading) if moved else set()
+        for_long = now - self._candidate_since >= HAND_LONG
+        if own and not (taken or new or for_long) and self._showing():
+            self._stable_sig = None  # in the player's hand, and its place in the rack shows it too
+            self._wait_for_submit()
+            return
+        if taken and self._fewest(reading, new | own) <= taken:
+            new = new | own
         # a tile that lies over a played one is still in the player's hand
         over = self._under_hand or any(self.last_confirmed[0].get(*sq) for sq in new)
         fewest = self._fewest(reading, new)
@@ -763,6 +773,13 @@ class LiveController:
             confirmed(reading, doubtful)
         self._confirm(reading.placed(), rack, order, now, doubted)
         self._keep_look(reading, sig)
+
+    def _own_over(self, reading: Reading) -> set[tuple[int, int]]:
+        """The squares that were empty, and where something lies now that looks like a tile of the
+        rack."""
+        before = self.last_confirmed[0].cells
+        over = {(r, c) for r, c in self._vague if reading.cells[r][c].own_look}
+        return {(r, c) for r, c in over if before[r][c] is None}
 
     def _hand_over(self, reading: Reading) -> bool:
         """Something new lies over up to 2 x 2 squares, like a tile in the player's hand."""
@@ -966,11 +983,14 @@ class LiveController:
         can also cover it. With too little else in view that looks as before, an unclear shape
         that cannot be its letter, and that similar letter, can be another game's: then the word
         list or the player decides."""
-        for (r, c), known in self.memory.tiles.items():
+        for (r, c), known in list(self.memory.tiles.items()):
             cell = reading.cells[r][c]
             if (r, c) in self._covered:
                 pass
             elif not cell.letter or cell.state == TENTATIVE:
+                continue
+            elif self._was_fading(reading, cell, known):
+                del self.memory.tiles[(r, c)]
                 continue
             elif cell.uncertain and not cell.is_other(known.letter):
                 can_be = known.score == NAMED or known.letter in (cell.letter, *cell.candidates)
@@ -1010,6 +1030,14 @@ class LiveController:
         it did before, so there another letter is another tile."""
         zoomed = abs(reading.grid.pitch_x - known.size) > SAME_SIZE * known.size
         return zoomed and known.letter in (cell.letter, *cell.candidates)
+
+    @staticmethod
+    def _was_fading(reading: Reading, cell: CellRead, known: KnownTile) -> bool:
+        """The number of a blank that fades in looks normal at first. The same size shows a tile in
+        the same way, so what the number shows now counts."""
+        sure = known.blank or known.score == NAMED
+        same_size = abs(reading.grid.pitch_x - known.size) <= SAME_SIZE * known.size
+        return cell.odd_value and cell.letter == known.letter and same_size and not sure
 
     def _misread(self, reading: Reading, cell: CellRead, known: KnownTile) -> bool:
         """The known tile was read better than this clear read of it, or the player named it."""
