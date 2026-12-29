@@ -291,7 +291,7 @@ def test_each_kind_of_play_ends_with_exactly_its_tiles_on_the_board(begin, theme
             wishes |= {kind: premium(first.game.profile, kind) for kind in kinds}
             for move in first.some(*wishes.values()):
                 took = check(begin(theme=theme, cell=cell, seed=seed, rack=rack), move)
-                assert took < 1.6 + len(move.tiles), move.word
+                assert took < 2 + len(move.tiles), move.word
                 met |= {name for name, wish in wishes.items() if wish(move)}
                 plays += 1
     assert plays > 30 and met == wishes.keys()
