@@ -62,15 +62,15 @@ the live controller at 10 Hz, the recognizer, the solver worker process, the ove
 panel. In in-process mode frames come straight from the fake game window; in screen mode they come
 from real screen capture.
 
-Measured on December 28, 2026 at `872e460`. Each run has 40 game events. The seed sets the
+Measured on December 28, 2026 at `929ae90`. Each run has 40 game events. The seed sets the
 moves.
 
 | Mode | Seed | Position changes | Median | p95 | Worst | Stale results shown |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| in-process frames | 3 | 20 | 231 ms | 296 ms | 331 ms | 0 |
-| in-process frames | 4 | 23 | 172 ms | 277 ms | 282 ms | 0 |
-| real screen capture | 3 | 20 | 255 ms | 279 ms | 383 ms | 0 |
-| real screen capture | 4 | 23 | 164 ms | 255 ms | 274 ms | 0 |
+| in-process frames | 3 | 20 | 255 ms | 295 ms | 342 ms | 0 |
+| in-process frames | 4 | 23 | 172 ms | 268 ms | 268 ms | 0 |
+| real screen capture | 3 | 20 | 252 ms | 294 ms | 388 ms | 0 |
+| real screen capture | 4 | 23 | 197 ms | 288 ms | 302 ms | 0 |
 
 Every change got its result. The README uses the real-screen run with seed 3, the slower of the
 two. With the same seed, the run of October 20 measured 572 ms median, 619 ms p95 and 680 ms
@@ -78,16 +78,22 @@ worst.
 
 - Most of the time is spent waiting on purpose. A position must look the same on three
   consecutive frames at 10 Hz before it is trusted: 200 ms from the first of them to the third,
-  and up to 100 ms until the first. An opponent's move fades in, and its tiles read the same
-  before the last animation frame. The count starts earlier then, so these changes can take less
-  than 200 ms.
-- Reading takes about 23 ms per frame and the search takes a few ms on the demo list. The
-  search starts on the second equal frame, so its result is usually ready at the third.
+  and up to 100 ms until the first. That last part depends on how far apart the timers of the
+  game window and of the loop start, which is different in each run. So two runs with the same
+  seed can differ by some tens of milliseconds. An opponent's move fades in, and its tiles read
+  the same before the last animation frame. The count starts earlier then, so these changes can
+  take less than 200 ms.
+- Reading takes 17 to 23 ms per frame ([vision](vision.md#measured-accuracy)) and the search takes a
+  few ms on the demo list. The search starts on the second equal frame, so its result is usually
+  ready at the third.
 - In the slowest change of seed 3, a rack tile is unclear. The benchmark answers the question
   the way a player would, and the time includes the answer.
+- An earlier run of this seed on the real screen ran while other programs used the processor. One of
+  its 20 changes took 1,561 ms ([raw JSON](../benchmarks/results/e2e-screen-busy.json)). The run in
+  the table did not show it again, and the cause is not known.
 - The real-screen rows (`--mode screen`) are the full app, including real screen capture of the
   fake game window and the overlay drawing ghost tiles on screen. The two runs sampled the
-  ghost-tile squares in 284 captures, and the largest mean difference from the game's own frame
+  ghost-tile squares in 280 captures, and the largest mean difference from the game's own frame
   was 5.2, which is animation noise; a captured ghost tile differs by tens. The overlay was
   never captured.
 - After two quiet seconds the loop looks four times a second instead of ten, so the first move

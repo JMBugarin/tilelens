@@ -11,7 +11,7 @@
 
 > A side project for experimenting with computer vision and word search, not for competitive or ranked play (assistance tools can get accounts banned). It never clicks or places anything, and is not affiliated with any game or company.
 
-On a captured test window, the panel updated a median **255 ms** after the board settled (p95 279 ms, worst 383 ms, 20 changes, measured December 28, 2026 at `872e460`). That includes three stable frames, recognition and search. [Timing method](docs/performance.md)
+On a captured test window, the panel updated a median **252 ms** after the board settled (p95 294 ms, worst 388 ms, 20 changes, measured December 28, 2026 at `929ae90`). That includes three stable frames, recognition and search. [Timing method](docs/performance.md)
 
 ## Highlights
 
