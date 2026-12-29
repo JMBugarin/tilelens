@@ -38,10 +38,10 @@ When a tile is unclear the loop works in this order before it asks anything:
 4. **Walls and questions.** What is still unclear after about 0.6 s (so animations and hover
    states can pass) is carried on: an unclear board square becomes a wall that no suggestion
    may touch, and an unclear rack tile is left out of the search. In a new position the plays
-   without an unclear rack tile do not wait for the 0.6 s. The panel shows the best candidates
-   as letter buttons, a small letter for a blank, and the overlay rings that tile in amber; the
-   compact panel shows an amber dot. One tap teaches the tile, and the next look at the same
-   picture uses it. Nothing is asked while a play is held. A question belongs to the position on
+   without an unclear rack tile do not wait for the 0.6 s. The panel offers the
+   likeliest letters, all letters, and "Not a tile", and the overlay rings that tile in amber;
+   the compact panel shows an amber dot. One answer teaches the tile, and the next look at the
+   same picture uses it. Nothing is asked while a play is held. A question belongs to the position on
    show. When that position goes, the question goes with it, and the loop asks again if the
    tile is still unclear.
 

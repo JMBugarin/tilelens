@@ -40,7 +40,8 @@ On a captured test window, the panel updated a median **255 ms** after the board
    that read unclear are settled in this order: remembered tiles, then the word list (the
    next-best letter that makes every word through the square valid), then a lone-tile check.
    What is still unclear never stops the suggestions: an unclear square is treated as a wall
-   and the panel names the tile and offers its best letters as buttons.
+   and the panel names the tile and offers its likeliest letters, all letters, and "Not a
+   tile" as buttons.
 5. **Search.** A word graph (DAWG) search runs in a separate process. It finds every legal
    placement and keeps the top three by total score, premiums and crossing words included. A
    result is shown only while the board on screen is still the position it was computed for.
