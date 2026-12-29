@@ -49,8 +49,9 @@
   differ from the letter's value at 100%, 125% and 150%. At some sizes between them it misses one.
   In a few fonts with thin or unusual digits, a number can still be read as another one.
 - **Similar letters.** C, D, G, O and Q look nearly the same in a small picture. TileLens asks
-  about them more often than about other letters, until it has seen each of them. If a panel hides
-  a part of a tile, the rest can look like another letter, for example an N like an I.
+  about them more often than about other letters, until it has seen each of them. Until then it
+  can, in rare cases, take one for another without a question, for example a G for an O. If a panel
+  hides a part of a tile, the rest can look like another letter, for example an N like an I.
 - **Automatic calibration needs clear colors.** It finds the board by the colors of its squares
   and by the light lines between them. It refuses `paper`, which has nearly white squares, and
   `candy`, where white tiles look like those lines. In `harbor` a played tile looks like a rack
