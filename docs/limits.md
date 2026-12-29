@@ -14,7 +14,8 @@
     another color, TileLens can ask once more.
   - If the picture looks exactly like a letter, the answer holds only for its square and for its
     place on the screen.
-  - TileLens keeps the last 40 of these answers. A new calibration and Rescan delete them.
+  - TileLens keeps the last 40 of these answers. **Rescan** and a new calibration by hand delete
+    them. A new automatic calibration keeps them.
   - A tile that an icon hides in part is not read until the icon is gone, unless it was read
     before.
   - If the rack is hidden and a row of played tiles is in the lower part of the screen, that row
