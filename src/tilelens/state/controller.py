@@ -654,7 +654,8 @@ class LiveController:
             old = cell.state != TENTATIVE and not self._fresh_letters(reading, [_shows(cell)])
             return cell.only_color or old
 
-        unclear = {(r, c) for r, c in new if reading.cells[r][c].unclear_letter}
+        cells = {(r, c): reading.cells[r][c] for r, c in new}
+        unclear = {square for square, x in cells.items() if x.unclear_letter or x.own_look}
         shown = {square for square in {*new} - unclear if named(*square)}
         hands = (len(hand & unclear) + bool(hand & shown) for hand in _hands(unclear, unclear))
         return len(new) - max(hands, default=1) + 1
@@ -695,6 +696,8 @@ class LiveController:
             self._stable_sig = None  # in the player's hand, and its place in the rack shows it too
             self._wait_for_submit()
             return
+        if taken and self._fewest(reading, new | own) <= taken:
+            new = new | own
         # a tile that lies over a played one is still in the player's hand
         over = self._under_hand or any(self.last_confirmed[0].get(*sq) for sq in new)
         fewest = self._fewest(reading, new)

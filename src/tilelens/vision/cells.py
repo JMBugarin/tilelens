@@ -172,9 +172,9 @@ def is_whole(img: np.ndarray, rect: tuple[int, int, int, int]) -> bool:
 
 
 def shape_on(img: np.ndarray, rect: tuple[int, int, int, int]):
-    """The color, and the width and height in squares, of what lies on this square. None if it goes
-    on far beyond it."""
-    return next(((color, sides) for color, _, sides, _ in _shapes(img, rect)), None)
+    """The color, the width and height in squares, and the shape of what lies on this square. None
+    if it goes on far beyond it."""
+    return next(((color, sides, box) for color, box, sides, _ in _shapes(img, rect)), None)
 
 
 def _outlines(img: np.ndarray, rect, m: int, color: np.ndarray) -> bool:

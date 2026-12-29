@@ -141,6 +141,9 @@ Every start and release is written, with its reason, to `events.log` in the data
      is the tile in your hand if it is new, if it lies over 2 x 2 squares at most, and if the rack
      misses a tile that is not on the board. The loop then waits for up to 15 seconds. After that,
      it is more likely a sign of the game over a played tile.
+     A tile that you laid can also look like that. It has the color and the size of a rack tile. If
+     such things over squares that were empty explain all missing tiles, the loop waits for as
+     long as they lie there.
    - The rack can still show the tile that you hold. If what lies over an empty square has the color
      and the size of a rack tile, and nothing else changed, the loop also waits for up to 15
      seconds.

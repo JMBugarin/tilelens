@@ -20,10 +20,12 @@ from tilelens.vision.cells import (
     RING,
     SAME_SURFACE,
     SOLID,
+    WHOLE,
     Blob,
     corner_mark_ink,
     crop,
     extract_glyph,
+    fill_of,
     find_tile_blobs,
     is_whole,
     lab_distance,
@@ -954,14 +956,17 @@ class ViewReader:
 
     def _mark_own(self, cells, img: np.ndarray, grid: Grid) -> None:
         """What lies over a square can look like a tile of the rack. The game's buttons have that
-        color too, but another size."""
+        color too, but another size. A sign over a played tile hides a part of it."""
         for r, row in enumerate(cells):
             for c, cell in enumerate(row):
-                shape = shape_on(img, grid.cell_rect(r, c)) if cell.under else None
+                rect, empty = grid.cell_rect(r, c), self.expected[r, c]
+                shape = shape_on(img, rect) if cell.under else None
                 if shape is not None:
-                    off = float(np.linalg.norm(shape[0] - self.rack_lab[:3]))
-                    empty = float(np.linalg.norm(shape[0] - self.expected[r, c]))
-                    cell.own_look = off < min(OWN_COLOR, empty) and max(shape[1]) < ONE_TILE
+                    color, sides, box = shape
+                    off = float(np.linalg.norm(color - self.rack_lab[:3]))
+                    near = off < min(OWN_COLOR, float(np.linalg.norm(color - empty)))
+                    whole = max(sides) < ONE_TILE and fill_of(box) >= WHOLE
+                    cell.own_look = near and (whole or self._in_hand(img, rect, empty))
 
     def _remember_tiles(self, reading: Reading) -> None:
         """Where tiles were last seen, so a later view of a repeating board lines up with them."""

@@ -149,3 +149,36 @@ def test_a_small_tile_held_still_and_then_laid_keeps_the_plays(
     for _ in range(40):
         h.tick()
         assert h.ctrl.snapshot.result is plays
+
+
+def test_a_laid_tile_that_reads_as_covered_keeps_the_plays_while_it_lies_there():
+    rec, loop, tick = make("CATSO")
+    tick(12)
+    plays = loop.snapshot.result
+    rec.current = reading("CATO")
+    rec.current.cells[3][3] = CellRead(state=UNSEEN, under=True, own_look=True)
+    tick(400)
+    assert loop.snapshot.result is plays
+
+
+def test_a_laid_tile_of_a_found_board_keeps_the_plays_while_it_lies_there(calibration):
+    h, _ = _found(calibration, seed=5, theme="meadow", cell=44)
+    plays = h.ctrl.snapshot.result
+    tile = plays.moves[0].tiles[-1]
+    h.game.rack[h.game.rack.index(tile.letter)] = None
+    h.game.tentative[tile.row, tile.col] = tile.letter, tile.blank
+    for _ in range(200):
+        h.tick()
+        assert h.ctrl.snapshot.result is plays
+    assert h.ctrl.last_reading.cells[tile.row][tile.col].own_look
+
+
+@pytest.mark.parametrize("theme", ["meadow", "ember"])
+def test_a_sign_over_a_played_tile_does_not_make_it_a_laid_one(calibration, theme):
+    h, _ = _found(calibration, seed=5, theme=theme, cell=44)
+    img = h.game.frame()
+    tile = next(t for t in h.game.board.tiles() if not t.blank)
+    x, y, w, _ = h.game.geometry.cell_rect(tile.row, tile.col)
+    cv2.circle(img, (x + w - w // 5, y + w // 5), w // 5, (220, 60, 120), -1, cv2.LINE_AA)
+    cell = h.ctrl.recognizer.read(img).cells[tile.row][tile.col]
+    assert cell.under and not cell.own_look
