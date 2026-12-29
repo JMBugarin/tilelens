@@ -392,11 +392,12 @@ class Game:
 
     # what the controller sees
 
-    def show(self, frames=None):
+    def show(self, frames=None, least=1):
         """Let the controller look at the table some times."""
         view = self.view()
         still = self.rng.random() < self.equal_frames
-        for _ in range(self.rng.choice((1, 1, 2, 3, 4, 8, 20)) if frames is None else frames):
+        looks = self.rng.choice((1, 1, 2, 3, 4, 8, 20)) if frames is None else frames
+        for _ in range(max(looks, least)):
             if not still or not self.shots or self.shots[-1] != view:
                 self.shot(view)
             self.look(view)
@@ -634,7 +635,7 @@ class Game:
         self.show()
 
     def undo(self):
-        """The last play is taken back."""
+        """The last play is taken back. The next tile comes later than in three looks here too."""
         self.recall()
         if self.last_play is None:
             return
@@ -645,7 +646,7 @@ class Game:
         for square in tiles:
             del self.board[square]
         self.rack, self.fresh = rack or self.rack, frozenset()
-        self.show()
+        self.show(least=4)
 
     def lift(self):
         """A tile is in the player's hand, sometimes over the board."""
@@ -858,7 +859,7 @@ class Game:
         """A square that showed a tile clearly is empty now, or clearly shows another tile or
         number, or a tile that is not submitted."""
         tiles = {sq: (t, submitted) for sq, t, submitted in view.tiles}
-        out = len(view.rack) < self.ctrl._most_tiles
+        out = len(view.rack) < RACK
         for sq, was in self.old.items():
             t, submitted = tiles.get(sq, (None, False))
             if view.sees(sq) and not submitted:

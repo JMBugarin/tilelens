@@ -793,7 +793,8 @@ OUT_OF_VIEW = CellRead(state="unseen")
     "rack, was, now, first, asked_again",
     [
         ("CATSO", X_OR_K, played("T"), OUT_OF_VIEW, True),
-        ("CATSO", X_OR_K, CellRead(), OUT_OF_VIEW, True),
+        ("CATSO", X_OR_K, CellRead(), OUT_OF_VIEW, False),  # something else than a tile was there
+        ("CATSO", X_OR_K, CellRead(), X_OR_K, True),  # but not if a known tile changed too
         ("CATSO", maybe_blank("T", "S"), played("S"), OUT_OF_VIEW, True),
         ("CATSO", X_OR_K, played("X"), OUT_OF_VIEW, False),  # the same tile is clear by now
         ("CATSO", X_OR_K, played("X"), X_OR_K, False),  # so two tiles fit, and only the C does not
@@ -815,6 +816,21 @@ def test_an_unclear_tile_can_tell_two_games_apart(rack, was, now, first, asked_a
     beside_the_blank("CATSO", now, first)
     tick(12)
     assert (ctrl.snapshot.board.get(6, 6) != ("A", True)) == asked_again
+
+
+@pytest.mark.parametrize("seconds", [0.5, 1.5, 7])
+def test_what_passes_over_empty_squares_does_not_show_another_game(seconds):
+    """A badge or an animation can look like some unclear letters."""
+    rec, ctrl, tick = game_with_an_answered_blank(6)
+    without = rec.current
+    rec.current = copy.deepcopy(without)
+    for r, c in ((5, 6), (5, 7), (4, 6), (4, 7)):
+        rec.current.cells[r][c] = X_OR_K
+    tick(int(10 * seconds))
+    rec.current = without
+    tick(12)
+    snap = ctrl.snapshot
+    assert snap.board.get(6, 6) == ("A", True) and not snap.unsure
 
 
 def test_a_tile_that_became_clear_does_not_show_another_game():
@@ -879,17 +895,51 @@ def test_a_known_tile_needs_others_to_replace_a_clear_one(named, shown, unseen, 
         assert ctrl.snapshot.board.get(6, 6) == (choices[0], False) and not ctrl.snapshot.unsure
 
 
-def test_a_new_game_is_seen_although_a_tile_left_the_rack():
-    """At first the O can be in the player's hand, over the C."""
+@pytest.mark.parametrize("opponent", [False, True])
+@pytest.mark.parametrize("seconds", [1, 4, 8])
+def test_a_tile_in_the_hand_covers_a_played_one(seconds, opponent):
+    """The O of the rack lies exactly over the T for a while. That is no other game, and the T is
+    there all the time."""
     rec, ctrl, tick = game_with_an_answered_blank(6)
-    rec.current = reading("CATS", {(6, 5): "O", (6, 7): "T", (6, 8): "S"})
-    rec.current.cells[6][6] = maybe_blank("A")
-    tick(12)
-    assert ctrl.snapshot.detail == WAITING and not ctrl.snapshot.unsure
-    tick(58)
+    row = {(6, 5): "C", (6, 7): "T", (6, 8): "S"} | ({(7, 7): "A"} if opponent else {})
+    for rack, over in (("CATS", {(6, 7): "O"}), ("CATSO", {})):
+        rec.current = reading(rack, row | over)
+        rec.current.cells[6][6] = maybe_blank("A", "O")
+        for _ in range(10 * seconds):
+            tick()
+            board = ctrl.snapshot.board
+            assert board is None or (board.get(6, 6), board.letter(6, 7)) == (("A", True), "T")
     snap = ctrl.snapshot
-    assert snap.board.letter(6, 5) == "O"
-    assert [where for _, where, *_ in snap.unsure] == [(6, 6)]
+    assert snap.status == Status.READY and not snap.unsure and snap.rack == Counter("CATSO")
+
+
+@pytest.mark.parametrize("held", [False, True])
+def test_a_tile_in_the_hand_covers_the_number_of_a_played_one(held):
+    """The T of the rack has its letter's own value, and the played T under it shows a 3."""
+    rec, ctrl, tick = make("CATSO")
+    rec.current = reading("CATSO", {(6, 5): "C", (6, 6): "A", (6, 8): "S"})
+    rec.current.cells[6][7] = played("T", value=3)
+    rec.current.base_values = {"T": 1}
+    tick(12)
+    assert not held or ctrl.hold_move(0)
+    rec.current = copy.deepcopy(rec.current)
+    rec.current.rack = reading("CASO").rack
+    rec.current.cells[6][7] = played("T", own_value=True)
+    tick(70)
+    assert ctrl.snapshot.board.stamps == {(6, 7): 3}
+    assert (ctrl.hold is not None) == held and ctrl.memory.tiles[(6, 7)].stamp == 3
+
+
+@pytest.mark.parametrize("letter", ["X", "O"])
+def test_a_new_game_is_seen_although_a_tile_left_the_rack(letter):
+    """The O of the rack can lie over one square, but not over two. It does not look like an X."""
+    rec, ctrl, tick = game_with_an_answered_blank(6)
+    rec.current = reading("CATS", {(6, 5): letter, (6, 7): "T", (6, 8): "S"})
+    rec.current.cells[6][6] = maybe_blank("A") if letter == "X" else played("O")
+    tick(12)
+    snap = ctrl.snapshot
+    assert snap.status == Status.READY and snap.board.letter(6, 5) == letter
+    assert [where for _, where, *_ in snap.unsure] == ([(6, 6)] if letter == "X" else [])
 
 
 def test_the_tiles_of_another_game_are_known_after_a_doubt():
