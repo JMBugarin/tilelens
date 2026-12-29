@@ -67,5 +67,6 @@ worktree) and the current tree.
 
 ## Simulator benchmarks
 
-`bench_solver.py`, `bench_vision.py` and `bench_e2e.py` use generated boards and the fake game.
+`bench_solver.py`, `bench_vision.py`, `bench_keys.py` and `bench_e2e.py` use generated boards
+and the fake game. `bench_keys.py` also uses the real board and racks.
 They guard against regressions and are reported as such.

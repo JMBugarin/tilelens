@@ -111,6 +111,21 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   confirmed reading keeps that letter (played tiles never change). An unclear square's guess
   is not part of the position's signature, so a guess that changes from frame to frame does
   not restart the reading.
+- **Not a tile.** The answer is kept with the calibration: the shape, its color, the color
+  under it, its square and its place on the screen. The same picture is then left out when the
+  board moves, at another zoom and in the next game. A picture that clearly matches a letter is
+  a tile all the same, unless it is the one that the answer was about. Rescan deletes these
+  answers.
+- **The game's own icons.** A shape counts as a rack tile only if it fills its box like a tile
+  and has the size of the rack tiles that were seen before. A row of played tiles is not the
+  rack if another row is there. On the board, a color that runs across the edge of a square
+  belongs to something that lies over the board. A letter on it is no tile. A tile that it
+  hides in part is not read, and suggestions avoid that square until it is clear.
+- **Which letters are offered.** `src/tilelens/vision/answers.py` puts every letter in order by
+  its likeness to the stock-font shapes. A letter that this game has shown before would match
+  its own shape almost exactly, so a lower match counts against it. A letter that makes no word
+  through the square goes back, and so does one with no tile left in the set. This order only
+  decides what the player can tap. It never settles a tile.
 - **Square labels.** Tiles carry point values and labels do not. A glyph in the label ink
   color without a value mark on a premium square is a label unless it is clearly a letter; then
   it is asked about (a blank tile also has no value) instead of being read as a tile.
@@ -218,6 +233,22 @@ flagged, and one answer teaches the letter.
 - Reading a frame takes 16 to 23 ms (median), and calibrating takes under a second.
 
 Because there were no silent errors, no learned classifier was added.
+
+### The letters that a question offers
+
+`uv run python benchmarks/bench_keys.py --first-seed 100` counts how often the letter keys of the
+panel hold the letter that the tile really shows. The calibrations know few letters, as in a
+first game. The order was tuned on other boards. Raw JSON is in `benchmarks/results/keys.json`,
+and for the code before in `benchmarks/history/before-929ae90/keys.json`.
+
+| Pictures | Questions | Correct letter first, before | after | Among the keys, before | after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Zoomed and covered drawn views | 770 | 28.9% | 89.6% | 95.6% | 99.6% |
+| Whole drawn boards | 213 | 42.3% | 97.2% | 42.3% | 100.0% |
+| Real board and racks, resampled | 89 | 38.2% | 100.0% | 100.0% | 100.0% |
+| **All** | 1072 | 32.5% | 92.0% | 84.9% | 99.7% |
+
+Before, 36 of the questions were about played tiles that were taken for the rack. Now none is.
 
 ### What these numbers do not show
 

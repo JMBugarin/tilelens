@@ -5,6 +5,7 @@ from __future__ import annotations
 import contextlib
 import math
 from dataclasses import dataclass
+from itertools import accumulate
 
 from PySide6.QtCore import QMetaMethod, QPoint, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QFontMetricsF, QGuiApplication, QKeySequence, QPainter
@@ -18,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from tilelens.solver.movegen import Move
-from tilelens.state.controller import WAITING, Snapshot, Status
+from tilelens.state.controller import NO_TILE, WAITING, Snapshot, Status
 from tilelens.state.memory import Coverage
 from tilelens.state.phase import phase_of
 from tilelens.ui.cards import (
@@ -59,6 +60,7 @@ from tilelens.ui.design import (
 )
 from tilelens.ui.design.components import TONES
 from tilelens.ui.design.paint import dim, flags, paint_control_rim
+from tilelens.ui.letter_board import LetterBoard
 from tilelens.ui.panel_placement import PanelPlacer, Placement, panel_scale
 
 CONTENT_WIDTH = 340
@@ -69,6 +71,7 @@ PAGER_HEIGHT = 22
 PAGE = 3
 STALE_AFTER = 10.0
 MAX_CHIPS = 5
+CHIP_ROOM = 6
 
 ERROR, ANSWER, INFO = "error", "answer", "info"
 _RANK = {ERROR: 0, ANSWER: 1, INFO: 2}
@@ -134,7 +137,8 @@ def _letters(entry) -> tuple[str, ...]:
     for ch in ([guess] if guess else []) + list(cands):
         if ch and ch not in found:
             found.append(ch)
-    return tuple(found[:MAX_CHIPS])
+    room = accumulate(2 if ch.islower() else 1 for ch in found)  # "M blank" is a wide key
+    return tuple(ch for ch, used in zip(found, room, strict=True) if used <= CHIP_ROOM)[:MAX_CHIPS]
 
 
 def _capital(text: str) -> str:
@@ -1106,6 +1110,7 @@ class GlassPanel(GlassWindow):
         self._placer = PanelPlacer()
         self._shortcuts = self._default_shortcuts()
         self._chip_target = None
+        self._letters_for = None  # the question that has all letters open
         self._labels: list[tuple[Label, str, bool]] = []
         self.on_popover_shown = None
 
@@ -1177,6 +1182,11 @@ class GlassPanel(GlassWindow):
             full.addWidget(w)
             w.hide()
 
+        self.letter_board = LetterBoard()
+        self.letter_board.chosen.connect(self._answer)
+        self.letter_board.hide()
+        full.addWidget(self.letter_board)
+
         # notice, letter keys, footer
         self.banner = NoticeBanner()
         self.banner.hide()
@@ -1196,6 +1206,21 @@ class GlassPanel(GlassWindow):
         chips.addStretch(1)
         self.chip_row.hide()
         full.addWidget(self.chip_row)
+        self.all_key = LetterKey()
+        self.all_key.clicked.connect(self._toggle_letters)
+        self.none_key = LetterKey()
+        self.none_key.set_answer(NO_TILE, "Not a tile", "Not a tile")
+        self.none_key.clicked.connect(lambda: self._answer(NO_TILE))
+        self.more_row = QWidget()
+        more = QHBoxLayout(self.more_row)
+        self._more_lay = more
+        more.addWidget(self.all_key)
+        more.addWidget(self.none_key)
+        more.addStretch(1)
+        self.more_label = self._label("", "footnote", "secondary")
+        more.addWidget(self.more_label)
+        self.more_row.hide()
+        full.addWidget(self.more_row)
         foot = QHBoxLayout()
         foot.setContentsMargins(Space.M, 0, Space.M, Space.XS)
         foot.setSpacing(Space.S)
@@ -1286,8 +1311,9 @@ class GlassPanel(GlassWindow):
         self._cap.setSpacing(round(Space.XS * s))
         self._cap_row.setFixedHeight(round(PAGER_HEIGHT * s))
         self.pager.set_scale(s)
-        self._chips_lay.setContentsMargins(round(Space.M * s), 0, round(Space.M * s), 0)
-        self._chips_lay.setSpacing(round(Space.S * s))
+        for keys in (self._chips_lay, self._more_lay):
+            keys.setContentsMargins(round(Space.M * s), 0, round(Space.M * s), 0)
+            keys.setSpacing(round(Space.S * s))
         self._foot.setContentsMargins(
             round(Space.M * s), 0, round(Space.M * s), round(Space.XS * s)
         )
@@ -1307,8 +1333,9 @@ class GlassPanel(GlassWindow):
         self.empty.set_scale(s)
         self.setup.set_scale(s)
         self.banner.set_scale(s)
-        for key in self.chip_btns:
+        for key in (*self.chip_btns, self.all_key, self.none_key):
             key.set_scale(s)
+        self.letter_board.set_scale(s)
         self.hint_keys.setFixedHeight(round(21 * s))
         self._bar.set_scale(s)
         self.menu.set_scale(s)
@@ -1444,16 +1471,43 @@ class GlassPanel(GlassWindow):
     def _show_chips(self, view: PanelView) -> None:
         self._chip_target = None
         if view.chips is None:
-            self.chip_row.hide()
+            if not view.skeleton:  # else the same question can come back in a moment
+                self._letters_for = None
+            for w in (self.chip_row, self.more_row, self.letter_board):
+                w.hide()
             return
         kind, where, letters = view.chips
         self._chip_target = (kind, where)
-        self.chip_label.set_text("It is" if not view.more else f"It is ({view.more + 1} to answer)")
+        self._show_letters(view)
+        self.more_label.set_text(f"{view.more + 1} to answer" if view.more else "")
         for i, key in enumerate(self.chip_btns):
             key.setVisible(i < len(letters))
             if i < len(letters):
                 key.set_answer(letters[i])
-        self.chip_row.show()
+        self.chip_row.setVisible(bool(letters))
+        self.more_row.show()
+
+    def _show_letters(self, view: PanelView) -> None:
+        """All letters take the place of the plays while they are open."""
+        if self._letters_for not in (None, self._chip_target):
+            self._letters_for = None
+        is_open = self._letters_for is not None
+        self.all_key.set_answer("", "Show plays" if is_open else "All letters", "All letters")
+        self.letter_board.setVisible(is_open)
+        if is_open:
+            self.subtitle.set_text("Which letter does the tile show?")
+            self._cap_row.show()
+            self.pager.hide()
+            self.letter_board.set_kind(view.chips[0])
+            plays = [w for w in (*self.cards, self.empty, *self.skeletons) if not w.isHidden()]
+            gaps = self._stack.spacing() * max(0, len(plays) - 1)
+            self.letter_board.setMinimumHeight(sum(w.sizeHint().height() for w in plays) + gaps)
+            for w in plays:
+                w.hide()
+
+    def _toggle_letters(self) -> None:
+        self._letters_for = None if self._letters_for is not None else self._chip_target
+        self._render()
 
     def _show_footer(self, view: PanelView) -> None:
         shown = bool(view.moves) and self._age is not None
@@ -1554,8 +1608,14 @@ class GlassPanel(GlassWindow):
         self.play_stepped.emit((at + delta) % n)
 
     def _chip(self, key: LetterKey) -> None:
-        if self._chip_target is not None:
-            self.chip_clicked.emit(self._chip_target[0], self._chip_target[1], key.answer)
+        self._answer(key.answer)
+
+    def _answer(self, answer: str) -> None:
+        target = self._chip_target
+        if self._letters_for is not None:
+            self._toggle_letters()
+        if target is not None:
+            self.chip_clicked.emit(*target, answer)
 
     def _banner_action(self) -> None:
         notice = getattr(self, "_notice", None)

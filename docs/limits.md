@@ -8,6 +8,19 @@
 - **The board must be on screen.** A menu, popup or another window over the board reads as
   "Board obscured". Squares behind the game's own panels (timer, rack) are never read, and
   suggestions avoid them.
+- **Things that look like tiles.** TileLens can still ask about a sign that has the shape, the
+  color and the size of a tile and lies beside one. Answer **Not a tile**.
+  - The answer is about one picture. If the game changes the picture much, or shows it in
+    another color, TileLens can ask once more.
+  - If the picture looks exactly like a letter, the answer holds only for its square and for its
+    place on the screen.
+  - TileLens keeps the last 40 of these answers. A new calibration and Rescan delete them.
+  - A tile that an icon hides in part is not read until the icon is gone, unless it was read
+    before.
+  - If the rack is hidden and a row of played tiles is in the lower part of the screen, that row
+    can be taken for the rack.
+- **Letter keys.** The right letter can be missing from the keys, mostly on small squares.
+  **All letters** always has it.
 - **Blank tiles.** A blank scores zero, so a blank that is read as a normal tile makes a
   suggested score too high, and the word list cannot notice it. TileLens knows a blank by the
   color of its letter, by the color of its printed 0, or by a missing value.

@@ -62,9 +62,12 @@ class BoardMemory:
         self.tiles: dict[tuple[int, int], KnownTile] = {}
         self.unclear: dict[tuple[int, int], set[str]] = {}  # square: what its tile can be
 
-    def remember(self, row: int, col: int, tile: tuple[str, bool], size: float) -> None:
-        """Keep a tile the player named, as if it had been read there."""
-        self.tiles[(row, col)] = KnownTile(*tile, size, NAMED)
+    def remember(self, row: int, col: int, tile: tuple[str, bool] | None, size: float) -> None:
+        """Keep a tile the player named, as if it had been read there. None: there is no tile."""
+        if tile is None:
+            self.tiles.pop((row, col), None)
+        else:
+            self.tiles[(row, col)] = KnownTile(*tile, size, NAMED)
         self.unclear.pop((row, col), None)
         mem = self.board
         if mem is None:

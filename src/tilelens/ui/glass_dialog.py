@@ -1220,8 +1220,16 @@ class RackField(_TileInput):
     GAP = 6
     MAX = 24
 
-    def __init__(self, count: int = 7, parent: QWidget | None = None, *, label: str = "Rack"):
+    def __init__(
+        self,
+        count: int = 7,
+        parent: QWidget | None = None,
+        *,
+        label: str = "Rack",
+        signs: str = "?",
+    ):
         super().__init__(parent)
+        self._signs = signs  # what a slot can hold beside a letter
         self._expected = max(1, int(count))
         self._slots: list[str] = [""] * self._expected
         self._flags: dict[int, str] = {}
@@ -1407,10 +1415,8 @@ class RackField(_TileInput):
             event.accept()
             return
         char = event.text()
-        if len(char) == 1 and (char.isalpha() or char == "?"):
-            self.set_slot(self._cur, char)
-            self._cur = min(last, self._cur + 1)
-            self.update()
+        if len(char) == 1 and (char.isalpha() or char in self._signs):
+            self.fill(char)
             event.accept()
             return
         if key == Qt.Key.Key_Space:
@@ -1420,8 +1426,14 @@ class RackField(_TileInput):
             return
         event.accept() if _is_typing(event) else event.ignore()
 
+    def fill(self, char: str) -> None:
+        """Put it in the current slot and go to the next one."""
+        self.set_slot(self._cur, char)
+        self._cur = min(len(self._slots) - 1, self._cur + 1)
+        self.update()
+
     def _paste(self, text: str) -> None:
-        letters = [ch.upper() for ch in text if ch.isalpha() or ch == "?"]
+        letters = [ch.upper() for ch in text if ch.isalpha() or ch in self._signs]
         if not letters:
             return
         start = self._cur

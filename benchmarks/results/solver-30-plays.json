@@ -1,0 +1,59 @@
+{
+  "hardware": {
+    "machine": "arm64",
+    "cpu": "Apple M5 Pro",
+    "memory_gb": 24.0,
+    "os": "macOS-26.6-arm64-arm-64bit-Mach-O",
+    "python": "3.13.16"
+  },
+  "profile": "Demo Garden",
+  "word_list": "/usr/share/dict/words",
+  "words": 204217,
+  "plays_kept": 30,
+  "dawg_nodes": 103315,
+  "dawg_build_s": 0.67,
+  "dawg_cache_load_s": 0.05,
+  "peak_rss_mb": 179.3,
+  "scenarios": {
+    "opening, 7 tiles": {
+      "n": 40,
+      "median_ms": 2.67,
+      "p95_ms": 4.78,
+      "worst_ms": 8.4,
+      "boards": 1,
+      "incomplete": 0
+    },
+    "mid-game, 7 tiles": {
+      "n": 80,
+      "median_ms": 3.6,
+      "p95_ms": 9.5,
+      "worst_ms": 12.15,
+      "boards": 40,
+      "incomplete": 0
+    },
+    "dense, 5 tiles + 2 blanks": {
+      "n": 80,
+      "median_ms": 20.38,
+      "p95_ms": 142.91,
+      "worst_ms": 188.48,
+      "boards": 40,
+      "incomplete": 0
+    },
+    "dense, 1 blank": {
+      "n": 80,
+      "median_ms": 9.11,
+      "p95_ms": 39.05,
+      "worst_ms": 48.27,
+      "boards": 40,
+      "incomplete": 0
+    },
+    "late game, 2-4 tiles": {
+      "n": 80,
+      "median_ms": 0.52,
+      "p95_ms": 1.38,
+      "worst_ms": 1.91,
+      "boards": 40,
+      "incomplete": 0
+    }
+  }
+}

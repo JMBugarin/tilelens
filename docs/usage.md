@@ -35,8 +35,10 @@ The panel states and what to do:
 | Paused | You paused tracking | Press Resume |
 
 An unsure tile does not stop the cards: the panel says which tile and shows its best letters as
-buttons, and one tap teaches TileLens that tile for good. The **...** menu in the panel has
-Pause, Rescan, Check tiles, Calibrate and Settings. **Calibrate** re-learns the game from
+buttons, and one tap teaches TileLens that tile for good. If the letter is not there, click
+**All letters** and then the letter. If it is no tile at all (an icon of the game, a label),
+click **Not a tile**. TileLens does not ask about that picture again, also in the next game.
+**Rescan** takes every "Not a tile" back. The **...** menu in the panel has Pause, Rescan, Check tiles, Calibrate and Settings. **Calibrate** re-learns the game from
 the screen without typing; only if the rack cannot be read does it open a dialog with the best
 guess filled in. Settings (also in the menu bar) holds the overlay mode, alignment guides,
 light or dark appearance, reduce motion, the word list and the shortcuts; the first run shows
