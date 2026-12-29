@@ -473,7 +473,21 @@ class LiveSession(QObject):
         if self.controller is None:
             return
         started = time.monotonic()
-        self.controller.tick()
+        try:
+            self._look()
+        finally:  # an error in one look does not stop the loop
+            # Count capture and recognition toward the frame period, but after a slow frame still
+            # leave this thread free for painting and clicks.
+            spent = time.monotonic() - started
+            pause = max(self.controller.interval() - spent, spent * MIN_REST)
+            self.timer.start(max(1, round(pause * 1000)))
+
+    def _look(self) -> None:
+        try:
+            self.controller.tick()
+        except Exception:
+            self.controller.rescan()  # the frame counts as seen, but nothing read it
+            raise
         self._sample_backdrop()
         self._check_values()
         self._check_words()
@@ -487,11 +501,6 @@ class LiveSession(QObject):
             self.refresh_overlay()
         if self.panel.isVisible() and snap.published_at is not None:
             self.panel.set_age(self.controller.clock() - snap.published_at)
-        # Count capture and recognition toward the frame period, but after a slow frame still
-        # leave this thread free for painting and clicks.
-        spent = time.monotonic() - started
-        pause = max(self.controller.interval() - spent, spent * MIN_REST)
-        self.timer.start(max(1, round(pause * 1000)))
 
     def adopt_values(self, learned: dict[str, int]) -> None:
         """Use tile values read from the game itself: save them beside the profile and
