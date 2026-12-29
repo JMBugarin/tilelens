@@ -1,86 +1,127 @@
 """Before the first word, the start square shows a sign of the game and no tile."""
 
-from dataclasses import replace
-
 import pytest
 
 from tilelens.capture.source import CallableSource
+from tilelens.rules.board import Board, Tile
 from tilelens.rules.profile import demo_profile
-from tilelens.state.controller import NO_TILE, LiveController, Status
+from tilelens.state.controller import NO_TILE, WAITING, LiveController, Status
 from tilelens.state.worker import InlineSolver
-from tilelens.synth.render import render
-from tilelens.synth.scenes import demo_engine, random_scene
+from tilelens.synth.game import FakeGame
 from tilelens.synth.views import with_appearance
 from tilelens.vision.autoread import ViewReader, calibrate_auto
 from tilelens.vision.evaluate import calibrate_on
-from tilelens.vision.recognizer import COMMITTED, UNSEEN, CellRead, Recognizer, open_starts
+from tilelens.vision.recognizer import COMMITTED, UNSEEN, CellRead, Recognizer
+
+START = (6, 6)
 
 
-def reader_of(kind, theme, img):
-    if kind == "found":
-        profile = with_appearance(demo_profile("demo_garden"), theme)
-        return ViewReader(calibrate_auto(img, profile, "WHISTLE"), profile)
-    return Recognizer(calibrate_on(theme, [1000, 1001, 1002], 44), demo_profile("demo_garden"))
+class FirstTurn:
+    """A game without a word on its board, and the live loop that watches it."""
+
+    def __init__(self, kind, theme, rack="WHISTLE"):
+        self.game = FakeGame(seed=5, theme=theme, cell=44)
+        self.empty = Board(self.game.profile.width, self.game.profile.height)
+        self.game.board, self.game.recent, self.game.rack = self.empty, (), list("WHISTLE")
+        if kind == "found":
+            profile = with_appearance(demo_profile("demo_garden"), theme)
+            self.reader = ViewReader(calibrate_auto(self.game.frame(), profile, "WHISTLE"), profile)
+        else:
+            calibration = calibrate_on(theme, [1000, 1001, 1002], 44)
+            self.reader = Recognizer(calibration, self.game.profile)
+        self.game.rack = [None if ch == "." else ch for ch in rack]
+        self.now = 0.0
+        self.loop = LiveController(
+            CallableSource(self.game.frame),
+            self.reader,
+            InlineSolver(self.game.gen),
+            self.reader.profile,
+            "words",
+            clock=lambda: self.now,
+            lexicon=self.game.lexicon,
+            soft=True,
+        )
+        self.look(20)
+
+    def look(self, times):
+        for _ in range(times):
+            self.now += 0.1
+            self.loop.tick()
+
+    def lay(self, square):
+        self.game.rack[self.game.rack.index("H")] = None
+        self.game.tentative[square] = ("H", False)
+        self.look(80)
+
+    def over_start(self):
+        result = self.loop.snapshot.result
+        moves = result.moves if result else ()
+        return [m.word for m in moves if START in {(t.row, t.col) for t in m.tiles}]
 
 
 @pytest.mark.parametrize(
     "kind,theme",
     [
         *[("found", x) for x in ("meadow", "apricot", "slate", "mosaic")],
-        *[("calibrated", x) for x in ("meadow", "slate", "candy")],
+        *[("calibrated", x) for x in ("meadow", "apricot", "slate", "mosaic", "candy", "ember")],
     ],
 )
 def test_the_first_move_has_plays(kind, theme):
-    loop = first_move(kind, theme)
-    (start,) = loop.recognizer.profile.start_squares
-    assert loop.snapshot.status == Status.READY and loop.snapshot.board.get(*start) is None
-    assert loop.snapshot.result.moves
-    assert all(
-        tuple(start) in {(t.row, t.col) for t in m.tiles} for m in loop.snapshot.result.moves
-    )
+    turn = FirstTurn(kind, theme)
+    snap = turn.loop.snapshot
+    assert snap.status == Status.READY and snap.board.get(*START) is None
+    assert "cell" not in [kind for kind, *_ in snap.unsure]
+    assert snap.result.moves and len(turn.over_start()) == len(snap.result.moves)
 
 
 @pytest.mark.parametrize("theme", ["apricot", "mosaic"])
-def test_a_start_square_in_the_color_of_a_tile_is_asked_about(theme):
-    """A word was on that square at the calibration by hand, so its color is not known. Without
-    an answer there is no play at all."""
-    loop = first_move("calibrated", theme)
-    (start,) = loop.recognizer.profile.start_squares
-    assert ("cell", tuple(start)) in [question[:2] for question in loop.snapshot.unsure]
-    assert loop.confirm_tile("cell", tuple(start), NO_TILE)
-    for _ in range(5):
-        loop.tick()
-    assert loop.snapshot.board.get(*start) is None and loop.snapshot.result.moves
-
-
-def first_move(kind, theme):
-    scene = random_scene(5, theme=theme, cell=44, tentative=False, min_turn=6)
-    img, _ = render(replace(scene, tiles={}, rack=list("WHISTLE")))
-    reader = reader_of(kind, theme, img)
-    _, lexicon, engine = demo_engine("demo_garden")
-    now = [0.0]
-    loop = LiveController(
-        CallableSource(lambda: img),
-        reader,
-        InlineSolver(engine),
-        reader.profile,
-        "words",
-        clock=lambda: now[0],
-        lexicon=lexicon,
-        soft=True,
-    )
-    for _ in range(20):
-        now[0] += 0.1
-        loop.tick()
-    return loop
+def test_the_sign_is_asked_about_while_a_tile_is_missing_from_the_rack(theme):
+    """That tile can lie on the start square. Without an answer there is no play at all."""
+    turn = FirstTurn("calibrated", theme, "W.ISTLE")
+    assert ("cell", START) in [question[:2] for question in turn.loop.snapshot.unsure]
+    assert turn.loop.confirm_tile("cell", START, NO_TILE)
+    turn.look(5)
+    assert turn.loop.snapshot.board.get(*START) is None and turn.over_start()
 
 
 @pytest.mark.parametrize(
-    "own,tile,opens", [(True, False, True), (True, True, False), (False, False, False)]
+    "word,at,blank", [("FAN", 1, 1), ("MUG", 1, 1), ("AM", 0, 0), ("MUG", 0, None)]
 )
-def test_a_start_square_opens_only_on_a_board_without_a_tile(own, tile, opens):
-    cells = [[CellRead(), CellRead(state=UNSEEN, under=True)]]
-    if tile:
-        cells[0][0] = CellRead("A", False, COMMITTED)
-    open_starts(cells, {(0, 1)}, lambda r, c: own, lambda x: x.letter)
-    assert (cells[0][1] == CellRead()) == opens
+def test_the_first_word_stays_on_the_start_square(word, at, blank):
+    """In this theme a played tile takes the color of its square."""
+    turn = FirstTurn("found", "apricot")
+    r, c = START
+    tiles = (Tile(r, c + k - at, ch, k == blank) for k, ch in enumerate(word))
+    turn.game.board = turn.empty.with_tiles(tuple(tiles))
+    turn.look(40)
+    assert turn.loop.last_reading.cells[r][c] != CellRead() and not turn.over_start()
+
+
+@pytest.mark.parametrize("theme", ["meadow", "slate", "candy"])
+@pytest.mark.parametrize("square", [START, (6, 9)], ids=["on it", "beside it"])
+def test_the_plays_stay_while_the_player_lays_the_first_tile(theme, square):
+    turn = FirstTurn("calibrated", theme)
+    plays = turn.loop.snapshot.result
+    turn.lay(square)
+    assert turn.loop.snapshot.detail == WAITING and turn.loop.snapshot.result is plays
+
+
+@pytest.mark.parametrize("theme", ["meadow", "apricot", "slate", "mosaic", "candy"])
+def test_a_popup_over_the_first_word_is_no_sign(theme):
+    turn = FirstTurn("calibrated", theme)
+    r, c = START
+    tiles = tuple(Tile(r, c + k - 1, ch, False) for k, ch in enumerate("HARM"))
+    turn.game.board = turn.empty.with_tiles(tiles)
+    turn.look(10)
+    img = turn.game.frame()
+    x, y, w, h = turn.game.geometry.cell_rect(r, c - 1)
+    img[y - 4 : y + h + 4, x - 4 : x + 4 * w + 4] = 150
+    assert turn.reader.read(img).cells[r][c].state == UNSEEN
+
+
+def test_a_tile_beside_the_start_square_is_the_first_word():
+    turn = FirstTurn("found", "meadow")
+    turn.reader._signs.clear()
+    turn.game.board = turn.empty.with_tiles((Tile(6, 7, "A", False),))
+    cells = turn.reader.read(turn.game.frame()).cells
+    assert cells[6][7].state == COMMITTED and cells[6][6] != CellRead()

@@ -520,7 +520,7 @@ class LiveSession(QObject):
             self._failed += 1
             if self.controller.hold is None or self._failed > FAILED_LOOKS:
                 self.controller.rescan()  # the frame counts as seen, but nothing read it
-            else:
+            elif self._hand_works:  # before it starts, it waits for the next good look
                 self.stop_placing("A look at the game failed")
             raise
         self._failed = 0

@@ -3,7 +3,9 @@
 The app runs as a whole, on a clock of its own: each look at the game costs READ seconds, and the
 hand rests in that time, because both share one thread."""
 
+import copy
 import time
+from functools import lru_cache
 
 import numpy as np
 import pytest
@@ -17,14 +19,16 @@ from test_place_on_click import OnWindow, apart, wants  # noqa: E402
 
 from tilelens.capture.source import CallableSource  # noqa: E402
 from tilelens.platforms.base import Region  # noqa: E402
+from tilelens.rules.board import Board  # noqa: E402
 from tilelens.rules.legality import ACROSS, DOWN  # noqa: E402
 from tilelens.state.controller import Status  # noqa: E402
+from tilelens.synth.game import FakeGame, calibration_samples  # noqa: E402
 from tilelens.synth.views import with_appearance  # noqa: E402
 from tilelens.ui.fakegame import FakeGameWindow  # noqa: E402
 from tilelens.ui.session import PLACING_LOOK, LiveSession  # noqa: E402
 from tilelens.ui.settings import Settings  # noqa: E402
 from tilelens.vision.autoread import ViewReader, calibrate_auto  # noqa: E402
-from tilelens.vision.recognizer import COMMITTED, UNSEEN, CellRead  # noqa: E402
+from tilelens.vision.recognizer import COMMITTED, UNSEEN, CellRead, calibrate  # noqa: E402
 
 READ = 0.04
 
@@ -34,14 +38,24 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
+@lru_cache
+def by_hand(theme, cell):
+    samples, hint = calibration_samples(range(71, 79), theme=theme, cell=cell)
+    return calibrate(samples, FakeGame(seed=71).profile, board_hint=hint)
+
+
 class Round:
-    def __init__(self, tmp_path, theme="apricot", cell=44, seed=5, rack="AEIRT?S", start=1e3):
-        self.now = start
+    def __init__(self, tmp_path, theme="apricot", cell=44, seed=5, rack="AEIRT?S", first=False):
+        """In the first turn (first) the board is empty, and the reader is calibrated by hand."""
+        self.now = 1e3
         self.window = FakeGameWindow(seed=seed, theme=theme, cell=cell, script=False, lively=True)
         self.game = self.window.game
         self.game.clock = lambda: self.now
         self.game._moved_at = self.now
         self.game.rack = list(rack)
+        if first:
+            self.game.board = Board(self.game.board.width, self.game.board.height)
+            self.window.redraw()
         self.window.show()
         self.hand = FakeHand(OnWindow(self.window))
         self.hand.hovers = True
@@ -52,10 +66,13 @@ class Round:
             use_process=False,
             hand=self.hand,
         )
-        self.session.profile = with_appearance(self.session.profile, theme)
-        frame = self.window.current_frame()
-        self.session.set_calibration(calibrate_auto(frame, self.session.profile, rack))
-        assert isinstance(self.session.recognizer, ViewReader)
+        if first:
+            self.session.set_calibration(copy.deepcopy(by_hand(theme, cell)))
+        else:
+            self.session.profile = with_appearance(self.session.profile, theme)
+            frame = self.window.current_frame()
+            self.session.set_calibration(calibrate_auto(frame, self.session.profile, rack))
+        assert isinstance(self.session.recognizer, ViewReader) is not first
         self.session.controller.clock = lambda: self.now
         self.session._place_panel = lambda: None
         self.session.panel.move_glass_to(5000, 0)  # on this small screen it lies over the board
@@ -436,3 +453,32 @@ def test_each_kind_of_play_ends_with_exactly_its_tiles_on_the_board(begin, theme
                 met |= {name for name, wish in wishes.items() if wish(move)}
                 plays += 1
     assert plays > 30 and met == wishes.keys()
+
+
+def test_a_look_that_fails_right_after_the_click_does_not_stop_the_play(begin, monkeypatch):
+    p = begin(rack="STONEAR")
+    p.run(lambda: not p.session.snapshot.result.more)
+    play = p.moves[0]
+    p.session.choose(0)
+
+    def fail(picture):
+        raise IndexError("one bad look")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(p.session.recognizer, "read", fail)
+        p.ctrl._force = True
+        with pytest.raises(IndexError):
+            p.session._tick()
+    p.run(lambda: not p.session.placing)
+    assert p.game.tentative == wants(play)
+
+
+@pytest.mark.parametrize("theme", ["meadow", "apricot"])
+def test_a_click_lays_the_whole_first_word(begin, theme):
+    """The first tile covers the start square, which no picture showed empty before the turn."""
+    p = begin(theme=theme, rack="WHISTLE", first=True)
+    p.run(lambda: not p.session.snapshot.result.more)
+    plays = p.some(across, down, whole_rack)
+    assert len(plays) > 1
+    for play in plays:
+        check(begin(theme=theme, rack="WHISTLE", first=True), play)

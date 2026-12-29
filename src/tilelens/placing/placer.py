@@ -141,11 +141,13 @@ class Placer:
             stays = x + frame[0] - was[0], y + frame[1] - was[1]
         if now is None or not _apart(now, then):
             return stays
-        beside = stays
+        beside, squares = stays, [*now.squares.values()]
         if common := now.squares.keys() & then.squares.keys():
             square = min(common, key=lambda sq: math.dist(then.squares[sq], self._from))
             (a, b), (c, d), f = now.squares[square], then.squares[square], now.pitch / then.pitch
-            beside = a + (x - c) * f, b + (y - d) * f
+            old = [*then.squares.values(), self._from]
+            *moved, beside = [(a + (x - c) * f, b + (y - d) * f) for x, y in old]
+            squares += moved  # the tile in the hand can hide the square under it
         places = []
         for new, old in itertools.product(now.rack, then.rack):
             if new.letter == old.letter:
@@ -163,8 +165,7 @@ class Placer:
             return max(places, key=votes)
 
         def on_board(at: Point) -> bool:
-            middles = now.squares.values()
-            return any(max(abs(at[0] - a), abs(at[1] - b)) <= now.pitch / 2 for a, b in middles)
+            return any(max(abs(at[0] - a), abs(at[1] - b)) <= now.pitch / 2 for a, b in squares)
 
         # a tile that is let go beside the board goes back to the rack, wherever that is
         if on_board(beside) or (sure and not on_board(stays)):

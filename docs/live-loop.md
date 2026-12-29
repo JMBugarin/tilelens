@@ -79,9 +79,9 @@ These things do not end it:
 - a letter that the word list corrected, or a newly learned tile value
 
 If the board stays hidden for more than four seconds, the ghost tiles go and the hold stays.
-A look that fails with an error stops the tiles and keeps the hold. After more than five of them in
-a row the loop starts again without it. Tile values that were learned during a hold count after it.
-Clicking the held card again, Rescan or Pause also releases it.
+A look that fails with an error stops the hand if it moves tiles, and keeps the hold. After more
+than five of them in a row the loop starts again without it. Tile values that were learned during a
+hold count after it. Clicking the held card again, Rescan or Pause also releases it.
 
 Every start and release is written, with its reason, to `events.log` in the data folder
 (`~/Library/Application Support/tilelens/` on macOS), so an unexpected release can be traced.
@@ -141,7 +141,8 @@ Every start and release is written, with its reason, to `events.log` in the data
      lies there. If two tiles are out of the rack, one of them can lie under the other.
    - The reader can also say that something lies over these squares, and read no letter there. It
      is the tile in your hand if it is new, if it lies over 2 x 2 squares at most, and if the rack
-     misses a tile that is not on the board.
+     misses a tile that is not on the board. The loop then waits for up to 15 seconds. After that,
+     it is more likely a sign of the game over a played tile.
    - When the bag is empty, the rack stays short after a submit. The position then moves on if
      the new tiles, and no others, have the highlight of the last move.
    - Anything uncertain is worked around as described above; only what cannot be goes to
