@@ -80,7 +80,7 @@ These things do not end it:
 
 If the board stays hidden for more than four seconds, the ghost tiles go and the hold stays.
 A look that fails with an error stops the tiles and keeps the hold. After more than five of them in
-a row the loop starts again without it.
+a row the loop starts again without it. Tile values that were learned during a hold count after it.
 Clicking the held card again, Rescan or Pause also releases it.
 
 Every start and release is written, with its reason, to `events.log` in the data folder

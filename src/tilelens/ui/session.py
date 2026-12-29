@@ -560,8 +560,7 @@ class LiveSession(QObject):
         ctrl.solver = self.solver
         ctrl.cache.clear()
         ctrl.memory.forget()  # its numbers were read with the old values
-        if ctrl.hold is None:
-            ctrl.rescan()
+        ctrl.rescan()
         text = ", ".join(f"{k}={v}" for k, v in sorted(learned.items()))
         self.toast(f"Learned tile values from the game: {text}")
 
@@ -639,7 +638,7 @@ class LiveSession(QObject):
     def _check_values(self) -> None:
         reader = self.recognizer
         values = getattr(reader, "values", None)
-        if values is None:
+        if values is None or self.controller.hold is not None:
             return
         known = getattr(reader, "known_values", {})
         learned = {k: v for k, v in values.trusted().items() if known.get(k) != v}

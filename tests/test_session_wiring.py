@@ -453,6 +453,24 @@ def test_learned_values_reach_the_reader_and_the_loop(qapp, calibration, tmp_pat
     session.stop()
 
 
+def test_learned_values_wait_until_no_play_is_held(qapp, calibration, tmp_path, monkeypatch):
+    """They change the order of the plays, and the hand lays the tiles of one of them."""
+    session, _, _, _ = make(qapp, calibration, tmp_path)
+    until(qapp, session)
+    session.timer.stop()
+    learned = []
+    monkeypatch.setattr(session, "adopt_values", learned.append)
+    session.recognizer.values = SimpleNamespace(trusted=lambda: {"A": 2})
+    session.recognizer.known_values = {"A": 1}
+    session.select(0)
+    session._tick()
+    assert session.snapshot.held == 0 and not learned
+    session.select(0)
+    session._tick()
+    assert session.snapshot.held is None and learned == [{"A": 2}]
+    session.stop()
+
+
 def test_a_tile_that_the_player_named_a_blank_is_saved(tmp_path, calibration):
     cal, path = copy.deepcopy(calibration), tmp_path / "calibration.json"
     session = SimpleNamespace(
