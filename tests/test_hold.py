@@ -682,6 +682,19 @@ def test_a_lone_letter_is_a_tile_as_soon_as_another_one_joins_it():
     assert ctrl.snapshot.board.get(6, 9) and ctrl.snapshot.unsure[0][:2] == ("cell", (6, 8))
 
 
+@pytest.mark.parametrize("label", [False, True])
+def test_a_letter_that_may_be_a_blank_is_a_tile_beside_another_one(label):
+    """The bag is empty. An S that joins the O is a second new tile, so the O is not only the
+    player's. An unclear shape beside it can be a label."""
+    rec, ctrl, tick = make("CATSO")
+    for rack, new in ("CATSO", {}), ("CATS", {(6, 8): "O"}):
+        rec.current = with_labels(rack, 0, new)
+        rec.current.cells[6][9] = X_OR_K if label else maybe_blank("S")
+        tick(70)
+    assert (ctrl.snapshot.detail == WAITING) == label
+    assert ctrl.snapshot.rack == Counter("CATSO" if label else "CATS")
+
+
 @pytest.mark.parametrize("calibrated", [False, True])
 @pytest.mark.parametrize("letter, stays", [("S", True), ("O", False), ("O?", False)])
 def test_a_letter_that_the_word_list_corrected_does_not_end_a_held_play(letter, stays, calibrated):

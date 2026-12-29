@@ -253,7 +253,7 @@ class LiveController:
         self._guessing = False  # the note is about a letter that the word list settles now
         self._guessed: set[tuple[int, int]] = set()
         # what the confirmed look showed on squares where the position has something else
-        self._read_as: dict[tuple[int, int], tuple[str | None, bool]] = {}
+        self._read_as: dict[tuple[int, int], str | None] = {}
         self.notice = ""
         self._walled: list = []
         self.unsure: tuple = ()
@@ -659,7 +659,7 @@ class LiveController:
             self._cancel_search()
             self._drop_plays(WAITING)  # more is new than the player's tiles
             return
-        looked = [[(cell.letter, cell.blank) for cell in row] for row in reading.cells]
+        looked = [[cell.letter for cell in row] for row in reading.cells]
         alone = drop_isolated(reading) if self.soft else []
         fixed = self._settle(reading) if self.lexicon is not None else None
         self._guessed = {(r, c) for r, c, _, _ in fixed.changed} if fixed is not None else set()
@@ -1100,14 +1100,14 @@ class LiveController:
 
     def _as_confirmed(self, reading: Reading, r: int, c: int) -> bool:
         """The position has something else on this square, but the look that it is from showed
-        this too. A clear letter that was alone there is a tile when another one is beside it."""
+        this too. A certain letter that was alone there is a tile when another one is beside it."""
         if (r, c) not in self._read_as:
             return False
-        cell, (letter, blank) = reading.cells[r][c], self._read_as[(r, c)]
-        if cell.uncertain:
-            return not cell.is_other(letter)
+        cell = reading.cells[r][c]
+        if cell.uncertain and not cell.only_blank:
+            return True
         joined = not self.last_confirmed[0].get(r, c) and self._touches_tile(reading, r, c)
-        return (cell.letter, cell.blank) == (letter, blank) and not joined
+        return cell.letter == self._read_as[(r, c)] and not joined
 
     def _moved(self, reading: Reading) -> tuple[int, set[tuple[int, int]]] | None:
         """What the player did since the last confirmed position and did not submit yet: how many
