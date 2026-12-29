@@ -115,6 +115,8 @@ nothing. Click the card again to go on with the tiles that are left.
 
 **You stop it** when you move the mouse, press Escape or press a mouse button, and when the board
 moves. A tile in the air goes back to its place in the rack first, which takes about 0.7 seconds.
+TileLens then looks for the rack where it was, because you can pan and zoom the board alone, and
+beside the board, because the whole window can move. So the next click goes on.
 
 **A click on a held play** places it or goes on. It lets go of the play if every tile lies on the
 board, if you must choose the letter of a blank, or if placing is off or not possible.

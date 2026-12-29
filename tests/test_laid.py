@@ -11,7 +11,8 @@ import pytest
 from tilelens.rules.profile import BLANK, load_profile
 from tilelens.synth.lively import LivelyGame
 from tilelens.synth.render import _rounded, layout
-from tilelens.synth.views import with_appearance
+from tilelens.synth.scenes import random_scene
+from tilelens.synth.views import ViewSpec, render_view, with_appearance
 from tilelens.vision.autoread import Calibration, ViewReader, calibrate_auto
 from tilelens.vision.cells import SOLID, find_tile_blobs
 from tilelens.vision.recognizer import UNSEEN, CellRead
@@ -223,6 +224,53 @@ def test_the_last_tiles_of_the_rack_are_not_mistaken_for_a_row_on_the_board():
         assert [t.rect[0] + t.rect[2] / 2 for t in rack] == pytest.approx(at, abs=3)
     reader.keep_rack(None)
     assert len(reader.read(shown.picture()).rack) > 3  # a word on the board has the same color
+
+
+def on_a_desk(scene, zoom=1.4, center=(0.5, 0.5), at=(150, 260), size=1.0):
+    """The game in a window on a larger display, and the middles of the places in its rack."""
+    img, labels = render_view(scene, ViewSpec((1100, 800), zoom, center))
+    img = cv2.resize(img, None, fx=size, fy=size, interpolation=cv2.INTER_AREA)
+    (h, w), (x, y) = img.shape[:2], at
+    desk = np.full((1300, 1500, 3), 40, np.uint8)
+    desk[y : y + h, x : x + w] = img
+    slots = labels["view"]["rack_slots"]
+    return desk, [(x + (a + c / 2) * size, y + (b + d / 2) * size) for a, b, c, d in slots]
+
+
+@pytest.mark.parametrize(
+    "then",
+    [
+        {"at": (150, 100)},
+        {"at": (230, 420)},
+        {"at": (150, 280)},
+        {"center": (0.4, 0.62)},
+        {"zoom": 1.8},
+        {"at": (190, 300), "size": 0.85},
+    ],
+    ids=["window up", "window down", "window a little", "pan", "zoom", "smaller"],
+)
+def test_the_rack_is_found_when_the_game_moved(then):
+    """The window moves with the rack, but the board also moves alone. Its tiles look the same."""
+    scene = random_scene(1, theme="meadow", cell=48, tentative=False, min_turn=8)
+    scene.rack = list("AEIRTSN")
+    img, _ = on_a_desk(scene)
+    profile = with_appearance(scene.profile, "meadow")
+    reader = ViewReader(calibrate_auto(img, profile, "AEIRTSN"), profile)
+    for left in ("...R...", "A....S.", "AE.RT.N", "AEIRTSN", "......."):
+        scene.rack = list("AEIRTSN")
+        img, _ = on_a_desk(scene)
+        reader.keep_rack(None)
+        reader.read(img)
+        reader.keep_rack(reader.read(img), (img.shape[1], img.shape[0]))
+        for letters in (left, "AEIRTSN", "......."):
+            scene.rack = [None if ch == "." else ch for ch in letters]
+            img, slots = on_a_desk(scene, **then)
+            rack = reader.read(img).rack
+            assert "".join(t.letter for t in rack) == letters.replace(".", ""), (left, letters)
+            places = [at for at, ch in zip(slots, letters, strict=True) if ch != "."]
+            for tile, place in zip(rack, places, strict=True):
+                x, y, w, h = tile.rect
+                assert (x + w / 2, y + h / 2) == pytest.approx(place, abs=4)
 
 
 def test_reading_is_the_same_after_a_look_for_laid_tiles():

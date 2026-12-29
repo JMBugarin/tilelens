@@ -7,7 +7,7 @@ treats them as walls, so suggestions never depend on squares that cannot be seen
 from __future__ import annotations
 
 import time
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from functools import partial
 
 import cv2
@@ -111,6 +111,8 @@ LAID_RAISED = 0.07
 LAID_COLOR = 28.0  # a white bubble over a red square is nearer to a yellow tile than to red
 EMPTY_COLOR = 12.0  # white letters are nearer to a pale square than to the tile, but not near
 SAME_PIXEL = 8  # two pictures of a square are the same if no channel differs by more
+RACK_LEVEL = 0.35  # of a tile: how far a tile in the rack lies from its row
+RACK_EXACT = 0.12  # and from its place
 DEFAULT_RACK_ZONE = (0.0, 1.0, 0.35, 1.0)  # whole width: the game window can sit anywhere
 
 
@@ -206,6 +208,13 @@ def _square_under(b: Blob, view: BoardView | None) -> tuple[int, int] | None:
     near = abs(cx - ccx) < 0.15 * g.pitch_x and abs(cy - ccy) < 0.15 * g.pitch_y
     same_size = abs((w + h) / 2 - g.pitch_x) < 0.15 * g.pitch_x
     return (r, c) if near and same_size else None
+
+
+def _in_column(b: Blob, grid: Grid) -> bool:
+    """As wide as a square and in line with a column: a tile on the board, or a part of one."""
+    column = (b.rect[0] + b.rect[2] / 2 - grid.x0) / grid.pitch_x - 0.5
+    same_width = abs(b.rect[2] - grid.pitch_x) < 0.15 * grid.pitch_x
+    return same_width and abs(column - round(column)) < 0.15
 
 
 def _on_board_square(b: Blob, view: BoardView | None, expected, tile_lab) -> bool:
@@ -518,6 +527,12 @@ def _covered_by(grid, rows: int, cols: int, rects) -> np.ndarray:
     return down[:, None] & across[None, :]
 
 
+def _place_of(rects, size: tuple[int, int], grid: Grid) -> RackPlace:
+    _, y, w, h = np.median(rects, axis=0)
+    xs = tuple(rect[0] + rect[2] / 2 for rect in rects)
+    return RackPlace(size, grid, xs, float(y + h / 2), float(w))
+
+
 class ObstructionMap:
     """Where on the screen something other than the game keeps lying over the board.
 
@@ -579,6 +594,54 @@ class ObstructionMap:
         return bool(area.size) and float((area >= OBSTRUCTION_HEAT).mean()) >= 0.6
 
 
+@dataclass(frozen=True)
+class RackPlace:
+    """Where the rack lies in a picture of this size, and where the board was then."""
+
+    size: tuple[int, int]
+    grid: Grid
+    xs: tuple[float, ...]  # the middles of its tiles
+    y: float
+    side: float
+
+    def band(self, tiles: int) -> tuple[int, int, int, int]:
+        x, wide = float(np.median(self.xs)), (0.5 + tiles) * self.side
+        return (
+            max(0, round(x - wide)),
+            max(0, round(self.y - self.side)),
+            min(self.size[0], round(x + wide)),
+            min(self.size[1], round(self.y + self.side)),
+        )
+
+    def beside(self, grid: Grid) -> RackPlace:
+        """The place if the whole game moved or changed its size, and the board now lies here."""
+        was, f = self.grid, grid.pitch_x / self.grid.pitch_x
+        xs = tuple(grid.x0 + (x - was.x0) * f for x in self.xs)
+        y = grid.y0 + (self.y - was.y0) * f
+        return replace(self, grid=grid, xs=xs, y=y, side=self.side * f)
+
+    def near(self, other: RackPlace) -> bool:
+        off = max(abs(self.xs[0] - other.xs[0]), abs(self.y - other.y))
+        return off < 0.2 * self.side and abs(self.side - other.side) < 0.03 * self.side
+
+    def off(self, b: Blob) -> tuple[float, float]:
+        """From the nearest place of a tile to this shape."""
+        x, y = b.rect[0] + b.rect[2] / 2, b.rect[1] + b.rect[3] / 2
+        first, last = min(self.xs), max(self.xs)
+        if step := min(np.diff(sorted(self.xs)), default=0.0):
+            step = (last - first) / round((last - first) / step)
+            x -= step * round((x - first) / step)
+        return x - first, y - self.y
+
+    def holds(self, b: Blob) -> bool:
+        return max(map(abs, self.off(b))) < RACK_EXACT * self.side
+
+    def settled(self, blobs: list[Blob]) -> RackPlace:
+        """The place as these tiles show it: a grid is less exact far from the board."""
+        dx, dy = np.median([self.off(b) for b in blobs if self.holds(b)] or [(0, 0)], axis=0)
+        return replace(self, xs=tuple(x + dx for x in self.xs), y=self.y + dy)
+
+
 class ViewReader:
     """Locates the board each time it moves and reads every visible square."""
 
@@ -618,7 +681,7 @@ class ViewReader:
         }
         self._cache: dict[int, tuple] = {}
         self._rack_band: tuple[int, int, int, int] | None = None
-        self._rack_place: tuple | None = None  # the size of the picture, the band, a tile's side
+        self._rack_place: RackPlace | None = None
         self._rack_count = 0
         self._rack_locates = -1
         self._rack_side: tuple[int, float] | None = None  # height of the frame, size of a tile
@@ -923,21 +986,14 @@ class ViewReader:
         return found
 
     def keep_rack(self, reading: Reading | None, size: tuple[int, int] = (0, 0)) -> None:
-        """Until keep_rack(None), look for the rack only at the height of this reading of a
-        picture of this size. When few tiles are left in it, a row of tiles on the board could
-        count as the rack, and a tile behind a gap could be left out."""
-        if reading is None or not reading.rack:
+        """Until keep_rack(None), look for the rack only at its place in this reading of a picture
+        of this size, or where that place is after the game moved. When few tiles are left in it,
+        a row of tiles on the board could count as the rack, and a tile behind a gap could be left
+        out."""
+        if reading is None:
             self._rack_place = None
-            return
-        x, y, w, h = np.median([t.rect for t in reading.rack], axis=0)
-        wide = self.profile.rack_size * w
-        band = (
-            max(0, round(x - wide)),
-            max(0, round(y - h / 2)),
-            min(size[0], round(x + w + wide)),
-            min(size[1], round(y + 1.5 * h)),
-        )
-        self._rack_place = size, band, float(w)
+        elif reading.rack:
+            self._rack_place = _place_of([t.rect for t in reading.rack], size, reading.grid)
 
     def strays(self, img: np.ndarray, reading: Reading) -> list[tuple[int, int]]:
         """Squares with a tile that the player laid in this turn. The game's buttons have the same
@@ -1187,21 +1243,21 @@ class ViewReader:
         """Look near where the rack was last seen first; search the whole zone when it moved."""
         H, W = img.shape[:2]
         known = self._rack_side[1] if self._rack_side and self._rack_side[0] == H else None
+        no_tile = self.rec.no_rack_tile if self.cal.no_tiles else None
         find = partial(
             find_rack,
             img,
             self.profile,
             self.rack_lab,
             radius,
-            view,
-            self.expected,
+            view=view,
+            expected=self.expected,
             memo=self._blob_memo,
             known=known,
-            no_tile=self.rec.no_rack_tile if self.cal.no_tiles else None,
+            no_tile=no_tile,
         )
-        if self._rack_place is not None and self._rack_place[0] == (W, H):
-            _, band, side = self._rack_place
-            return find(band=band, known=side)
+        if self._rack_place is not None and self._rack_place.size == (W, H):
+            return self._find_kept_rack(find, view, no_tile)
         if self._rack_band is not None and self._rack_locates == self.locates:
             blobs = find(band=self._rack_band)
             if len(blobs) == self._rack_count:
@@ -1221,6 +1277,42 @@ class ViewReader:
                 min(H, max(b.rect[1] + b.rect[3] for b in blobs) + side // 2),
             )
             self._rack_count, self._rack_locates = len(blobs), self.locates
+        return blobs
+
+    def _find_kept_rack(self, find, view: BoardView | None, no_tile) -> list[Blob]:
+        """The rack at its place. The player can pan and zoom the board under it, or move the
+        window with both, and the tiles tell which it was. With none in sight both stay possible."""
+        kept = self._rack_place
+
+        def search(place: RackPlace) -> list[Blob]:
+            def is_none(b: Blob, img: np.ndarray) -> bool:
+                if abs(place.off(b)[1]) > RACK_LEVEL * place.side:
+                    return True
+                if _square_under(b, view) and not place.holds(b):
+                    return True
+                return no_tile is not None and no_tile(b, img)
+
+            band = place.band(self.profile.rack_size)
+            return find(view=None, band=band, known=place.side, no_tile=is_none)
+
+        moved = kept if view is None else kept.beside(view.grid)
+        if moved.near(kept):
+            return search(kept)
+        found = []
+        for place in (replace(kept, grid=view.grid), moved):
+            blobs = search(place)
+            found.append((sum(map(place.holds, blobs)), len(blobs), blobs, place))
+        _, _, blobs, place = max(found, key=lambda one: one[:2])
+        if blobs:
+            self._rack_place = place.settled(blobs)
+            return blobs
+
+        def is_none(b: Blob, img: np.ndarray) -> bool:
+            return _in_column(b, view.grid) or (no_tile is not None and no_tile(b, img))
+
+        blobs = find(view=None, known=moved.side, no_tile=is_none)  # the game has a new layout
+        if len(blobs) >= RACK_ROW:
+            self._rack_place = _place_of([b.rect for b in blobs], kept.size, view.grid)
         return blobs
 
     def _read_rack(self, img: np.ndarray, view: BoardView | None = None) -> list[RackRead]:

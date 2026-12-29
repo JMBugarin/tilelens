@@ -5,6 +5,7 @@ hand rests in that time, because both share one thread."""
 
 import time
 
+import numpy as np
 import pytest
 
 pytestmark = pytest.mark.gui
@@ -15,6 +16,7 @@ from PySide6.QtWidgets import QApplication  # noqa: E402
 from test_place_on_click import OnWindow, apart, wants  # noqa: E402
 
 from tilelens.capture.source import CallableSource  # noqa: E402
+from tilelens.platforms.base import Region  # noqa: E402
 from tilelens.rules.legality import ACROSS, DOWN  # noqa: E402
 from tilelens.state.controller import Status  # noqa: E402
 from tilelens.synth.views import with_appearance  # noqa: E402
@@ -188,6 +190,39 @@ def check(p, move):
     return took
 
 
+class Desk:
+    """The game in a window that the player can move on a larger display."""
+
+    def __init__(self, p):
+        self.p, self.game, self.at = p, p.window.game, (20, 20)
+        high, wide = p.window.current_frame().shape[:2]
+        self.region = Region(0, 0, wide + 200, high + 260)
+        p.hand.game = self
+        p.ctrl.source = p.session._custom_source = CallableSource(self.picture)
+        p.session.region_provider = lambda: self.region
+        p.ctrl.rescan()
+        p.wait(1)
+        p.ready()
+
+    def picture(self):
+        out = np.full((self.region.height, self.region.width, 3), 40, np.uint8)
+        img, (x, y) = self.game.frame(), self.at
+        out[y : y + img.shape[0], x : x + img.shape[1]] = img
+        return out
+
+    def press(self, x, y):
+        self.game.press(x - self.at[0], y - self.at[1])
+
+    def carry(self, x, y):
+        self.game.carry(x - self.at[0], y - self.at[1])
+
+    def release(self, x, y):
+        self.game.release(x - self.at[0], y - self.at[1])
+
+    def name_blank(self, letter):
+        self.game.name_blank(letter)
+
+
 THEMES = pytest.mark.parametrize("theme", ["apricot", "meadow"])
 
 
@@ -224,6 +259,21 @@ def test_a_tile_of_the_play_that_the_player_laid_stays_there(begin, theme):
     p.place(p.moves.index(move))
     assert p.game.tentative == wants(move), p.note
     assert len([kind for kind, _ in p.hand.log if kind == "press"]) == len(move.tiles) - 1
+
+
+@THEMES
+def test_the_hold_ends_after_the_turn_when_the_game_moved(begin, theme):
+    p = begin(theme=theme, rack="STONEAR")
+    desk = Desk(p)
+    check(p, p.some(across)[0])
+    desk.at = (20, 140)
+    p.wait(2)
+    assert p.ctrl.hold is not None
+    for _ in p.game.submit():
+        pass
+    p.run(lambda: p.ctrl.hold is None, limit=5)
+    p.ready()
+    assert len(p.ctrl.last_reading.rack) == 7
 
 
 def test_a_play_is_placed_in_real_time(begin, qapp):
