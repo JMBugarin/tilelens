@@ -165,6 +165,8 @@ class BoardNews:
     unclear: set[tuple[int, int]] = field(default_factory=set)
     highlighted: set[tuple[int, int]] = field(default_factory=set)  # all tiles of the last move
     shown: list[set] = field(default_factory=list)  # what the clear ones can be in the rack
+    changed: set[tuple[int, int]] = field(default_factory=set)  # known tiles, now another one
+    same: int = 0  # known tiles that look as they did
 
 
 class LiveController:
@@ -570,7 +572,8 @@ class LiveController:
     def _left_held_position(self, reading: Reading) -> float | None:
         """None while the view fits the held position and the player's tiles for it. Otherwise
         the seconds that the view must stay: none if the rack is full and the board or the rack
-        is clearly another one, and HAND_AFTER if a tile that is hard to read can explain it."""
+        is clearly another one, and HAND_AFTER if a tile that is hard to read, or that was read in
+        a nearer view, can explain it."""
         hold = self.hold
         if self._off is not None:
             return 0.0  # the play was held at a wrong place
@@ -578,14 +581,26 @@ class LiveController:
             moved = self._moved(reading)
             return None if moved is not None and self._by_hand(reading, *moved) else HAND_AFTER
         news = self._news(reading, hand=False)
-        if news is None or self._fresh_letters(reading) > (not hold.seen_short):
+        if (
+            news is None
+            or (news.changed and not self._from_afar(reading, news))
+            or self._fresh_letters(reading) > (not hold.seen_short)
+        ):
             return 0.0
         own = {
             (r, c) for r, c in reading.tentative_squares() if reading.cells[r][c].state == TENTATIVE
         }
         if news.clear - own:
             return 0.0
-        return HAND_AFTER if news.unclear - own or not self._same_rack(reading) else None
+        doubt = news.changed or news.unclear - own or not self._same_rack(reading)
+        return HAND_AFTER if doubt else None
+
+    def _from_afar(self, reading: Reading, news: BoardNews) -> bool:
+        """The tiles that changed were read in a nearer view, and more tiles look as they did."""
+        known = [self.memory.tiles.get(square) for square in news.changed]
+        size = reading.grid.pitch_x
+        nearer = all(tile and size < (1 - SAME_SIZE) * tile.size for tile in known)
+        return nearer and len(known) < news.same
 
     def _by_hand(self, reading: Reading, taken: int, new: set[tuple[int, int]]) -> bool:
         """All that is new on the board can be the tiles that left the rack: each one lies on a
@@ -1031,8 +1046,8 @@ class LiveController:
 
     def _news(self, reading: Reading, hand: bool) -> BoardNews | None:
         """What is new on the board since the last confirmed position. None when a played tile
-        vanished, or changed without a hand over it. A square that looks as it did then is not
-        new, and with every tile in the rack a lone unclear shape is no tile."""
+        vanished or has another number. A square that looks as it did then is not new, and with
+        every tile in the rack a lone unclear shape is no tile."""
         before = self.last_confirmed[0]
         if (before.height, before.width) != (len(reading.cells), len(reading.cells[0])):
             return None
@@ -1053,15 +1068,19 @@ class LiveController:
                     if was is None and cell.letter is not None:
                         news.unclear.add((r, c))
                     elif was is not None and cell.is_other(was[0]) and not hand:
-                        return None
+                        news.changed.add((r, c))
                     continue
                 now = (cell.letter, cell.blank) if cell.letter else None
                 if now == was:
                     if (r, c) in stamps and reading.renumbered(cell, stamps[(r, c)]):
                         return None
+                    news.same += was is not None
                     continue
-                if now is None or (was is not None and not hand):
+                if now is None:
                     return None
+                if was is not None and not hand:
+                    news.changed.add((r, c))
+                    continue
                 news.shown.append(_shows(cell))
                 # a played tile never changes: the hand is over it
                 (news.clear if was is None else news.unclear).add((r, c))
@@ -1089,10 +1108,12 @@ class LiveController:
             return None
         taken = max(0, self._confirmed_rack_size - len(reading.rack))
         news = self._news(reading, hand=bool(taken))
+        if news is None or news.changed:
+            return None
         # while tiles are out of the rack, unclear new squares are those tiles: placed, or in
         # the player's hand overlapping up to four squares. With the rack unchanged a new tile
         # is someone else's move.
-        if news is None or len(news.clear) > taken or len(news.unclear) > 4 * taken:
+        if len(news.clear) > taken or len(news.unclear) > 4 * taken:
             return None
         if self._fresh_letters(reading, news.shown):
             return None

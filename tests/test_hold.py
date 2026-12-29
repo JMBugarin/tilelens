@@ -878,6 +878,35 @@ def game_with_an_answered_blank(row, size=10):
     return rec, ctrl, tick
 
 
+I_NOT_T = played("I", letter_score=0.995, candidates=("I", "T"))
+
+
+@pytest.mark.parametrize(
+    "sizes, changed, lasts",
+    [
+        ((20, 10), {7: I_NOT_T}, True),
+        ((20, 10), {7: played("I", candidates=("I", "L"))}, True),
+        ((20, 10), {7: maybe_blank("I", "L")}, True),
+        ((20, 10), {7: I_NOT_T, 5: played("G")}, False),  # most of the tiles are other ones
+        ((20, 20), {7: I_NOT_T}, False),
+        ((10, 20), {7: I_NOT_T}, False),  # the nearer view is right
+    ],
+)
+def test_a_letter_that_looks_like_another_from_afar_ends_a_hold_late(sizes, changed, lasts):
+    rec, ctrl, tick = make("CATSO")
+    word = {(6, 5): "C", (6, 6): "A", (6, 7): "T"}
+    rec.current = zoomed("CATSO", word, sizes[0])
+    tick(12)
+    assert ctrl.hold_move(0)
+    rec.current = zoomed("CATSO", word, sizes[1])
+    for c, tile in changed.items():
+        rec.current.cells[6][c] = tile
+    tick(45)
+    assert (ctrl.hold is not None) == lasts
+    tick(10)
+    assert ctrl.hold is None
+
+
 @pytest.mark.parametrize("may_be_blank", [False, True])
 def test_a_letter_that_only_a_near_view_reads_right_is_not_another_game(may_be_blank):
     rec, ctrl, tick = game_with_an_answered_blank(6)
