@@ -162,6 +162,42 @@ def test_the_panel_says_that_a_rack_tile_is_covered():
     assert "A rack tile is partly covered" in loop.snapshot.notice
 
 
+def covered(img, tile, side, share):
+    """Something gray lies over a part of a rack tile, from one of its sides."""
+    x, y, w, h = tile
+    d = round(share * h)
+    part = {
+        "left": np.s_[y - 8 : y + h + 8, x - 9 : x + d],
+        "right": np.s_[y - 8 : y + h + 8, x + w - d : x + w + 9],
+        "top": np.s_[y - 60 : y + d, x - 6 : x + w + 6],
+        "bottom": np.s_[y + h - d : y + h + 60, x - 6 : x + w + 6],
+    }
+    img = img.copy()
+    img[part[side]] = 60
+    return img
+
+
+@pytest.mark.parametrize("side", ["left", "right", "top", "bottom"])
+def test_no_rack_tile_that_is_covered_in_part_is_left_out_without_a_word(side):
+    reader, clean = new_reader(), gameui.screen(bag_at=None)
+    places = [t.rect for t in reader.read(clean).rack]
+    for slot in (0, 3, 6):
+        for share in (0.12, 0.2, 0.3, 0.6):
+            reading = reader.read(covered(clean, places[slot], side, share))
+            assert len(reading.rack) + reading.rack_covered == 7, (slot, share, rack_of(reading))
+
+
+def test_a_cover_that_moves_a_little_does_not_stop_the_plays():
+    """The smaller cover leaves enough of the N to see that something lies over it, and the larger
+    one does not. The rack is AJAIKW both times."""
+    clean = gameui.screen(bag_at=None)
+    tile = new_reader().read(clean).rack[1].rect
+    looks = [covered(clean, tile, "right", share) for share in (0.18, 0.21)]
+    assert {rack_of(new_reader().read(look)) for look in looks} == {"AJAIKW"}
+    _, loop = watch(new_reader(), looks * 10)
+    assert loop.searches_started and "covered" in loop.snapshot.notice
+
+
 @pytest.mark.parametrize("look", LOOKS)
 @pytest.mark.parametrize("view", VIEWS, ids=lambda v: f"zoom {v[0]}")
 def test_the_bag_over_the_board_is_no_tile(view, look):

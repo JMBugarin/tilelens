@@ -34,6 +34,7 @@ from tilelens.vision.cells import (
     patch_features,
     reach_of,
     same_surface,
+    tiles_in_part,
     to_lab,
 )
 from tilelens.vision.grid import Grid, move_squares
@@ -282,6 +283,16 @@ def _without_played(rack: list[Blob], view: BoardView | None) -> list[Blob]:
         else:
             break
     return rack
+
+
+def step_of(xs: list[float], side: float) -> float:
+    """From one place in a rack to the next, or 0 if it has only one tile."""
+    wide = max(xs) - min(xs)
+    if not wide:
+        return 0.0
+    least = min(np.diff(sorted(xs)))
+    least /= max(1, round(least / (1.15 * side)))  # over places without a tile
+    return wide / round(wide / least)
 
 
 def _fits(b: Blob, known: float) -> bool:
@@ -618,6 +629,7 @@ class ViewReader:
         self._rack_count = 0
         self._rack_locates = -1
         self._rack_side: tuple[int, float] | None = None  # height of the frame, size of a tile
+        self._rack_step = 0.0  # from one of its places to the next, in sides of a tile
         self._blob_memo: dict = {}
         self._rings: dict[tuple[int, int], tuple[np.ndarray, np.ndarray]] = {}
         self._anchors: dict[tuple[int, int], np.ndarray] = {}  # empty squares when it was found
@@ -1171,7 +1183,34 @@ class ViewReader:
                     letter, False, unsure, "letter is unclear" if unsure else "", b.rect, s1, cands
                 )
             )
+        if 0 < len(blobs) < self.profile.rack_size:
+            self.last_rack_covered += self._tiles_in_part(img, blobs, side, radius)
         return out
+
+    def _tiles_in_part(self, img: np.ndarray, rack: list[Blob], side: float, radius: float) -> int:
+        """Tiles of this rack that are not in it, because something hides too much of them."""
+        lefts, top = sorted(b.rect[0] for b in rack), float(np.median([b.rect[1] for b in rack]))
+        step, last = step_of(lefts, side), self.profile.rack_size - 1
+        if len(rack) >= RACK_ROW:
+            self._rack_step = step / side
+        step = step or self._rack_step * side
+        if not step:
+            return 0
+        taken = [*lefts]
+        if self.cal.no_tiles:
+            size = 0.8 * side, 1.2 * side
+            band = (0, round(top - side / 2), img.shape[1], round(top + 1.5 * side))
+            shapes = find_tile_blobs(img, band, self.rack_lab, radius, size)
+            taken += [b.rect[0] for b in shapes if self.rec.no_rack_tile(b, img)]
+        places = [lefts[0] + k * step for k in range(-last, last + 1)]
+        places = [
+            (x, top)
+            for x in places
+            if max(x, lefts[-1]) - min(x, lefts[0]) < (last + 0.5) * step
+            and min(abs(x - other) for other in taken) > step / 2
+        ]
+        found = tiles_in_part(img, self.rack_lab, radius, places, side) if places else 0
+        return min(found, last + 1 - len(rack))
 
     def _known_rack_tile(self, vec: np.ndarray) -> tuple[str, float]:
         """The letter of a tile that looked like this when the player named it or when the rack
