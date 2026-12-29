@@ -287,6 +287,34 @@ def test_tiles_that_touch_do_not_lie_over_each_other():
     assert pairs >= 12
 
 
+@pytest.mark.parametrize(
+    "theme, seed, size, square",
+    [("apricot", 8002, (480, 340), (5, 0)), ("apricot", 8003, (480, 340), (10, 0)),
+     ("meadow", 8001, (700, 470), (1, 10)), ("meadow", 8002, (700, 470), (5, 1))],
+)  # fmt: skip
+def test_the_border_and_the_next_tile_do_not_lie_over_a_tile(theme, seed, size, square):
+    """White tiles beside the white border, and tiles where the squares are found a little beside
+    them: nothing hides them, so they are read or asked about."""
+    scene = random_scene(seed, theme=theme, cell=48, tentative=False, min_turn=10)
+    img, labels = render_view(scene, ViewSpec(size))
+    asked, loop = watch(scanned(theme), [img] * 12)
+    assert labels["view"]["visible"][square[0]][square[1]]
+    letter = labels["board"][square[0]][square[1]]["letter"]
+    known = loop.snapshot.board.cells[square[0]][square[1]]
+    assert ("cell", square) in [q[:2] for q in asked] or known == (letter, False)
+
+
+def test_a_calibration_by_hand_reads_the_tiles_at_the_border():
+    reader = Recognizer(calibrate_on("mosaic", [1100, 1101, 1102], 24), demo_profile("demo_garden"))
+    for seed in (8000, 8003):
+        img, labels = render(
+            random_scene(seed, theme="mosaic", cell=24, tentative=False, min_turn=10)
+        )
+        for row, truth in zip(reader.read(img).cells, labels["board"], strict=True):
+            for cell, tile in zip(row, truth, strict=True):
+                assert not tile or cell.uncertain or cell.letter == tile["letter"]
+
+
 def test_a_covered_tile_is_a_wall_and_a_known_one_stays_known():
     """The bag comes to lie over a tile: the tile was read before, so nothing is asked."""
     clear, covered = gameui.screen(bag_at=None), gameui.screen(bag_at=(900, 560))

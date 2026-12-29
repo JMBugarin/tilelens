@@ -22,6 +22,7 @@ from tilelens.vision.cells import (
     board_features,
     extract_glyph,
     find_tile_blobs,
+    is_whole,
     lies_across,
     off_line,
     one_digit,
@@ -612,6 +613,11 @@ def left_out(seen: NoTile, look: NoTile) -> CellRead:
     return CellRead(state=UNSEEN)
 
 
+def is_clear(cell: CellRead) -> bool:
+    """A letter with its value, both without a doubt."""
+    return bool(cell.letter) and not cell.uncertain and not cell.blank
+
+
 def least_across(cell: CellRead) -> float:
     return A_LITTLE if cell.uncertain and not cell.only_blank else ACROSS
 
@@ -901,6 +907,9 @@ class Recognizer:
             (r, c): lies_across(img, grid.cell_rect(r, c), least_across(cells[r][c]))
             for r, c in found
         }
+        for r, c in found:
+            if over[r, c] is not None and cells[r][c].letter:
+                over[r, c] = None if is_whole(img, grid.cell_rect(r, c)) else over[r, c]
         clear = [over[r, c] for r, c in found if not cells[r][c].uncertain]
         joined = 2 * sum(o is not None for o in clear) > len(clear)  # no line between two tiles
         for r, c in found:
@@ -908,6 +917,8 @@ class Recognizer:
             if over[r, c] is None or (joined and not cell.uncertain):
                 continue
             color, hides = over[r, c]
+            if is_clear(cell) and not hides:
+                continue
             on_it = same_surface(color, feats[r, c])
             if on_it or hides or (cell.uncertain and not cell.only_blank):
                 cells[r][c] = CellRead(state=UNSEEN, covered=bool(cell.letter) and not on_it)

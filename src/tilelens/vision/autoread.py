@@ -25,12 +25,14 @@ from tilelens.vision.cells import (
     crop,
     extract_glyph,
     find_tile_blobs,
+    is_whole,
     lies_across,
     margin_of,
     median_over,
     off_line,
     one_digit,
     patch_features,
+    reach_of,
     same_surface,
     to_lab,
 )
@@ -62,6 +64,7 @@ from tilelens.vision.recognizer import (
     RackRead,
     Reading,
     Recognizer,
+    is_clear,
     least_across,
     left_out,
     letter_like,
@@ -815,7 +818,8 @@ class ViewReader:
             hit = self._cache.get(key)
             around = None
             if hit is not None and hit[4] is not None:
-                around = crop(board_img, (x - edge, y - edge, bw + 2 * edge, bh + 2 * edge))
+                m = (hit[4].shape[1] - bw) // 2
+                around = crop(board_img, (x - m, y - m, bw + 2 * m, bh + 2 * m))
             if (
                 hit is not None
                 and hit[0].shape == raw.shape
@@ -837,9 +841,12 @@ class ViewReader:
                 cell = self._read_cell(r, c, feat, crop_)
                 around = None
                 if cell.letter or (cell == CellRead() and self._off_color(r, c, feat)):
-                    around = crop(board_img, (x - edge, y - edge, bw + 2 * edge, bh + 2 * edge))
-                    around = around.copy()
-                    over = lies_across(board_img, (x, y, bw, bh), least_across(cell))
+                    rect, m = (x, y, bw, bh), edge
+                    over = lies_across(board_img, rect, least_across(cell))
+                    if over is not None and cell.letter:
+                        m = reach_of(bw)
+                        over = None if is_whole(board_img, rect) else over
+                    around = crop(board_img, (x - m, y - m, bw + 2 * m, bh + 2 * m)).copy()
                     cell = self._covered(cell, r, c, feat, over)
                 if (
                     cell.letter
@@ -1079,10 +1086,13 @@ class ViewReader:
 
     def _covered(self, cell: CellRead, r: int, c: int, feat: np.ndarray, over) -> CellRead:
         """A letter on something that lies over the board is no tile (a sign or an icon of the
-        game). A tile whose letter is hidden in part, or unclear beside that thing, is not read."""
+        game), unless it is clear and has a value. A tile whose letter is hidden in part, or
+        unclear beside that thing, is not read."""
         if over is None:
             return cell
         color, hides = over
+        if is_clear(cell) and not hides:
+            return cell
         if same_surface(color, feat):
             cell = CellRead(state=UNSEEN, foreign=True)
         elif hides or (cell.uncertain and not cell.only_blank):
