@@ -736,11 +736,13 @@ def test_a_label_does_not_submit_a_placed_tile():
     assert ctrl.snapshot.detail == WAITING and ctrl.snapshot.board.get(6, 8) is None
 
 
-def test_a_lone_unclear_tile_from_the_rack_waits_for_the_submit():
-    """The player can put down the last letter of a word first."""
+@pytest.mark.parametrize("labels", [(0,), (1, 0)])
+def test_a_lone_unclear_tile_from_the_rack_waits_for_the_submit(labels):
+    """The player can put down the last letter of a word first, also where a label was."""
     rec, ctrl, tick = make("CATSO")
-    rec.current = with_labels("CATSO", 0)
-    tick(12)
+    for count in labels:
+        rec.current = with_labels("CATSO", count)
+        tick(12)
     rec.current = with_labels("CATS", 1)
     tick(70)
     assert ctrl.snapshot.detail == WAITING and ctrl.snapshot.rack == Counter("CATSO")
