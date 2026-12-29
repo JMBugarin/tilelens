@@ -121,8 +121,10 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   Purple that comes in from a side is a popup over the square, and then the square is not read.
   Another game can show another sign there. A first word also has a tile beside the start square.
   So while the squares beside it are empty and the rack is full, what the start square shows is
-  the sign of the game. The reader keeps that picture. The square is then also empty while the
-  player lays the first tiles elsewhere, and a tile on it looks different.
+  the sign of the game, and the square is empty. The first tile of a word can also be alone there
+  for a moment. So the reader keeps the picture of the sign only after the loop confirmed the
+  position. The square is then also empty while the player lays the first tiles elsewhere, and a
+  tile on it looks different. Rescan forgets the picture.
 - **Squares only inside the game's canvas.** Squares must lie inside the area where board
   colors are common, so the sidebar, the letterbox bars and video tiles that surround an
   activity are never read as tiles.
@@ -176,14 +178,18 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   hides in part is not read, and suggestions avoid that square until it is clear. The border of
   the board or a tile beside it can have that color too. So this rule does not apply to a clear
   letter with its value, or to a tile that shows its whole outline.
+  A letter on a shape that is smaller than 0.8 of a square, with the empty square around it, is on
+  a tile in your hand. It is not read either.
 - **Which letters are offered.** `src/tilelens/vision/answers.py` puts every letter in order by
   its likeness to the stock-font shapes. A letter that this game has shown before would match
   its own shape almost exactly, so a lower match counts against it. A letter that makes no word
   through the square goes back, and so does one with no tile left in the set. This order only
   decides what the player can tap. It never settles a tile.
-- **Square labels.** Tiles carry point values and labels do not. A glyph in the label ink
-  color without a value mark on a premium square is a label unless it is clearly a letter; then
-  it is asked about (a blank tile also has no value) instead of being read as a tile.
+- **Square labels.** Tiles carry point values and labels do not. The bottom of a value is above
+  or below the bottom of its letter. A small sign that stands on the same line as the first one,
+  such as the L of a "2L", is a part of the label. A glyph in the label ink color without a value
+  mark on a premium square is a label unless it is clearly a letter; then it is asked about (a
+  blank tile also has no value) instead of being read as a tile.
 - **Learning.** Letter shapes come from the typed rack. Premium-square labels are learned by
   clustering the glyphs that repeat on squares of one type (glyphs with a point value are
   tiles, not labels). The blank's value mark color comes from a `?` in the rack.
@@ -202,7 +208,9 @@ sorted.
 - Matching board glyphs against rack or chart shapes needs a score of 0.92 and a lead of 0.04;
   board shapes kept from confirmed positions are then matched like for like.
 - A blank is told apart by its value mark: a normal value is gray or drawn in the letter's
-  color, so its pixels lie between that and the tile's color; a blank's mark does not.
+  color, so its pixels lie between that and the tile's color; a blank's mark does not. The
+  purple 0 of a blank and a green tile mix to nearly gray. So a digit that is a little off gray,
+  and far from the color of the letter, is asked about.
 - Tile background colors are learned. Played tiles can be white, take their square's color,
   or be highlighted (the last word played). A background shared in one frame by three or more
   squares that each show a point value and a clearly matching letter is learned on the spot;
