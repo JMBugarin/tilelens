@@ -168,12 +168,18 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   a tile all the same, unless it is the one that the answer was about. Rescan deletes these
   answers.
 - **The game's own icons.** A shape counts as a rack tile only if it fills its box like a tile
-  and has the size of the rack tiles that were seen before. A row of played tiles is not the
-  rack if another row is there, or if the rack was seen in another place before. On the board, a color that runs across the edge of a square
-  belongs to something that lies over the board. A letter on it is no tile. A tile that it
-  hides in part is not read, and suggestions avoid that square until it is clear. The border of
-  the board or a tile beside it can have that color too. So this rule does not apply to a clear
-  letter with its value, or to a tile that shows its whole outline.
+  and has the size of the rack tiles that were seen before. On the board, a color that runs
+  across the edge of a square belongs to something that lies over the board. A letter on it is
+  no tile. A tile that it hides in part is not read, and suggestions avoid that square until it
+  is clear. The border of the board or a tile beside it can have that color too. So this rule
+  does not apply to a clear letter with its value, or to a tile that shows its whole outline.
+- **The places of the rack.** A rack that floats over a zoomed board can look like a word on it,
+  and a word can look like a rack. So TileLens remembers where the rack tiles lay, measured from
+  the picture and from the board. A row that fills squares is the rack if a tile lies at one of
+  these places, if its step is not the step of the squares, or if it is as long and as large as
+  a whole rack. Three tiles beside the squares that lie elsewhere show that the rack has a new
+  place. If the window has another size, the places scale with it, and only tiles of exactly the
+  new size count there. A first rack that can also be a word gives no place to remember.
 - **Which letters are offered.** `src/tilelens/vision/answers.py` puts every letter in order by
   its likeness to the stock-font shapes. A letter that this game has shown before would match
   its own shape almost exactly, so a lower match counts against it. A letter that makes no word

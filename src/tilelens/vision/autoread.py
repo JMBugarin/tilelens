@@ -121,7 +121,7 @@ SAME_PIXEL = 8  # two pictures of a square are the same if no channel differs by
 RACK_LEVEL = 0.35  # of a tile: how far a tile in the rack lies from its row
 RACK_EXACT = 0.12  # and from its place
 RACK_OFF = 0.3  # and the whole row from the place that the board tells
-RACK_SIZE = 0.03  # of a square: the game has another size if it changed by more
+RACK_SIZE = 0.03  # of a tile: two that differ by less in size are tiles of one rack
 RACK_LEAST = 0.2  # of a square: smaller shapes are parts of letters
 WHOLE = 0.95  # of a tile's side: less is in view if something lies over it
 RACK_NEAR = 0.2  # the rack has no new place in a game that seems to have moved by less
@@ -252,7 +252,8 @@ def find_rack(
     """The row of rack tiles: same-sized tile-colored squares, side by side, in the rack zone.
     Games draw icons in that color too (the tile bag). They have another shape, or another size
     than the tiles that were seen before (known), or the player said that they are no tile.
-    A row at one of the places where the rack was seen is the rack; one on the board is not."""
+    What fills a square of the board is in the rack only if the rack had a tile there before, or
+    if the row has the step of a rack or is a whole one."""
     H, W = img.shape[:2]
     x0, x1, y0, y1 = rack_zone(profile)
     band = band or (round(x0 * W), round(y0 * H), round(x1 * W), round(y1 * H))
@@ -268,6 +269,10 @@ def find_rack(
     ]
     if not blobs:
         return []
+
+    def free(b: Blob) -> bool:
+        return _square_under(b, view) is None
+
     rows: list[list[Blob]] = []
     for b in sorted(blobs, key=lambda b: b.rect[1] + b.rect[3] / 2):
         cy = b.rect[1] + b.rect[3] / 2
@@ -279,7 +284,7 @@ def find_rack(
         else:
             rows.append([b])
     best: list[Blob] = []
-    most = (0, False, 0.0)
+    most = (0, False, 0, False, 0.0)
     for row in rows:
         # a row can hold tiles and other tile-colored shapes of another size (letters of a
         # button label): the rack is the group of one size that covers the most area
@@ -287,27 +292,54 @@ def find_rack(
             side = float(np.mean([(b.rect[2] + b.rect[3]) / 2 for b in group]))
             if known and len(group) < RACK_ROW and not any(_fits(b, known) for b in group):
                 continue
-            # played tiles in a row are larger than the rack on a zoomed board
-            free = sum(_square_under(b, view) is None for b in group)
-            at = max([sum(place.has(b) for b in group) for place in places], default=0)
-            if places and not at and 2 * free <= len(group):
+            at = _at_places(group, side, places, free)
+            word = _on_board(group, view)
+            whole = len(group) >= profile.rack_size and any(_same(side, p.side) for p in places)
+            if places and word and not any(at) and not whole:
                 continue
-            beside = 3 * free > len(group) and bool(known or len(group) >= RACK_ROW)
-            size = at, beside, len(group) * side**2
+            if any(at):
+                group = [b for b, here in zip(group, at, strict=True) if here or free(b)]
+            # played tiles in a row are larger than the rack on a zoomed board
+            loose = sum(map(free, group))
+            beside = 3 * loose > len(group) and bool(known or len(group) >= RACK_ROW)
+            sure = 0 if word else sum(at)
+            size = sure, loose >= RACK_ROW, sum(at), beside, len(group) * side**2
             if size > most:
                 best, most = group, size
     best.sort(key=lambda b: b.rect[0])
-    if most[1]:
+    if most[3] and not most[2]:
         best = _without_played(best, view)
     return best[: profile.rack_size]
 
 
+def _same(side: float, other: float) -> bool:
+    return abs(side - other) < max(1.0, RACK_SIZE * other)
+
+
+def _at_places(row: list[Blob], side: float, places: Sequence[RackPlace], free) -> list[bool]:
+    """Which tiles of this row lie where the rack had one. If the game has another size now, the
+    tiles have just that size too. Otherwise the board was zoomed, and this is a word on it.
+    Three tiles beside the squares that lie elsewhere show that the rack has a new place."""
+    sure = [p for p in places if _same(p.side, places[0].side) or _same(side, p.side)]
+    at = [any(place.has(b) for place in sure) for b in row]
+    elsewhere = sum(free(b) and not here for b, here in zip(row, at, strict=True))
+    return at if elsewhere < RACK_ROW else [False] * len(row)
+
+
+def _on_board(row: list[Blob], view: BoardView | None) -> bool:
+    """These tiles fill squares, and their step does not tell that they are a rack."""
+    if view is None or 2 * sum(_square_under(b, view) is not None for b in row) < len(row):
+        return False
+    return len(row) < RACK_ROW or _place_of([b.rect for b in row], (0, 0), view.grid).in_step()
+
+
 def _without_played(rack: list[Blob], view: BoardView | None) -> list[Blob]:
     """A played tile can lie level with the rack: it fills a square, and it is out of step."""
-    own = [b for b in rack if _square_under(b, view) is None]
-    if view is not None and RACK_ROW <= len(own) < len(rack):
-        place = _place_of([b.rect for b in own], (0, 0), view.grid)
-        rack = [b for b in rack if place.holds(b)]
+    side = np.median([s for b in rack for s in b.rect[2:]])
+    whole = [b for b in rack if _square_under(b, view) is None and min(b.rect[2:]) > WHOLE * side]
+    if view is not None and RACK_ROW <= len(whole) < len(rack):
+        place = _place_of([b.rect for b in whole], (0, 0), view.grid)
+        rack = [b for b in rack if place.holds(b) or _square_under(b, view) is None]
     while len(rack) > RACK_ROW:
         steps = np.diff([b.rect[0] for b in rack])
         for end, gap in ((0, steps[0]), (-1, steps[-1])):
@@ -643,6 +675,10 @@ class RackPlace:
         """From one place to the next, or 0 if only one tile was there."""
         return step_of(self.xs, self.side)
 
+    def in_step(self) -> bool:
+        """The tiles are as far apart as the squares: this can be a word on the board."""
+        return abs(self.step - self.grid.pitch_x) < 0.03 * self.step
+
     def band(self, tiles: int) -> tuple[int, int, int, int]:
         """The part of the picture that a rack of so many tiles can take."""
         wide = (tiles - 1) * (self.step or 1.2 * self.side) + self.side
@@ -686,7 +722,7 @@ class RackPlace:
         near = [at for at in offs if max(map(abs, at)) < RACK_OFF * self.side]
         some = ([x for x in near if math.dist(at, x) < SAME_PLACE * self.side] for at in near)
         same = max(some, key=len, default=[])
-        if len(same) < RACK_ROW or abs(self.step - self.grid.pitch_x) < 0.03 * self.step:
+        if len(same) < RACK_ROW or self.in_step():
             same = [at for at, b in zip(offs, blobs, strict=True) if self.holds(b)] or [(0, 0)]
         dx, dy = np.median(same, axis=0)
         return replace(self, xs=tuple(x + dx for x in self.xs), y=self.y + dy)
@@ -1353,8 +1389,7 @@ class ViewReader:
         row = self._rack_row
         if row is None or view is None or row.size != size:
             return ()
-        same = abs(row.grid.pitch_x - view.grid.pitch_x) < RACK_SIZE * view.grid.pitch_x
-        return (row, row.beside(view.grid)) if same else (row,)
+        return row, row.beside(view.grid)
 
     def _find_kept_rack(self, find, view: BoardView | None, no_tile) -> list[Blob]:
         """The rack at its place. The player can pan and zoom the board under it, or move the
@@ -1405,7 +1440,7 @@ class ViewReader:
 
         # the game has a new layout, or both moved, each by its own way
         place = full(blobs := find(known=None))
-        if place is None or abs(place.step - view.grid.pitch_x) < 0.03 * place.step:
+        if place is None or place.in_step():
             place = full(blobs := find(view=None, known=moved.side, no_tile=is_none))
         self._rack_place = place or kept
         # one or two shapes show no new place of a rack that was empty
@@ -1454,13 +1489,16 @@ class ViewReader:
         if not whole:
             stayed = row is not None and row.beside(view.grid).apart(row) < SAME_PLACE
             return row if stayed else None
+        if row is None and _on_board(whole, view):
+            return None
         now = _place_of([b.rect for b in whole], size, view.grid)
         for old in () if row is None else (row, row.beside(view.grid)):
-            if all(old.has(b) for b in whole):
-                old = old.settled(whole)
+            held = [b for b in whole if old.has(b)]
+            if 2 * len(held) > len(whole):
+                old = old.settled(held)
                 near = 0.5 * (old.step or old.side)
-                more = [x for x in now.xs if min(abs(x - at) for at in old.xs) > near]
-                xs = (*old.xs, *more)
+                xs = [b.rect[0] + b.rect[2] / 2 for b in held]
+                xs = (*old.xs, *(x for x in xs if min(abs(x - at) for at in old.xs) > near))
                 if max(xs) - min(xs) < (most - 0.5) * (old.step or old.side):
                     now = replace(old, grid=view.grid, xs=xs)
                     break
