@@ -612,6 +612,18 @@ def test_an_unclear_rack_tile_ends_a_hold_only_if_it_is_another_letter(seen, sta
     assert (ctrl.hold is not None) == stays
 
 
+def test_a_hold_stays_while_the_panel_offers_other_letters():
+    """The offered letters are the likeliest ones. The reader can name another one."""
+    rec, ctrl, tick = make("CATSO")
+    rec.likeness_at = lambda *_: {ch: 0.9 - 0.1 * i for i, ch in enumerate("QJVWZX")}
+    rec.current = reading("CATSX", uncertain_rack=(4,), maybe=("X", "K"))
+    tick(12)
+    assert "X" not in ctrl.snapshot.unsure[0][3]
+    assert ctrl.hold_move(0)
+    tick(80)
+    assert ctrl.hold is not None
+
+
 @pytest.mark.parametrize("unclear", [(), (0,)])
 def test_a_new_tile_ends_a_hold_although_another_is_unclear(unclear):
     rec, ctrl, tick = make("CATSO")
