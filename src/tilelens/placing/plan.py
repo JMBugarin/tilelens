@@ -36,7 +36,7 @@ class View:
 
     squares: dict[Square, Point]  # the centre of each square in view
     pitch: float
-    # a capital letter, a small one for a blank, UNCLEAR if it is hard to read
+    # a capital letter, a small one for a blank, BLANK for no letter, UNCLEAR if it is hard to read
     tiles: dict[Square, str] = field(default_factory=dict)
     rack: tuple[RackTile, ...] = ()
     # the best letter for an unclear tile: a tile of an open turn has a colour of its own
@@ -52,7 +52,15 @@ class Step:
     end: Point
 
 
-def view_of(reading: Reading, frame_size: tuple[int, int], region: Region) -> View:
+def view_of(
+    reading: Reading,
+    frame_size: tuple[int, int],
+    region: Region,
+    laid: dict[Square, str | None] | None = None,
+) -> View:
+    """`laid` is for a reader that leaves out the tiles of an open turn: what it sees on each
+    square of the play, None if that is no tile."""
+    laid = laid or {}
     sx, sy = region.width / frame_size[0], region.height / frame_size[1]
     squares, tiles, guesses = {}, {}, {}
     for r, row in enumerate(reading.cells):
@@ -62,17 +70,33 @@ def view_of(reading: Reading, frame_size: tuple[int, int], region: Region) -> Vi
             x, y = reading.grid.cell_center(r, c)
             squares[(r, c)] = (region.x + x * sx, region.y + y * sy)
             if cell.letter or cell.blank or cell.uncertain:
-                shown = "" if cell.uncertain else cell.letter or ""
+                shown = BLANK if not cell.letter else UNCLEAR if cell.uncertain else cell.letter
                 tiles[(r, c)] = shown.lower() if cell.blank else shown
                 if cell.uncertain and cell.letter:
                     guesses[(r, c)] = cell.letter
+    for square, shown in laid.items():
+        if tiles.get(square, UNCLEAR) not in (UNCLEAR, BLANK):
+            continue
+        tiles.pop(square, None)
+        guesses.pop(square, None)
+        if shown is not None:
+            x, y = reading.grid.cell_center(*square)
+            squares[square] = (region.x + x * sx, region.y + y * sy)
+            tiles[square] = shown
     rack = []
     for tile in reading.rack:
         x, y, w, h = tile.rect
+        if any(_inside(reading.grid.cell_rect(*sq), tile.rect) for sq in laid if sq in tiles):
+            continue  # with an empty rack, a row of laid tiles looks like one
         letter = UNCLEAR if tile.uncertain else BLANK if tile.blank else tile.letter or UNCLEAR
         at = (region.x + (x + w / 2) * sx, region.y + (y + h / 2) * sy)
         rack.append(RackTile(letter, at, w * sx))
     return View(squares, reading.grid.pitch_x * sx, tiles, tuple(rack), guesses)
+
+
+def _inside(square: tuple[int, int, int, int], tile: tuple[int, int, int, int]) -> bool:
+    x, y, w, h = square
+    return x <= tile[0] + tile[2] / 2 < x + w and y <= tile[1] + tile[3] / 2 < y + h
 
 
 def plan(play: Move, board: Board, rack: Counter, view: View, unread: int = 0) -> list[Step]:
@@ -97,7 +121,7 @@ def plan(play: Move, board: Board, rack: Counter, view: View, unread: int = 0) -
         shown = view.tiles.get(square)
         if shown is None:
             todo.append(tile)
-        elif shown == UNCLEAR:
+        elif shown in (UNCLEAR, BLANK):
             unclear.append(tile)
         elif shown.upper() == tile.letter:
             lying[_kind(tile)] += 1
@@ -110,6 +134,12 @@ def plan(play: Move, board: Board, rack: Counter, view: View, unread: int = 0) -
         lying[_kind(tile)] += 1
     if (seen + lying - rack).total() > unread:
         raise CannotPlace("The rack has changed")
+    if (loose := out - lying.total()) > 0:
+        raise CannotPlace(
+            "A tile of your rack lies on another square. Take it back"
+            if loose == 1
+            else f"{loose} tiles of your rack lie on other squares. Take them back"
+        )
     free = sorted(view.rack, key=lambda t: t.at[0])
     steps = []
     for tile in todo:
@@ -123,6 +153,10 @@ def plan(play: Move, board: Board, rack: Counter, view: View, unread: int = 0) -
     return sorted(steps, key=lambda s: (s.blank, -s.start[0]))
 
 
+def astray(square: Square) -> str:
+    return f"The tile on {square_name(*square)} is not part of this play. Take it back"
+
+
 def _kind(tile: Tile) -> str:
     return BLANK if tile.blank else tile.letter
 
@@ -133,8 +167,7 @@ def _same_board(own: Collection[Square], board: Board, view: View) -> None:
         if square in own or was == WALL_CELL:
             continue
         if was is None:
-            if shown:
-                name = square_name(*square)
-                raise CannotPlace(f"The tile on {name} is not part of this play. Take it back")
-        elif shown is None or (shown and shown.upper() != was[0]):
+            if shown not in (None, UNCLEAR, BLANK):
+                raise CannotPlace(astray(square))
+        elif shown is None or shown.upper() not in (was[0], UNCLEAR, BLANK):
             raise CannotPlace("The board has changed")

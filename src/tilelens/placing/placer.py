@@ -6,21 +6,28 @@ import math
 import time
 from collections import Counter, deque
 from collections.abc import Callable, Iterator
+from dataclasses import replace
 
 from tilelens.placing.hand import Hand
-from tilelens.placing.plan import UNCLEAR, CannotPlace, Point, Step, View, plan
+from tilelens.placing.plan import UNCLEAR, CannotPlace, Point, Square, Step, View, plan
 from tilelens.rules.board import Board
-from tilelens.rules.profile import Placing
+from tilelens.rules.profile import BLANK, Placing
 from tilelens.solver.movegen import Move
 from tilelens.state.names import square_name
 
 FRAME = 0.012  # between two events of one movement
 GLIDE = 0.15
 REST = 0.05  # the game needs a moment to notice a press or a release
+# in the game a tile trails behind the pointer, and it drops on the square under its own middle
+HOLD = 0.15
+HOLD_AT_MOST = 0.8
+FOLLOWS = 0.5  # until the tile is where the pointer waits
 ASKS = 0.3  # until the game asks for the letter of a blank
 LOOK = 0.03
+STAYS = 0.5  # what a look shows for this long is no effect of the game
 LANDS = 2.0  # how long a tile may take to show on its square
 SHAKE = 8.0  # points in about half a second: a finger that leaves the mouse moves it less
+TRIES = 2
 
 
 class Placer:
@@ -54,7 +61,9 @@ class Placer:
         self.running = True
         self.left = len(play.tiles)
         self.play, self.board, self.rack, self.unread = play, board, rack, unread
-        self._view = self._before = self._fixed = self._window = None
+        self._own = {(t.row, t.col) for t in play.tiles}
+        self._lies: set[Square] = set()  # these have their tile, also if something hides it
+        self._view = self._before = self._fixed = self._window = self._why = None
         self._down = False
         self._home = self.hand.position()
         self._trail = deque([self._home], maxlen=3)
@@ -70,29 +79,48 @@ class Placer:
     def step(self) -> float:
         """Do the next bit. Returns the seconds until the following one."""
         try:
-            self._mind_the_player()
-            if self._moved(self._view):
-                raise CannotPlace("The board moved")
+            if self._why is None:
+                self._mind_the_player()
+                if self._moved(self._view) and self._moved(self._before):
+                    raise CannotPlace("The board moved")
             return next(self._work)
         except StopIteration:
-            self.stop("")
+            self._end(self._why or "")
         except CannotPlace as exc:
             self.stop(str(exc))
         except BaseException:
-            self.stop("Placing failed")
+            self.stop("Placing failed", now=True)
             raise
         return 0.0
 
-    def stop(self, why: str) -> None:
+    def stop(self, why: str, now: bool = False) -> None:
+        """A tile in the hand goes back to the rack first. `now` leaves no time for that."""
         if not self.running:
             return
-        self.running = False
-        self.hand.unwatch()
+        if self._down and not now:
+            if self._why is None:
+                self._why, self._work = why, self._bring_back()
+            return
         if self._down:
             self._down = False
-            self.hand.release(self.hand.position())
+            self.hand.move(self._from)
+            self.hand.release(self._from)
+        self._end(self._why or why)
+
+    def _end(self, why: str) -> None:
+        self.running = False
+        self.hand.unwatch()
         self.hand.move(self._home)
         self.finished(why)
+
+    def _bring_back(self) -> Iterator[float]:
+        self._trail.append(self.hand.position())
+        yield from self._glide(self._from)
+        until = self.clock() + FOLLOWS
+        while self.clock() < until:
+            self._put(self.hand.move, self._from)
+            yield LOOK
+        yield from self._release(self._from)
 
     # what can end it
 
@@ -109,16 +137,7 @@ class Placer:
             raise CannotPlace("You moved the mouse")
 
     def _moved(self, view: View | None) -> bool:
-        fixed = self._fixed
-        if view is None or fixed is None:
-            return False
-        if abs(view.pitch - fixed.pitch) > 0.03 * fixed.pitch:
-            return True
-        both = view.squares.keys() & fixed.squares.keys()
-        square = min(both, default=None)
-        return square is None or (
-            math.dist(view.squares[square], fixed.squares[square]) > 0.2 * fixed.pitch
-        )
+        return view is not None and self._fixed is not None and _apart(view, self._fixed)
 
     def _check_window(self, at: Point, what: str) -> None:
         window = self.hand.window_at(at)
@@ -136,52 +155,93 @@ class Placer:
     # the work
 
     def _place_all(self) -> Iterator[float]:
-        view = yield from self._settled("The board is not in view")
+        view, steps = yield from self._steps()
         self._fixed = view
-        steps = self._plan(view)
         for step in steps:
             self._check_window(step.start, f"the {step.letter} in your rack")
             self._check_window(step.end, f"square {square_name(*step.square)}")
         whole = view.rack if len(steps) == len(self.play.tiles) else ()
+        self.left = len(steps)
+        tries: Counter = Counter()
         while steps:
-            step = steps[0]
+            # from the bottom up: the game's button grows over the lowest rows
+            step = min(steps, key=lambda s: (s.blank, -s.end[1]))
             self._check_front()
             yield from self._carry(step)
-            self.left = len(steps) - 1
-            if step.blank:
-                yield from self._name_blank(step, whole)
-            view = yield from self._landed(step, len(view.rack))
-            steps = self._plan(view)
+            tries[step.square] += 1
+            view = yield from self._landed(step, len(view.rack), tries[step.square] < TRIES)
+            if view is not None:
+                self._lies.add(step.square)
+                self.left = len(steps) - 1
+                if step.blank:
+                    view = yield from self._name_blank(step, whole, view)
+            view, steps = yield from self._steps(view)
+        for tile in self.play.tiles:
+            if tile.blank and view.tiles.get((tile.row, tile.col)) == BLANK:
+                raise CannotPlace(_choose(tile.letter))
 
-    def _plan(self, view: View) -> list[Step]:
-        return plan(self.play, self.board, self.rack, view, self.unread)
+    def _steps(self, view: View | None = None) -> Iterator[float]:
+        """The newest look and what is left to do. Effects of the game can hide or change a
+        square for a moment, so a reason to stop must stay."""
+        until = self.clock() + STAYS
+        while True:
+            if view is None:
+                view = yield from self._settled()
+            try:
+                return view, plan(self.play, self.board, self.rack, self._known(view), self.unread)
+            except CannotPlace:
+                if self.clock() >= until:
+                    raise
+            view = None
 
-    def _settled(self, missing: str) -> Iterator[float]:
+    def _known(self, view: View) -> View:
+        """The look, with the squares of the play that are hidden now."""
+        if self._fixed is None:
+            return view
+        hidden = {sq: at for sq, at in self._fixed.squares.items() if sq in self._own}
+        hidden = {sq: at for sq, at in hidden.items() if sq not in view.squares}
+        lying = dict.fromkeys(self._lies & hidden.keys(), UNCLEAR)
+        return replace(view, squares=view.squares | hidden, tiles=view.tiles | lying)
+
+    def _settled(self) -> Iterator[float]:
         """Wait for a look from now on that shows the same as the one before it."""
         after, until = self._looks + 1, self.clock() + LANDS
         while self.clock() < until:
             yield LOOK
-            if self._looks > after and self._view is not None and self._view == self._before:
+            if self._looks > after and self._alike(self._view, self._before):
                 return self._view
-        raise CannotPlace(missing)
+        raise CannotPlace(
+            "The board is not in view" if self._view is None else "The board does not keep still"
+        )
 
-    def _landed(self, step: Step, held: int) -> Iterator[float]:
-        """Wait until the tile is out of the rack and on its square."""
-        until, view = self.clock() + LANDS, None
-        while self.clock() < until:
-            view = yield from self._settled("The board went out of view")
+    def _alike(self, a: View | None, b: View | None) -> bool:
+        """The rack, the squares of the play and the place of the board are the same."""
+        if a is None or b is None or len(a.rack) != len(b.rack) or _apart(a, b):
+            return False
+        rack = all(
+            s.letter == t.letter and math.dist(s.at, t.at) < 0.15 * a.pitch
+            for s, t in zip(a.rack, b.rack, strict=True)
+        )
+        shown = [(a.tiles.get(square), b.tiles.get(square)) for square in self._own]
+        return rack and all(s == t or (UNCLEAR in (s, t) and None not in (s, t)) for s, t in shown)
+
+    def _landed(self, step: Step, held: int, again: bool) -> Iterator[float]:
+        """Wait until the tile is out of the rack and on its square. None if the game put it back
+        in the rack and it may be tried again."""
+        start = self.clock()
+        while self.clock() < start + LANDS:
+            view = yield from self._settled()
             shown = view.tiles.get(step.square)
-            if len(view.rack) < held and shown is not None:
-                letter = shown.upper() or view.guesses.get(step.square)
-                if not step.blank or letter == step.letter:
+            if len(view.rack) < held:
+                hidden = step.square not in view.squares and self.clock() > start + STAYS
+                if shown is not None or hidden:
                     return view
-                if shown != UNCLEAR:
-                    break
-        if step.blank and view is not None and len(view.rack) < held:
-            raise CannotPlace(f"Choose {step.letter} for the blank in the game")
-        self.left += 1
-        name = square_name(*step.square)
-        raise CannotPlace(f"The {'blank' if step.blank else step.letter} did not land on {name}")
+            elif shown is None and self.clock() > start + STAYS:
+                if again:
+                    return None
+                break
+        what = "blank" if step.blank else step.letter
+        raise CannotPlace(f"The {what} did not land on {square_name(*step.square)}")
 
     def _carry(self, step: Step) -> Iterator[float]:
         name = f"square {square_name(*step.square)}"
@@ -193,10 +253,25 @@ class Placer:
         yield from self._glide(step.end)
         self._check_window(step.end, name)
         if self.way.tiles == "click":
+            view = yield from self._settled()
+            if step.square not in view.squares:
+                raise CannotPlace(f"The game covers {name}")
             yield from self._press(step.end)
+        else:
+            yield from self._wait_for_tile(step.square)
         yield from self._release(step.end)
 
-    def _name_blank(self, step: Step, whole) -> Iterator[float]:
+    def _wait_for_tile(self, square: Square) -> Iterator[float]:
+        start, looks = self.clock(), self._looks
+        while self.clock() < start + HOLD_AT_MOST:
+            yield LOOK
+            shown = self._looks > looks and self._view is not None and square in self._view.tiles
+            if shown and self.clock() >= start + HOLD:
+                return
+
+    def _name_blank(self, step: Step, whole, view: View) -> Iterator[float]:
+        if step.square not in view.tiles:
+            raise CannotPlace(_choose(step.letter))
         yield ASKS
         if self.way.blank == "type":
             self._check_front()
@@ -210,7 +285,16 @@ class Placer:
             yield from self._press(at)
             yield from self._release(at)
         else:
-            raise CannotPlace(f"Choose {step.letter} for the blank in the game")
+            raise CannotPlace(_choose(step.letter))
+        start = self.clock()
+        while self.clock() < start + LANDS:
+            view = yield from self._settled()
+            shown = view.tiles.get(step.square, BLANK)
+            letter = shown.upper() or view.guesses.get(step.square)
+            # a letter that is hard to read is there at least
+            if letter == step.letter or (letter is None and self.clock() > start + STAYS):
+                return view
+        raise CannotPlace(_choose(step.letter))
 
     # movements
 
@@ -221,10 +305,10 @@ class Placer:
             t = t * t * (3 - 2 * t)
             self._put(self.hand.move, (x + (to[0] - x) * t, y + (to[1] - y) * t))
             yield FRAME
-        yield REST
 
     def _press(self, at: Point) -> Iterator[float]:
-        self._down = True
+        yield REST
+        self._down, self._from = True, at
         self._put(self.hand.press, at)
         yield REST
 
@@ -236,6 +320,20 @@ class Placer:
     def _put(self, act: Callable[[Point], None], at: Point) -> None:
         self._trail.append(at)
         act(at)
+
+
+def _apart(a: View, b: View) -> bool:
+    """The board has another size or lies at another place."""
+    square = min(a.squares.keys() & b.squares.keys(), default=None)
+    return (
+        square is None
+        or abs(a.pitch - b.pitch) > 0.03 * b.pitch
+        or math.dist(a.squares[square], b.squares[square]) > 0.2 * b.pitch
+    )
+
+
+def _choose(letter: str) -> str:
+    return f"Choose {letter} for the blank in the game"
 
 
 __all__ = ["Placer"]

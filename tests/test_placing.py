@@ -84,8 +84,11 @@ def test_a_laid_tile_may_be_hard_to_read_if_its_letter_left_the_rack():
 @pytest.mark.parametrize(
     "shown, why",
     [
-        (view(rack_of("XE?")), "S is not in the rack"),
-        (view(rack_of("XSE")), "A blank is not in the rack"),
+        (view(rack_of(["X", "", "E", "?"])), "S is not in the rack"),
+        (view(rack_of(["X", "S", "E", ""])), "A blank is not in the rack"),
+        (view(rack_of("XE?")), "A tile of your rack lies on another square"),
+        (view(rack_of("X?"), {(4, 3): ""}), "A tile of your rack lies on another square"),
+        (view(rack_of("X"), {(2, 6): ""}), "3 tiles of your rack lie on other squares"),
         (view(rack_of("XSE?Q")), "rack has changed"),
         (view(rack_of("XSE?"), {(4, 3): "T"}), "D5 shows T, not S"),
         (view(rack_of("XSE?"), {(3, 5): "S"}), "F4 is not part of this play"),
@@ -105,6 +108,11 @@ def test_a_view_that_does_not_show_the_position_is_refused(shown, why):
 def test_a_rack_tile_that_was_unclear_before_may_have_a_letter_now():
     shown = view(rack_of("XSE?Q"))
     assert len(plan(SEES, CAT, Counter("XSE?"), shown, unread=1)) == 3
+
+
+def test_a_blank_without_a_letter_lies_on_its_square():
+    shown = view(rack_of("X"), {(4, 3): "S", (5, 3): "E", (6, 3): BLANK})
+    assert plan(SEES, CAT, Counter("XSE?"), shown) == []
 
 
 def test_places_are_in_screen_points():
@@ -143,7 +151,8 @@ def truth(game, unclear=()):
     }
     tiles = {(t.row, t.col): t.letter.lower() if t.blank else t.letter for t in game.board.tiles()}
     for square, (letter, blank) in game.tentative.items():
-        tiles[square] = "" if square in unclear else letter.lower() if blank else letter
+        shown = letter.lower() if blank else letter
+        tiles[square] = "" if square in unclear else shown or BLANK
     rack = tuple(
         RackTile(letter, (x + w / 2, y + h / 2), float(w))
         for letter, (x, y, w, h) in zip(game.rack, geo.rack_slots, strict=True)
@@ -204,15 +213,17 @@ def test_the_tiles_land_on_the_board_and_nothing_else_is_pressed(closes, tiles):
         assert (x < px < x + w and y < py < y + h) or (bx < px < bx + bw and by < py < by + bh)
 
 
+def _picker():
+    (x, y), (right, down) = FakeGame.LETTERS_FIRST, FakeGame.LETTERS_STEP
+    rows = enumerate(FakeGame.LETTER_ROWS)
+    return {ch: (x + c * right, y + r * down) for r, row in rows for c, ch in enumerate(row)}
+
+
+PICKER = _picker()
+
+
 def test_the_letter_of_a_blank_is_clicked_in_the_list_of_the_game():
-    game = FakeGame
-    (fx, fy), (dx, dy) = game.LETTERS_FIRST, game.LETTERS_STEP
-    picker = {
-        ch: (fx + c * dx, fy + r * dy)
-        for r, row in enumerate(game.LETTER_ROWS)
-        for c, ch in enumerate(row)
-    }
-    table = Table(lists_letters=True, closes_gaps=True, way=Placing(blank="click", picker=picker))
+    table = Table(lists_letters=True, closes_gaps=True, way=Placing(blank="click", picker=PICKER))
     assert table.run(*SEAT_BLANK) == ""
     assert table.game.tentative[(6, 9)] == ("D", True)
     assert not [e for e in table.hand.log if e[0] == "type"]
@@ -323,13 +334,149 @@ def test_a_window_that_comes_up_during_a_drag_stops_it():
     assert table.hand.log[-1][0] == "release"
 
 
-def test_a_tile_that_does_not_land_ends_the_work():
+def test_a_tile_that_does_not_land_is_tried_once_more():
     table = Table()
     table.game.carry = lambda x, y: None  # the game takes no drag
     table.game.release = lambda x, y: None
     assert table.run(*SEATS) == "The E did not land on F7"
-    assert len([e for e in table.hand.log if e[0] == "press"]) == 1
+    assert len([e for e in table.hand.log if e[0] == "press"]) == 2
     assert table.now < 5
+
+
+def test_a_tile_that_goes_back_to_the_rack_once_is_placed():
+    table = Table()
+    put, drops = table.game._put_down, []
+
+    def slip(x, y):
+        drops.append((x, y))
+        put(x, y) if len(drops) != 2 else put(3, 3)
+
+    table.game._put_down = slip
+    assert table.run(*SEATS) == ""
+    assert len(table.game.tentative) == 5 and len(drops) == 6
+
+
+@pytest.mark.parametrize("blank", ["type", "click"])
+def test_a_blank_that_does_not_land_gets_no_letter(blank):
+    table = Table(way=Placing(blank=blank, picker=PICKER), lists_letters=blank == "click")
+    put = table.game._put_down
+
+    def refuse(x, y):
+        put(*((3, 3) if table.game.drag[2] == "" else (x, y)))
+
+    table.game._put_down = refuse
+    assert table.run(*SEAT_BLANK) == "The blank did not land on J7"
+    assert not [e for e in table.hand.log if e[0] == "type"]
+    x, y, w, h = table.game.geometry.rack
+    presses = [at for kind, at in table.hand.log if kind == "press"]
+    assert len(presses) == 7 and all(x < px < x + w and y < py < y + h for px, py in presses)
+
+
+def test_a_tile_that_the_player_laid_beside_the_play_is_named_before_a_tile_moves():
+    for unclear in ((), {(6, 10)}):
+        table = Table()
+        table.game.rack[0] = None
+        table.game.tentative = {(6, 10): ("C", False)}
+        table.see = lambda table=table, unclear=unclear: truth(table.game, unclear)
+        why = table.run(*SEATS)
+        assert "Take it back" in why and not table.hand.log
+
+
+def test_a_square_that_gets_hidden_counts_as_not_laid_and_the_hand_goes_on():
+    table = Table()
+
+    def covered():
+        shown = truth(table.game)
+        if table.game.tentative:  # the button of the game grows over two squares of the play
+            for square in ((6, 4), (6, 5)):
+                shown.squares.pop(square)
+                shown.tiles.pop(square, None)
+        return shown
+
+    table.see = covered
+    assert table.run(*SEATS) == ""
+    assert table.game.tentative == {(r, c): (ch, False) for r, c, ch in SEATS}
+
+
+def test_effects_that_never_look_the_same_do_not_stop_the_hand():
+    table = Table()
+
+    def flying():
+        shown = truth(table.game)
+        if table.game.tentative:
+            at = (int(table.now * 97) % 5, int(table.now * 41) % 13)
+            shown.tiles[at] = ""  # a piece on an empty square
+            for square in ((at[0], at[1] - 1), (at[0] + 1, at[1])):
+                shown.squares.pop(square, None)
+        return shown
+
+    table.see = flying
+    assert table.run(*SEATS) == ""
+
+
+def test_one_wrong_look_is_not_a_board_that_moved_or_changed():
+    table = Table()
+    table.game.board = table.game.board.with_tiles([Tile(5, 4, "O")])
+    looks = []
+
+    def flicker():
+        shown = truth(table.game)
+        looks.append(1)
+        if len(looks) % 7 == 0:
+            shown.squares.update({k: (x + 15, y) for k, (x, y) in shown.squares.items()})
+        if len(looks) % 7 == 3:
+            shown.tiles[(5, 4)] = "Q"
+        return shown
+
+    table.see = flicker
+    assert table.run(*SEATS) == ""
+
+
+def drags(table):
+    game = table.game
+    ox, oy = game.geometry.origin
+
+    def over_a_free_square():
+        x, y = table.hand.at
+        square = (int((y - oy) // game.geometry.pitch), int((x - ox) // game.geometry.pitch))
+        return table.hand.down and game.board.in_bounds(*square)
+
+    return over_a_free_square
+
+
+@pytest.mark.parametrize("way", ["escape", "stop", "closing"])
+def test_a_tile_in_the_air_goes_back_to_the_rack(way):
+    table = Table()
+    over, stopped = drags(table), []
+
+    def end():
+        if over() and not stopped:
+            stopped.append(table.now)
+            if way == "escape":
+                table.hand.player = "You pressed Escape"
+            else:
+                table.placer.stop("Stopped", now=way == "closing")
+                assert table.placer.running == (way == "stop")
+
+    table.each_step = end
+    assert table.run(*SEATS) == ("You pressed Escape" if way == "escape" else "Stopped")
+    assert table.game.rack == list("CATSEE?") and not table.game.tentative
+    assert table.hand.log[1][1] == table.hand.log[0][1]  # released where it was taken
+    waited = table.now - stopped[0]
+    assert waited < 0.05 if way == "closing" else 0.4 < waited < 1.2
+
+
+def test_the_hand_goes_back_to_the_rack_although_the_player_goes_on_moving():
+    table = Table()
+    over = drags(table)
+
+    def push():
+        if over() or table.placer._why:
+            table.hand.at = (table.hand.at[0] + 9, table.hand.at[1])
+
+    table.each_step = push
+    assert table.run(*SEATS) == "You moved the mouse"
+    assert table.game.rack == list("CATSEE?") and not table.game.tentative
 
 
 def test_a_board_out_of_view_ends_the_work():

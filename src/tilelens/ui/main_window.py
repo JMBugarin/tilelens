@@ -1066,7 +1066,7 @@ class MainWindow(GlassWindow):
         with quiet(self.place_switch):
             self.place_switch.setChecked(bool(on))
         if not on:
-            self.session.stop_placing("Placing is off")
+            self.session.turn_placing_off()
         self._change("place_on_click")
 
     def reset_panel_position(self) -> None:

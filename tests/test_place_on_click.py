@@ -2,6 +2,7 @@
 
 import copy
 import time
+from collections import Counter
 
 import pytest
 
@@ -229,9 +230,9 @@ def test_without_the_permission_a_click_holds_and_the_panel_says_it_once(start):
     p.click(p.panel.cards[2])
     assert p.hand.asked == 1 and "Accessibility" not in p.panel.banner.text()
     p.hand.trusted = True
-    p.click(p.panel.cards[0])
+    p.click(p.panel.cards[2])
     p.wait_for_hand()
-    assert p.laid() == wants(p.moves[0])
+    assert p.laid() == wants(p.moves[2])
 
 
 def test_another_system_says_that_it_cannot_place(start):
@@ -266,9 +267,12 @@ def test_letting_go_of_the_play_stops_the_hand(start):
     p = start()
     p.click(p.panel.cards[0])
     p.until(lambda: p.hand.down)
+    rack = list(p.game.rack)
     p.session.rescan()
-    assert not p.session.placing and not p.hand.down
-    assert p.session.controller.hold is None and p.panel.view.notice is None
+    assert p.session.controller.hold is None and p.session.placing, "the tile is in the air"
+    p.wait_for_hand()
+    assert not p.hand.down and p.game.rack == rack and not p.laid()
+    assert p.panel.view.notice is None
 
 
 def test_a_board_that_moves_under_the_hand_stops_it(start):
@@ -307,20 +311,154 @@ def test_the_compact_view_places_the_play_that_is_clicked_not_the_ones_passed(st
     p.pause()
     assert p.session.controller.hold.index == 1 and not p.hand.log
     at = p.panel._bar.word.mapTo(p.panel, p.panel._bar.word.rect().center())
-    p.session.release_hold()
-    p.until(lambda: p.session.snapshot.status == Status.READY)
     QTest.mouseClick(p.panel, Qt.MouseButton.LeftButton, pos=at)
     p.wait_for_hand()
-    assert p.laid() == wants(p.moves[p.session.controller.hold.index])
+    assert p.session.controller.hold.index == 1 and p.laid() == wants(p.moves[1])
 
 
-def test_a_shortcut_shows_and_holds_but_moves_nothing(start):
+def test_a_shortcut_shows_and_holds_and_a_click_then_places(start):
     p = start()
     window = MainWindow(p.session)
     window.shortcuts["select_2"].activated.emit()
     p.pause()
     assert p.session.controller.hold.index == 1 and not p.hand.log
+    p.click(p.panel.cards[1])
+    p.wait_for_hand()
+    assert p.laid() == wants(p.moves[1])
     window.close()
+
+
+def test_shortcuts_and_arrows_change_nothing_while_tiles_move(start):
+    p = start()
+    window = MainWindow(p.session)
+    p.click(p.panel.cards[0])
+    for moving in (lambda: p.session.placing, lambda: p.hand.down):
+        p.until(moving)
+        window.shortcuts["select_2"].activated.emit()
+        p.session.next_card()
+        assert p.session.controller.hold.index == p.session.selected == 0
+    p.wait_for_hand()
+    assert p.laid() == wants(p.moves[0]) and p.session.controller.hold.index == 0
+    window.close()
+
+
+def test_the_panel_takes_the_second_click_of_a_double_click(start):
+    p = start()
+    p.click(p.panel.cards[0])
+    p.click(p.panel.cards[0])
+    assert p.session.placing and not p.hand.through and p.session.controller.hold.index == 0
+    p.pause(0.15)
+    assert not p.hand.through and not p.hand.log
+    p.wait_for_hand()
+    assert p.laid() == wants(p.moves[0])
+
+
+def test_a_click_on_another_card_before_the_hand_starts_chooses_that_one(start):
+    p = start()
+    p.click(p.panel.cards[0])
+    p.click(p.panel.cards[1])
+    assert p.session.controller.hold.index == 1
+    p.wait_for_hand()
+    assert p.laid() == wants(p.moves[1])
+
+
+def apart(p):
+    """Two plays that the rack has tiles for and that share no square."""
+    for i, one in enumerate(p.moves):
+        for j, two in enumerate(p.moves):
+            need = Counter(t.letter for t in (*one.tiles, *two.tiles))
+            if not need - Counter(p.game.rack) and not wants(one).keys() & wants(two).keys():
+                return i, j
+    raise AssertionError("no two such plays")
+
+
+def test_a_second_play_is_not_laid_beside_the_first(start):
+    p = start(rack="STONEAR")
+    p.until(lambda: len(p.moves) > 20)
+    first, second = apart(p)
+    p.session.choose(first)
+    p.wait_for_hand()
+    laid = wants(p.moves[first])
+    assert p.laid() == laid
+    p.session.choose(second)
+    p.wait_for_hand()
+    assert p.laid() == laid and "ake " in p.panel.banner.text()
+    assert "back" in p.panel.banner.text()
+
+
+def test_a_tile_that_the_player_laid_is_named(start):
+    p = start(rack="STONEAR")
+    play = next(i for i, m in enumerate(p.moves) if len(m.tiles) < 6)
+    move, board = p.moves[play], p.game.board
+    spare = next(ch for ch in "STONEAR" if ch not in {t.letter for t in move.tiles})
+    own = {
+        (t.row + down, t.col + right)
+        for t in board.tiles()
+        for down, right in ((0, 1), (1, 0), (0, -1), (-1, 0))
+        if board.in_bounds(t.row + down, t.col + right)
+        and not board.occupied(t.row + down, t.col + right)
+    } - wants(move).keys()
+    p.game.rack[p.game.rack.index(spare)] = None
+    p.game.tentative[min(own)] = (spare, False)
+    p.window.redraw()
+    p.pause(0.5)
+    p.session.choose(play)
+    p.wait_for_hand()
+    assert p.laid().keys() == {min(own)} and not p.hand.log
+    assert "Take it back" in p.panel.banner.text()
+
+
+def test_after_a_stop_in_the_air_the_next_click_places_the_whole_play(start):
+    p = start(rack="STONEAR")
+    rack, move = list(p.game.rack), p.moves[0]
+    region = p.window.capture_region()
+
+    def over_the_board():
+        x, y = p.hand.at[0] - region.x, p.hand.at[1] - region.y
+        left, top, wide, high = p.game.geometry.board
+        return p.hand.down and left < x < left + wide and top < y < top + high
+
+    p.click(p.panel.cards[0])
+    p.until(over_the_board)
+    p.hand.player = "You pressed Escape"
+    p.wait_for_hand()
+    assert p.game.rack == rack and not p.laid()
+    p.click(p.panel.cards[0])
+    p.wait_for_hand()
+    assert p.laid() == wants(move)
+
+
+def test_a_look_at_another_play_does_not_make_the_next_click_do_nothing(start):
+    p = start(rack="STONEAR", panel_compact=True)
+    p.session.choose(0)
+    p.until(lambda: len(p.laid()) == 1)
+    p.hand.player = "You pressed Escape"
+    p.wait_for_hand()
+    p.panel._bar.next.click()
+    p.pause()
+    assert p.session.controller.hold.index == 1
+    p.session.choose(0)
+    assert p.session.placing
+    p.wait_for_hand()
+    assert p.laid() == wants(p.moves[0])
+
+
+def test_a_click_while_reading_is_paused_moves_nothing(start):
+    p = start(rack="STONEAR")
+    p.session.controller.pause()
+    p.session.choose(0)
+    p.pause(0.4)
+    assert not p.session.placing and not p.hand.log
+
+
+def test_a_rack_that_was_shuffled_before_the_click_is_no_problem(start):
+    p = start(rack="STONEAR")
+    p.game.rack = list("RAENOTS")
+    p.window.redraw()
+    move = p.moves[0]
+    p.session.choose(0)
+    p.wait_for_hand()
+    assert p.laid() == wants(move)
 
 
 def test_the_settings_window_turns_placing_off(start):
@@ -333,8 +471,24 @@ def test_the_settings_window_turns_placing_off(start):
     p.until(lambda: p.hand.down)
     window.place_switch.click()
     assert changed == ["place_on_click"] and not p.session.settings.place_on_click
-    assert not p.session.placing and not p.hand.down
+    p.wait_for_hand()
+    assert not p.hand.down and not p.laid()
     assert p.panel.banner.text() == "Placing is off."
+    p.click(p.panel.cards[0])
+    assert p.session.controller.hold is None
+    window.close()
+
+
+def test_the_note_about_a_stop_goes_when_placing_is_turned_off(start):
+    p = start(rack="STONEAR")
+    p.click(p.panel.cards[0])
+    p.until(lambda: p.hand.down)
+    p.hand.player = "You pressed Escape"
+    p.wait_for_hand()
+    assert "to go on" in p.panel.banner.text()
+    window = MainWindow(p.session)
+    window.place_switch.click()
+    assert "You pressed" not in p.panel.banner.text()
     p.click(p.panel.cards[0])
     assert p.session.controller.hold is None
     window.close()

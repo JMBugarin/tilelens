@@ -14,7 +14,7 @@ from tilelens.capture.source import PermissionGate, ScreenSource
 from tilelens.paths import calibration_dir, debug_dump_dir
 from tilelens.placing.hand import Hand
 from tilelens.placing.placer import Placer
-from tilelens.placing.plan import view_of
+from tilelens.placing.plan import astray, view_of
 from tilelens.platforms import PlatformAdapter, Region
 from tilelens.rules.lexicon import Lexicon, WordListError, lexicon_for
 from tilelens.rules.profile import Profile, ProfileError, demo_profile_dir, load_profile
@@ -35,6 +35,7 @@ BACKDROP_EVERY = 1.0
 PANEL_SAVE_MS = 600
 MIN_REST = 0.5
 PLACING_LOOK = 0.04  # while tiles move, the next one waits for a look at the last one
+DOUBLE_CLICK_MS = 250  # the panel takes the second click, not the game under it
 
 
 class SuppressingSource:
@@ -74,7 +75,8 @@ class LiveSession(QObject):
         self.settings = settings
         self.hand = hand
         self.placer: Placer | None = None
-        self._stopped_play: int | None = None  # the held play that is only partly on the board
+        self._starting = False  # a play was clicked, and the hand waits for a second click
+        self._done_play: int | None = None  # the held play that the hand is done with
         self._told_why_not = False
         self._noted = False  # the panel's note is about placing
         self.hovered = -1
@@ -449,7 +451,7 @@ class LiveSession(QObject):
 
     def reload(self) -> None:
         """Re-read the profile, word list and calibration after a settings change."""
-        self.stop_placing("The settings changed")
+        self.stop_placing("The settings changed", now=True)
         self.timer.stop()
         if self.solver is not None:
             self.solver.close()
@@ -472,7 +474,7 @@ class LiveSession(QObject):
         self.updated.emit(self.snapshot)
 
     def stop(self) -> None:
-        self.stop_placing("TileLens is closing")
+        self.stop_placing("TileLens is closing", now=True)
         self.timer.stop()
         if self.solver is not None:
             self.solver.close()
@@ -495,7 +497,7 @@ class LiveSession(QObject):
             return
         started = time.monotonic()
         self.controller.tick()
-        if self.placing:
+        if self._hand_works:
             self.placer.look(self._game_view())
         self._sample_backdrop()
         self._check_values()
@@ -632,7 +634,7 @@ class LiveSession(QObject):
         self._shown_pid = snap.pid
         if snap.held is None:
             self.stop_placing("The position changed")
-            self._stopped_play = None
+            self._done_play = None
             self._say("")
         self.refresh_overlay(snap)
         self.updated.emit(snap)
@@ -704,7 +706,10 @@ class LiveSession(QObject):
 
     def select(self, index: int, hold: bool = True) -> None:
         """Clicking a card shows that play on the board and holds it still while the player
-        places the tiles; clicking the held card again lets go."""
+        places the tiles; clicking the held card again lets go. Nothing changes while tiles
+        move."""
+        if self.placing:
+            return
         ctrl = self.controller
         if ctrl is not None:
             if not self._playable(index):
@@ -727,37 +732,75 @@ class LiveSession(QObject):
 
     @property
     def placing(self) -> bool:
+        return self._starting or self._hand_works
+
+    @property
+    def _hand_works(self) -> bool:
         return self.placer is not None and self.placer.running
 
     def choose(self, index: int) -> None:
-        """A click on a card holds that play and moves its tiles to the game's board. A click on
-        the held card goes on where the hand stopped, and else lets go."""
-        if self.placing:
+        """A click on a card holds that play and moves its tiles to the game's board, or goes on
+        where the hand stopped. A click on the held card lets go if there is nothing to move."""
+        if self._hand_works:
             self.stop_placing("Stopped")
             return
-        if self.controller is None or self.controller.hold is None or index != self._stopped_play:
+        hold = self.controller.hold if self.controller is not None else None
+        held = hold is not None and hold.index == index == self.selected
+        if self._starting and held:
+            return
+        self._starting = False
+        if not held or index == self._done_play or not self._can_place():
             self.select(index)
         hold = self.controller.hold if self.controller is not None else None
         if hold is not None and hold.index == index:
-            self._place(index)
+            self._place()
 
-    def _place(self, index: int) -> None:
-        self._stopped_play = None
+    def _can_place(self) -> bool:
+        hand = self.hand
+        return bool(self.settings.place_on_click and hand and hand.available and hand.allowed())
+
+    def _place(self) -> None:
+        self._done_play = None
+        self._hand_timer.stop()
         if not self.settings.place_on_click or self.hand is None:
             return
         self._say("")
         if not self.hand.available or not self.hand.allowed():
             self._tell_why_not()
             return
-        snap = self.snapshot
+        self._starting = True
+        self._hand_timer.start(DOUBLE_CLICK_MS)
+
+    def _start_hand(self) -> None:
+        self._starting = False
+        snap, hold = self.snapshot, self.controller.hold
+        if hold is None or snap.result is None:
+            return
+        play = snap.result.moves[hold.index]
+        if strays := self._strays(play):
+            self._say(f"{astray(strays[0])}. Click the play again to go on.")
+            return
         unread = sum(1 for kind, *_ in snap.unsure if kind == "rack")
         self.placer = Placer(
-            self.hand, self.profile.placing, self._placed, covered=self._panel_covers
+            self.hand,
+            self.profile.placing,
+            self._placed,
+            clock=self.controller.clock,
+            covered=self._panel_covers,
         )
         self.hand.let_through(int(self.panel.winId()), True)
-        self.placer.start(snap.result.moves[index], snap.board, snap.rack, unread)
+        self.placer.start(play, snap.board, snap.rack, unread)
         self._hand_timer.start(0)
         self.wake()
+
+    def _strays(self, play) -> list[tuple[int, int]]:
+        """Tiles that the player laid so long ago that they count as gone from the rack."""
+        ctrl = self.controller
+        reading, own = ctrl.last_reading, {(t.row, t.col) for t in play.tiles}
+        look = getattr(self.recognizer, "strays", None)
+        if look is None or reading is None or not reading.visible:
+            return []
+        return [sq for sq in look(ctrl.last_frame, reading) if sq not in own]
 
     def _panel_covers(self, at: tuple[float, float]) -> bool:
         glass = self.panel.glass_geometry()
@@ -789,9 +832,11 @@ class LiveSession(QObject):
         self.panel.set_note(text, action, do)
 
     def _move_hand(self) -> None:
-        if self.placing:
+        if self._starting:
+            self._start_hand()
+        elif self._hand_works:
             pause = self.placer.step()
-            if self.placing:
+            if self._hand_works:
                 self._hand_timer.start(max(1, round(pause * 1000)))
 
     def _game_view(self):
@@ -800,11 +845,23 @@ class LiveSession(QObject):
         reading = ctrl.last_reading
         if region is None or ctrl.last_frame is None or reading is None or not reading.visible:
             return None
-        return view_of(reading, ctrl.last_frame_size, region)
+        laid, look = None, getattr(self.recognizer, "laid", None)
+        if look is not None:
+            own = [(t.row, t.col) for t in self.placer.play.tiles]
+            found = look(ctrl.last_frame, reading, own)
+            laid = {square: found.get(square) for square in own}
+        return view_of(reading, ctrl.last_frame_size, region, laid)
 
-    def stop_placing(self, why: str) -> None:
+    def stop_placing(self, why: str, now: bool = False) -> None:
+        if self._starting:
+            self._starting = False
+            self._hand_timer.stop()
         if self.placer is not None:
-            self.placer.stop(why)
+            self.placer.stop(why, now)
+
+    def turn_placing_off(self) -> None:
+        self.stop_placing("Placing is off")
+        self._say("")
 
     def _placed(self, why: str) -> None:
         self._hand_timer.stop()
@@ -813,12 +870,13 @@ class LiveSession(QObject):
         if ctrl is not None:
             ctrl.event(f"placing ended: {why or 'every tile is on the board'}")
         if not why:
+            self._done_play = None if ctrl is None or ctrl.hold is None else ctrl.hold.index
             self.toast(f"{self.placer.play.word} is on the board. Press the game's play button.")
         elif ctrl is None or ctrl.hold is None:
             self.toast(f"{why}. Placing stopped.", "warning")
         else:
             go_on = left and self.settings.place_on_click
-            self._stopped_play = ctrl.hold.index if go_on else None
+            self._done_play = None if go_on else ctrl.hold.index
             self._say(f"{why}. Click the play again to go on." if go_on else f"{why}.")
         self._draw_overlay()
 
