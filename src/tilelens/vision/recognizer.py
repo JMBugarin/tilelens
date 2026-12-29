@@ -858,7 +858,7 @@ class Recognizer:
                 cell.letter, cell.letter_score, cell.candidates = letter, s1, cands
                 if not self.accept("board", letter, s1, s2, same):
                     if d_empty < MATCH and not letter_like(glyph.vec, s1):
-                        row.append(CellRead())  # the edge of something that lies beside it
+                        row.append(CellRead(state=UNSEEN))  # a part of something over the board
                         continue
                     cell.uncertain, cell.reason = True, "letter is unclear"
                 blank, unsure, why = self._blank_decision(glyph, v[:3])

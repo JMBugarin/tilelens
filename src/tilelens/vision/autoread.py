@@ -18,6 +18,7 @@ from tilelens.vision.cells import (
     CROP,
     PATCH,
     RING,
+    SAME_SURFACE,
     SOLID,
     Blob,
     corner_mark_ink,
@@ -250,12 +251,11 @@ def find_rack(
             if size > most:
                 best, most = group, size
     best.sort(key=lambda b: b.rect[0])
-    return best[: profile.rack_size]
     if most[0]:
         best = _without_played(best, view)
+    return best[: profile.rack_size]
 
 
-def _size_groups(row: list[Blob]) -> list[list[Blob]]:
 def _without_played(rack: list[Blob], view: BoardView | None) -> list[Blob]:
     """A played tile can lie level with the rack: it fills a square, and it is out of step."""
     while len(rack) > RACK_ROW:
@@ -270,6 +270,7 @@ def _without_played(rack: list[Blob], view: BoardView | None) -> list[Blob]:
     return rack
 
 
+def _size_groups(row: list[Blob]) -> list[list[Blob]]:
     """Blobs of one row grouped by size, each group within 20% of its median."""
     items = sorted(row, key=lambda b: (b.rect[2] + b.rect[3]) / 2)
     groups: list[list[Blob]] = []
@@ -803,7 +804,7 @@ class ViewReader:
                 feat, crop_ = cell_sample(board_img, board_grid, r, c)
                 cell = self._read_cell(r, c, feat, crop_)
                 around = None
-                if cell.letter:
+                if cell.letter or (cell == CellRead() and self._off_color(r, c, feat)):
                     around = crop(board_img, (x - edge, y - edge, bw + 2 * edge, bh + 2 * edge))
                     around = around.copy()
                     over = lies_across(board_img, (x, y, bw, bh), least_across(cell))
@@ -937,6 +938,10 @@ class ViewReader:
         """The square shows its own color: empty, or a tile that takes the square's color."""
         return float(np.linalg.norm(feat[:3] - self.expected[r, c])) < RING_OK
 
+    def _off_color(self, r: int, c: int, feat: np.ndarray) -> bool:
+        """Near the color of an empty square, but not that color: it can be a popup's."""
+        return float(np.linalg.norm(feat[:3] - self.expected[r, c])) >= SAME_SURFACE
+
     def _outline(self, r: int, c: int, feat, crop_, lab=None):
         """The letter on a square, found the same way for reading and for learning."""
         return extract_glyph(crop_, feat, retry=not self._own_color(r, c, feat), lab=lab)
@@ -1031,7 +1036,9 @@ class ViewReader:
         if accepted:
             tile.uncertain, tile.only_blank, tile.reason = unsure, unsure, why
             return tile
-        if contrast >= LETTER_CONTRAST and letter_like(glyph.vec, s1):
+        if contrast >= LETTER_CONTRAST:
+            if not letter_like(glyph.vec, s1):  # a sign, and a tile can lie under it
+                return CellRead(state=UNSEEN)
             tile.reason = "letter is unclear"
             return tile
         return CellRead() if ring_ok else CellRead(state=UNSEEN)

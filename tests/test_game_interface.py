@@ -19,7 +19,7 @@ from tilelens.synth.views import ViewSpec, random_view, render_view, with_appear
 from tilelens.vision.autoread import ViewReader, calibrate_auto
 from tilelens.vision.cells import lies_across
 from tilelens.vision.evaluate import calibrate_on, truth_rack
-from tilelens.vision.recognizer import Calibration, Recognizer
+from tilelens.vision.recognizer import UNSEEN, Calibration, Recognizer
 
 LOOKS = {
     "as the game draws it": {},
@@ -237,6 +237,18 @@ def test_a_covered_tile_is_a_wall_and_a_known_one_stays_known():
     _, late = watch(new_reader(), [covered] * 12)
     hidden = late.last_reading.covered_cells
     assert hidden and all(late.snapshot.board.is_unknown(r, c) for r, c in hidden)
+
+
+def test_a_popup_in_the_color_of_the_square_hides_the_tile_under_it():
+    """It looks like an empty square, but its color goes on across the edges."""
+    profile = with_appearance(demo_profile("demo_garden"), "meadow")
+    first = random_scene(1000, theme="meadow", cell=40, tentative=False, min_turn=8)
+    img, labels = render_view(first, ViewSpec())
+    cal = calibrate_auto(img, profile, truth_rack(labels))
+    scene = random_scene(40, theme="meadow", cell=48, tentative=False, min_turn=8)
+    img, labels = render_view(scene, random_view(random.Random(40), (960, 640)))
+    assert labels["board"][7][3]
+    assert ViewReader(cal, profile).read(img).cells[7][3].state == UNSEEN
 
 
 def test_the_fixture_shows_the_bag():
