@@ -715,7 +715,7 @@ class LiveController:
         if confirmed is not None:
             confirmed(reading, self._guessed)
         self._confirm(reading.placed(), rack, order, now, doubted)
-        self._read_as, self._confirmed_sig = reading.read_as, sig
+        self._keep_look(reading, sig)
 
     def _unsubmitted(self, reading: Reading) -> bool:
         """The board shows tiles of the player that are not submitted. Unclear ones can also be
@@ -1098,6 +1098,13 @@ class LiveController:
                 (news.clear if was is None else news.unclear).add((r, c))
         return news
 
+    def _keep_look(self, reading: Reading, sig) -> None:
+        """Remember the look that the confirmed position is from. Squares that are out of view now
+        looked as they did before."""
+        cells = reading.cells
+        away = {(r, c): ch for (r, c), ch in self._read_as.items() if cells[r][c].state == UNSEEN}
+        self._read_as, self._confirmed_sig = away | reading.read_as, sig
+
     def _as_confirmed(self, reading: Reading, r: int, c: int) -> bool:
         """The position has something else on this square, but the look that it is from showed
         this too. A certain letter that was alone there is a tile when another one is beside it."""
@@ -1389,7 +1396,7 @@ class LiveController:
             self._candidate_sig = self._stable_sig
         self.memory.keep(reading, self._guessed, {})
         self._confirm(board, rack_counter, letters, self.clock())
-        self._read_as, self._confirmed_sig = reading.read_as, self._candidate_sig
+        self._keep_look(reading, self._candidate_sig)
         self._soft_sig = None
         for (r, c), fix in fixes.items():
             self.memory.tiles.pop((r, c), None)

@@ -661,6 +661,19 @@ def test_a_label_does_not_keep_a_short_rack_waiting(rack, labels):
     assert ctrl.snapshot.status == Status.READY and ctrl.snapshot.rack == Counter(rack)
 
 
+def test_a_label_that_was_out_of_view_is_known():
+    """The loop confirms a view without the label. Then a tile is lifted, and the label is back."""
+    rec, ctrl, tick = make("CATSO")
+    rec.current = with_labels("CATSO", 1)
+    tick(12)
+    rec.current = with_labels("CATSO", 0)
+    rec.current.cells[12] = [OUT_OF_VIEW] * W
+    tick(12)
+    rec.current = with_labels("CATS", 1)
+    tick(70)
+    assert not ctrl.snapshot.detail and ctrl.snapshot.rack == Counter("CATS")
+
+
 def test_a_label_does_not_submit_a_placed_tile():
     rec, ctrl, tick = make("CATSO")
     rec.current = with_labels("CATSO", 1)
