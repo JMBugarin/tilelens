@@ -72,6 +72,7 @@ from tilelens.vision.recognizer import (
     least_across,
     left_out,
     letter_like,
+    open_starts,
     premium_key,
     stock_letter,
     tile_like,
@@ -679,6 +680,7 @@ class ViewReader:
         self.keys = self.rec._keys
         self.view: BoardView | None = None
         self._place: Grid | None = None  # where the board was last, also in another game
+        self._confirmed_place: Grid | None = None  # and where it was in the last confirmed look
         app = profile.appearance
         rack_bgr = app.rack_tile if app and app.rack_tile else None
         self.rack_lab = (
@@ -972,6 +974,8 @@ class ViewReader:
                 for c in range(cols):
                     if cells[r][c].reason == NEW_COLOR:
                         cells[r][c] = self._read_cell(r, c, feats[r, c], crops[r * cols + c])
+        seen = {(r, c) for r, c in self.starts if view.visible[r, c] and not covered[r, c]}
+        open_starts(cells, seen, lambda r, c: self._own_color(r, c, feats[r, c]), is_clear)
         reading = Reading(cells, rack, grid, True, time.perf_counter() - t0, [])
         self._mark_start(reading, view, covered)
         reading.features = feats
@@ -1176,11 +1180,11 @@ class ViewReader:
             return CellRead()
         lab = to_lab(crop_)
         if _corner_covered(crop_, feat, lab):
-            return CellRead(state=UNSEEN)
+            return CellRead(state=UNSEEN, under=True)
         glyph = self._outline(r, c, feat, crop_, lab)
         key = self.keys[r][c]
         if glyph is None or glyph.ink_fraction < NO_INK:
-            return CellRead() if ring_ok else CellRead(state=UNSEEN)
+            return CellRead() if ring_ok else CellRead(state=UNSEEN, under=True)
         letter, s1, s2, cands, same = self.rec.match(glyph, "board")
         for vec, fixed, blank in reversed(self.board_fixes.get((r, c), ())):
             like = float(vec @ glyph.vec)
@@ -1221,11 +1225,11 @@ class ViewReader:
         if label and ring_ok:
             return CellRead()
         if glyph.touches_edge:
-            return CellRead(state=UNSEEN)
+            return CellRead(state=UNSEEN, under=True)
         if not ring_ok and self._rack_look(feat) and float(glyph.ink[0]) > LIGHT_INK:
             # a rack tile's color with its light lettering is a rack tile or a button in the
             # game's interface (PASS TURN), never a tile that has been played on the board
-            return CellRead(state=UNSEEN, foreign=True)
+            return CellRead(state=UNSEEN, foreign=True, under=True)
         accepted = self.rec.surely(glyph.vec, "board", letter, s1, s2, same)
         blank, unsure, why = self._blank_decision(glyph, feat[:3])
         tile = CellRead(letter, blank, COMMITTED, True, "", s1, cands, blank_unsure=unsure)
@@ -1237,7 +1241,7 @@ class ViewReader:
                     self._new_colors.append((r, c, feat[:3].copy()))
                 tile.reason = NEW_COLOR
                 return tile
-            return CellRead(state=UNSEEN)
+            return CellRead(state=UNSEEN, under=True)
         if ring_ok and unmarked:
             tile.blank = tile.blank_unsure = True
             tile.reason = "square label or blank tile?"
@@ -1248,10 +1252,10 @@ class ViewReader:
         if contrast >= LETTER_CONTRAST:
             # a sign, and a tile can lie under it
             if ring_ok and not glyph.value_mark and not letter_like(glyph.vec, s1):
-                return CellRead(state=UNSEEN)
+                return CellRead(state=UNSEEN, under=True)
             tile.reason = "letter is unclear"
             return tile
-        return CellRead() if ring_ok else CellRead(state=UNSEEN)
+        return CellRead() if ring_ok else CellRead(state=UNSEEN, under=True)
 
     def _covered(self, cell: CellRead, r: int, c: int, feat: np.ndarray, over) -> CellRead:
         """A letter on something that lies over the board is no tile (a sign or an icon of the
@@ -1263,11 +1267,11 @@ class ViewReader:
         if is_clear(cell) and not hides:
             return cell
         if same_surface(color, feat):
-            cell = CellRead(state=UNSEEN, foreign=True)
+            cell = CellRead(state=UNSEEN, foreign=True, under=True)
         elif hides or (cell.uncertain and not cell.only_blank):
             # a letter without a value in the color of its square is more likely no tile at all
             tile = not (self._own_color(r, c, feat) and cell.blank_unsure)
-            cell = CellRead(state=UNSEEN, covered=tile)
+            cell = CellRead(state=UNSEEN, covered=tile, under=True)
         else:
             return cell
         self._new_colors = [new for new in self._new_colors if new[:2] != (r, c)]
@@ -1525,6 +1529,8 @@ class ViewReader:
         def empty(r, c):
             return reading.cells[r][c].letter is None and reading.cells[r][c].state is None
 
+        if self.view is not None:
+            self._confirmed_place = self.view.grid
         self.unconfirmed = {tile for tile in self.unconfirmed if not clear(*tile)}
         for r, c, letter in [k for k in self.stamp_memory if empty(k[0], k[1])]:
             del self.stamp_memory[(r, c, letter)]
@@ -1543,7 +1549,9 @@ class ViewReader:
         self._cache = {}
 
     def shift(self, down: int, across: int) -> None:
-        """The view before was placed wrongly: corrections and numbers move to their squares."""
+        """The view before was placed wrongly, and this one is not. Corrections and numbers move
+        to their squares."""
+        self._confirmed_place = self._place
         by = down, across, self.profile.height, self.profile.width
         self.board_fixes = move_squares(self.board_fixes, *by)
         self.stamp_memory = move_squares(self.stamp_memory, *by)
@@ -1552,11 +1560,13 @@ class ViewReader:
 
     def new_game(self) -> None:
         """Corrections and numbers tied to squares belong to one game. A play that was taken back
-        looks like another game, so the board still is where it was."""
+        looks like another game, so the board still is where it was. The tiles of the old game can
+        have put this look at a wrong place, so the place of the last confirmed one counts."""
         self.board_fixes.clear()
         self.stamp_memory.clear()
         self.unconfirmed.clear()
         self.hint, self.view = BoardHint(), None  # its board can be smaller
+        self._place = self._confirmed_place or self._place
         self._cache = {}
 
     def consolidate(
