@@ -276,6 +276,21 @@ def test_the_hold_ends_after_the_turn_when_the_game_moved(begin, theme):
     assert len(p.ctrl.last_reading.rack) == 7
 
 
+@THEMES
+def test_after_the_game_moved_the_next_click_goes_on(begin, theme):
+    p = begin(theme=theme, rack="STONEAR")
+    desk = Desk(p)
+    (move,) = p.some(across)
+    p.session.choose(p.moves.index(move))
+    p.look_at = p.now
+    p.run(lambda: len(p.game.tentative) == 1 and not p.hand.down)
+    desk.at = (20, 140)
+    p.run(lambda: not p.session.placing)
+    assert p.note == "The board moved. Click the play again to go on."
+    p.place(p.moves.index(move))
+    assert p.game.tentative == wants(move), p.note
+
+
 def test_a_play_is_placed_in_real_time(begin, qapp):
     p = begin(rack="STONEAR")
     late = p.now - time.monotonic()

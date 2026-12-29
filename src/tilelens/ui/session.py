@@ -802,9 +802,11 @@ class LiveSession(QObject):
             keep(reading, self.controller.last_frame_size)
 
     def _strays(self, play) -> list[tuple[int, int]]:
-        """Tiles that the player laid so long ago that they count as gone from the rack."""
-        ctrl = self.controller
-        known = {(t.row, t.col) for t in (*play.tiles, *self.snapshot.board.tiles())}
+        """Tiles that the player laid so long ago that they count as gone from the rack. A played
+        tile that the panel asks about is none."""
+        ctrl, snap = self.controller, self.snapshot
+        known = {(t.row, t.col) for t in (*play.tiles, *snap.board.tiles())}
+        known |= {where for kind, where, *_ in snap.unsure if kind == "cell"}
         reading = ctrl.last_reading
         look = getattr(self.recognizer, "strays", None)
         if look is None or reading is None or not reading.visible:
