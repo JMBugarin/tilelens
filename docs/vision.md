@@ -103,9 +103,15 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   squares did not move, the offset stays the same, unless the squares of the known tiles are
   empty now. A window over these tiles does not change the offset. If nothing else shows the
   offset, the one nearest to the last place counts, also in a new game or while the board was
-  hidden. If the star then lies one period away from
-  the start square and no tile is in view, TileLens forgets the remembered tiles and finds the
-  board again.
+  hidden. If the star then lies one period away from the start square and no tile is in view,
+  TileLens forgets the remembered tiles and finds the board again.
+
+  A board only grows, so its edges are never inside its layout. If a view as large as the layout
+  lies at a place where it would cut the layout, TileLens moves it by whole periods. It does not
+  do this if the board did not move, or if at least three known tiles are at that place. If an
+  edge of the board cuts the layout, TileLens moves the view in these cases too. A window in the
+  color of the background can look like such an edge. This matters only on a board that grew by a
+  whole period.
 - **The starting round.** Before the first word the start square shows a spinning purple star.
   A star on a square that still has its own color is read as an empty square (never as an
   unreadable tile, which used to leave the start square unknown and block every suggestion
@@ -133,7 +139,8 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   in them are where they were, the last position is reused. A zoom, pan or resize triggers a new
   search. A small movement leaves most squares their color, also if it is along one side only, but
   it moves the lines in all of them. So the lines in at least half of the squares must be in place.
-  Noise and another brightness move no lines.
+  Weak noise and another brightness move no lines. Strong noise, or a picture that was scaled
+  once more, can start a search on each look.
 - **What is read.** Only squares fully on screen are read. A square that is covered by a
   panel, a popup or the floating rack, or whose glyph runs off the square, is marked unseen
   rather than empty. The search treats unseen squares as unavailable, so suggestions are the
@@ -215,7 +222,8 @@ For each square, color and glyph evidence are combined:
   unknown: it is on the board but not submitted.
 - A letter is accepted only when its best score is at least 0.8 and clearly ahead of the
   runner-up. If some letters have no template yet, the bar rises to 0.95 so an unseen letter
-  is not read as a lookalike.
+  is not read as a lookalike. A glyph that touches the edge of its square is never accepted: it can
+  be the edge of a tile that lies over the square.
 - The blank decision combines three cues: a missing value mark, the color of the letter, and
   the color of the value mark. Small digits mix with the tile's color, so a normal mark lies on
   the line between the tile's color and the color of normal values or of the letter. A mark well
@@ -225,7 +233,7 @@ For each square, color and glyph evidence are combined:
   the tile's edge: then a window lies over the number.
 
 Anything uncertain goes to the correction grid: a tile in an unknown color, an unclear letter,
-a possible blank, a square that matches nothing, or more copies of a letter than the set
+a possible blank, a square that matches nothing, or more clear copies of a letter than the set
 contains. Corrections are learned immediately as new templates, colors or label shapes. If the
 board's size changes by more than 3% since calibration, no result shows until you recalibrate or
 the board has its old size again.

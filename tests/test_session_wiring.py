@@ -279,6 +279,25 @@ def test_a_slow_frame_still_leaves_time_for_the_window(
     session.stop()
 
 
+def test_an_error_in_one_look_does_not_stop_the_loop(qapp, calibration, tmp_path, monkeypatch):
+    """The picture that the look did not read stays still. The old plays must not stay with it."""
+    session, game, frame, _ = make(qapp, calibration, tmp_path)
+    until(qapp, session)
+
+    def fail(picture):
+        raise IndexError("one bad look")
+
+    session.timer.stop()
+    [*game.opponent_move()]
+    frame["img"] = game.frame()
+    with monkeypatch.context() as broken, pytest.raises(IndexError):
+        broken.setattr(session.controller.recognizer, "read", fail)
+        session._tick()
+    assert session.timer.isActive() and session.snapshot.result is None
+    assert [*until(qapp, session).board.tiles()] == [*game.board.tiles()]
+    session.stop()
+
+
 @pytest.mark.parametrize("act", ["rescan", "resume", "answer", "let go"])
 def test_the_loop_answers_a_click_at_once(qapp, calibration, tmp_path, act):
     session, _, _, _ = make(qapp, calibration, tmp_path)

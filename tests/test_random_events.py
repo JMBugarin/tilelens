@@ -4,7 +4,8 @@ import pytest
 from livegame import Game
 
 # the first 300, and those that show a new game taken for the old one (330, 1506), another tile
-# taken for the lifted one (535, 624), and numbers that appear without a new search (2021, 3957)
+# taken for the lifted one (535, 624), numbers that appear without a new search (2021, 3957), and
+# numbers that are lost when a part of the lifted tile was taken for a played one (4146)
 SEEDS = [*range(300), 330, 535, 624, 1506, 2021, 3957, 4146]
 # those that show an old check window that is applied, and a typed rack that is not learned
 CHECKED = [*range(200), 200, 601, 725, 1378]
@@ -39,6 +40,16 @@ def test_the_loop_ends_at_what_a_new_look_shows_after_more_kinds_of_events(follo
     for seed in MORE:
         game = Game(seed, follows, more=True)
         problems = game.play(12)
+        if problems:
+            wrong[seed] = game.log, problems
+    assert not wrong
+
+
+def test_the_loop_waits_for_placed_tiles_of_a_color_that_it_does_not_know():
+    wrong = {}
+    for seed in [*range(300), 467, 524, 997, 2007]:
+        game = Game(seed, follows=False, knows_color=False)
+        problems = game.play()
         if problems:
             wrong[seed] = game.log, problems
     assert not wrong

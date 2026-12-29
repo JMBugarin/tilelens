@@ -601,6 +601,7 @@ class ViewReader:
         self.keys = self.rec._keys
         self.view: BoardView | None = None
         self._place: Grid | None = None  # where the board was last, also in another game
+        self._confirmed_place: Grid | None = None  # and where it was in the last confirmed look
         app = profile.appearance
         rack_bgr = app.rack_tile if app and app.rack_tile else None
         self.rack_lab = (
@@ -1313,6 +1314,8 @@ class ViewReader:
         def empty(r, c):
             return reading.cells[r][c].letter is None and reading.cells[r][c].state is None
 
+        if self.view is not None:
+            self._confirmed_place = self.view.grid
         self.unconfirmed = {tile for tile in self.unconfirmed if not clear(*tile)}
         for r, c, letter in [k for k in self.stamp_memory if empty(k[0], k[1])]:
             del self.stamp_memory[(r, c, letter)]
@@ -1331,7 +1334,9 @@ class ViewReader:
         self._cache = {}
 
     def shift(self, down: int, across: int) -> None:
-        """The view before was placed wrongly: corrections and numbers move to their squares."""
+        """The view before was placed wrongly, and this one is not. Corrections and numbers move
+        to their squares."""
+        self._confirmed_place = self._place
         by = down, across, self.profile.height, self.profile.width
         self.board_fixes = move_squares(self.board_fixes, *by)
         self.stamp_memory = move_squares(self.stamp_memory, *by)
@@ -1340,11 +1345,13 @@ class ViewReader:
 
     def new_game(self) -> None:
         """Corrections and numbers tied to squares belong to one game. A play that was taken back
-        looks like another game, so the board still is where it was."""
+        looks like another game, so the board still is where it was. The tiles of the old game can
+        have put this look at a wrong place, so the place of the last confirmed one counts."""
         self.board_fixes.clear()
         self.stamp_memory.clear()
         self.unconfirmed.clear()
         self.hint, self.view = BoardHint(), None  # its board can be smaller
+        self._place = self._confirmed_place or self._place
         self._cache = {}
 
     def consolidate(
