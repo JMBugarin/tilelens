@@ -25,6 +25,7 @@ from tilelens.rules.lexicon import Lexicon
 from tilelens.rules.profile import ProfileError, demo_profile, load_profile, parse_profile
 from tilelens.solver.movegen import MoveGenerator
 from tilelens.state.controller import LiveController, Status
+from tilelens.state.memory import NAMED
 from tilelens.state.position import position_id
 from tilelens.state.worker import InlineSolver
 from tilelens.synth.scenes import random_scene
@@ -322,6 +323,14 @@ def test_the_side_of_a_window_is_not_the_edge_of_the_board(grown_profile, monkey
     assert again.bounds == free.bounds and (again.view.visible == free.view.visible).all()
 
 
+def with_rack(board):
+    """This picture with a rack below it."""
+    rack = cv2.imread(str(FIXTURES / "rack-anjaikw.png"))
+    below = np.full((160, board.shape[1], 3), BACKGROUND_BGR, np.uint8)
+    below[10 : 10 + rack.shape[0], 500 : 500 + rack.shape[1]] = rack
+    return np.vstack([board, below])
+
+
 OVER = [("left", 0.3), ("left", 0.45), ("right", 0.3), ("right", 0.45), ("top", 0.3), ("top", 0.45),
         ("top", 0.57), ("bottom", 0.3), ("bottom", 0.57)]  # fmt: skip
 
@@ -335,15 +344,10 @@ def test_a_window_over_one_side_does_not_change_the_position(
 
     monkeypatch.setattr(autoread, "EXTENT_EVERY", 0.0)
     img = cv2.imread(str(FIXTURES / "board-grown.png"))[:1210]
-    rack = cv2.imread(str(FIXTURES / "rack-anjaikw.png"))
-    below = np.full((160, img.shape[1], 3), BACKGROUND_BGR, np.uint8)
-    below[10 : 10 + rack.shape[0], 500 : 500 + rack.shape[1]] = rack
-    window = np.vstack([side_window(img, side, share), below])
-    img = np.vstack([img, below])
     ctrl, frames, clock = live(grown_profile)
     shown = []
-    for frame in (img, window, img):
-        frames.frame = frame
+    for board in (img, side_window(img, side, share), img):
+        frames.frame = with_rack(board)
         for _ in range(30):
             clock[0] += 0.1
             ctrl.tick()
@@ -737,3 +741,104 @@ def test_the_loop_finds_the_start_square_of_a_new_game(grown_profile, new_board,
     found = ctrl.last_grid.cell_rect(*start)
     assert ctrl.last_reading.start_open
     assert found[:2] == pytest.approx((zoom * x + right, zoom * y + down), abs=3)
+
+
+NEAR = [(1.6, -512, -840), (1.6, -1472, -840), (1.6, -112, -840)]  # tiles, but no edge, in view
+WORDS = {(21, 23 + i): ch for i, ch in enumerate("FACIA")}
+WORDS |= {(22, 26 + i): ch for i, ch in enumerate("DENIED")}
+LAST_WORD = {(23, 28 + i): ch for i, ch in enumerate("UNROUGH")}
+
+
+def taken_back(grid, img, squares):
+    """The picture with empty squares there: the pattern is the same 12 columns to the left."""
+    out = img.copy()
+    for r, c in squares:
+        (x, y, w, h), (x0, y0, *_) = grid.cell_rect(r, c), grid.cell_rect(r, c - 12)
+        out[y : y + h, x : x + w] = img[y0 : y0 + h, x0 : x0 + w]
+    return out
+
+
+def moved_grid(grid, zoom, right, down):
+    return replace(
+        grid,
+        x0=zoom * grid.x0 + right,
+        y0=zoom * grid.y0 + down,
+        pitch_x=zoom * grid.pitch_x,
+        pitch_y=zoom * grid.pitch_y,
+    )
+
+
+def watch(ctrl, frames, clock, *boards):
+    for board in boards:
+        frames.frame = with_rack(board)
+        for _ in range(12):
+            clock[0] += 0.1
+            ctrl.tick()
+
+
+def on_screen(ctrl, grid, squares):
+    """The squares of this grid that lie where the loop has these squares."""
+    rects = [ctrl.last_grid.cell_rect(*square) for square in squares]
+    return [
+        (round((y - grid.y0) / grid.pitch_y), round((x - grid.x0) / grid.pitch_x))
+        for x, y, *_ in rects
+    ]
+
+
+def board_of_the_plays(ctrl, grid):
+    tiles = ctrl.snapshot.board.tiles()
+    squares = on_screen(ctrl, grid, [(t.row, t.col) for t in tiles])
+    return dict(zip(squares, [t.letter for t in tiles], strict=True))
+
+
+@pytest.mark.parametrize("near", NEAR)
+def test_a_play_taken_back_in_a_near_view_leaves_every_tile_once(grown_profile, grown, near):
+    """The loop takes the board for another game then. In the near view the pattern repeats, so
+    the last place of the board shows which squares these are."""
+    grid, img = grown
+    after = taken_back(grid, img, LAST_WORD)
+    ctrl, frames, clock = live(grown_profile)
+    watch(ctrl, frames, clock, img, zoomed(img, *near))
+    assert board_of_the_plays(ctrl, moved_grid(grid, *near)) == WORDS | LAST_WORD
+    watch(ctrl, frames, clock, zoomed(after, *near), after)
+    assert board_of_the_plays(ctrl, grid) == WORDS
+
+
+@pytest.mark.parametrize("near", NEAR)
+def test_a_start_in_a_near_view_leaves_every_tile_once(grown_profile, grown, near):
+    """Nothing shows where that view is until the player zooms out. The tiles are known by then,
+    and what the player said about one stays true."""
+    grid, img = grown
+    ctrl, frames, clock = live(grown_profile)
+    watch(ctrl, frames, clock, zoomed(img, *near))
+    first, place = ctrl.snapshot.board.tiles()[-1], moved_grid(grid, *near)
+    ctrl.memory.remember(first.row, first.col, (first.letter, first.blank), 80.0)
+    square = on_screen(ctrl, place, [(first.row, first.col)])
+    watch(ctrl, frames, clock, img)
+    assert board_of_the_plays(ctrl, grid) == WORDS | LAST_WORD
+    named = [sq for sq, tile in ctrl.memory.tiles.items() if tile.score == NAMED]
+    assert on_screen(ctrl, grid, named) == square
+
+
+@pytest.mark.parametrize("hidden", [False, True])
+def test_the_place_of_the_board_outlasts_its_tiles(grown_profile, grown, hidden):
+    grid, img = grown
+    reader = new_reader(grown_profile)
+    before = reader.read(img)
+    if hidden:
+        assert not reader.read(np.full_like(img, 40)).visible
+    reader.new_game()
+    for view in NEAR:
+        reader.read(zoomed(img, *view))
+        there = np.argwhere(before.view.visible)
+        assert same_squares(reader.view, moved_grid(grid, *view), there), view
+
+
+def test_what_the_reader_knows_about_a_square_moves_with_it(grown_profile):
+    reader = new_reader(grown_profile)
+    reader.board_fixes = {(5, 6): ["fix"], (grown_profile.height - 5, 6): ["gone"]}
+    reader.stamp_memory = {(5, 6, "A"): 3}
+    reader.unconfirmed = {(5, 6, "A")}
+    reader.shift(12, 0)
+    assert reader.board_fixes == {(17, 6): ["fix"]}
+    assert reader.stamp_memory == {(17, 6, "A"): 3} and reader.unconfirmed == {(17, 6, "A")}

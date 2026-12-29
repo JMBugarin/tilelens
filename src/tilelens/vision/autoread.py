@@ -28,7 +28,7 @@ from tilelens.vision.cells import (
     patch_features,
     to_lab,
 )
-from tilelens.vision.grid import Grid
+from tilelens.vision.grid import Grid, move_squares
 from tilelens.vision.locate import (
     BoardHint,
     BoardNotFound,
@@ -518,6 +518,7 @@ class ViewReader:
         self.expected = _expected_lab(profile)
         self.keys = self.rec._keys
         self.view: BoardView | None = None
+        self._place: Grid | None = None  # where the board was last, also in another game
         app = profile.appearance
         rack_bgr = app.rack_tile if app and app.rack_tile else None
         self.rack_lab = (
@@ -619,13 +620,12 @@ class ViewReader:
             self._refresh_extent(img)
             return self.view
         before = self.view
-        hint = replace(self.hint, grid=before.grid if before is not None else None)
-        view = locate_board(img, self.profile, hint=hint)
+        view = locate_board(img, self.profile, hint=replace(self.hint, grid=self._place))
         if before is not None and view.stayed:  # a window hid too much of it
             measured = view.extent, view.span, view.canvas
             view = replace(view, extent=before.extent, seen=before.seen)
             view = with_extent(view, measured, self.profile)
-        self.view = view
+        self.view, self._place = view, view.grid
         self._extent_at = time.monotonic()
         self._size = (img.shape[1], img.shape[0])
         self.locates += 1
@@ -817,7 +817,7 @@ class ViewReader:
                 cell.letter and not cell.uncertain for row in reading.cells for cell in row
             ):
                 # the tiles of another game put the view one period off: find the board again
-                self.hint, self.view = BoardHint(), None
+                self.hint, self.view, self._place = BoardHint(), None, None
             return
         if any(reading.cells[r][c].letter or reading.cells[r][c].state for r, c in seen):
             return
@@ -1087,8 +1087,17 @@ class ViewReader:
                 del self.stamp_memory[tile]
         self._cache = {}
 
+    def shift(self, down: int, across: int) -> None:
+        """The view before was placed wrongly: corrections and numbers move to their squares."""
+        by = down, across, self.profile.height, self.profile.width
+        self.board_fixes = move_squares(self.board_fixes, *by)
+        self.stamp_memory = move_squares(self.stamp_memory, *by)
+        self.unconfirmed = set(move_squares(dict.fromkeys(self.unconfirmed), *by))
+        self._cache = {}
+
     def new_game(self) -> None:
-        """Corrections and numbers tied to squares belong to one game."""
+        """Corrections and numbers tied to squares belong to one game. A play that was taken back
+        looks like another game, so the board still is where it was."""
         self.board_fixes.clear()
         self.stamp_memory.clear()
         self.unconfirmed.clear()

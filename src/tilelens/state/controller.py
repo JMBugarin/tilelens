@@ -17,6 +17,7 @@ from tilelens.solver.movegen import SearchResult
 from tilelens.state.memory import NAMED, BoardMemory, Coverage, KnownTile
 from tilelens.state.names import square_name
 from tilelens.state.position import position_id
+from tilelens.vision.grid import move_squares
 from tilelens.vision.lexfix import LexResult, drop_isolated, settle, valid_word_cells
 from tilelens.vision.recognizer import (
     COMMITTED,
@@ -185,6 +186,7 @@ class LiveController:
         self._most_tiles = 0  # the largest confirmed rack of this game
         self._disputed = False  # too little in view tells a known tile from another game's
         self._under_hand = False  # a known tile changed, and the player's hand can explain it
+        self._off: tuple[int, int] | None = None  # rows and columns that a view was placed off
         self._searching: str | None = None  # the position the solver works on for us
         self._read: tuple[np.ndarray, Reading] | None = None  # reused for an identical frame
         self._confirmed_at: float | None = None
@@ -396,7 +398,7 @@ class LiveController:
         if not reading.visible:
             self._not_visible("Board not found in the captured region")
             return
-        other = self._another_game(reading)
+        other = self._another_board(reading)
         if not other:
             self._recall(reading)
         sig = reading.signature()
@@ -498,7 +500,7 @@ class LiveController:
             hold.unseen_since = None
             self.last_grid = reading.grid
             self.last_frame_size = (frame.shape[1], frame.shape[0])
-            if not self._another_game(reading):
+            if not self._another_board(reading):
                 self._recall(reading)
             hold.short = len(reading.rack) < hold.rack_size
             other = self._left_held_position(reading)
@@ -525,6 +527,8 @@ class LiveController:
         the seconds that the view must stay: none if the rack is full and the board or the rack
         is clearly another one, and HAND_AFTER if a tile that is hard to read can explain it."""
         hold = self.hold
+        if self._off is not None:
+            return 0.0  # the play was held at a wrong place
         if hold.short:
             taken, new = self._moved(reading) or (0, (None,))
             return HAND_AFTER if len(new) > taken else None
@@ -854,10 +858,59 @@ class LiveController:
         self._under_hand = changed
         return False
 
+    def _another_board(self, reading: Reading) -> bool:
+        """The known tiles are not the ones on the board: it shows another game, or the view
+        before was placed wrongly."""
+        other = self._another_game(reading)
+        self._off = self._misplaced(reading, other)
+        return other or self._off is not None
+
+    def _misplaced(self, reading: Reading, other: bool) -> tuple[int, int] | None:
+        """The pattern of a board can repeat, so a view of a part of it can be placed some periods
+        off. Its tiles then turn up that far from the known ones. Returns how far, or (0, 0) if
+        that is so for a part of them only, which are out of view now."""
+        known, cells, period = self.memory.tiles, reading.cells, self.profile.period
+        if period is None or not getattr(self.recognizer, "tracks_view", False):
+            return None
+        away = [(r, c) for r, c in known if cells[r][c].state == UNSEEN]
+        if not away and not other:
+            return None
+        seen: dict[str, list[tuple[int, int]]] = {}
+        for r, row in enumerate(cells):
+            for c, cell in enumerate(row):
+                if cell.letter and not cell.uncertain:
+                    seen.setdefault(cell.letter, []).append((r, c))
+        moves = {
+            (r - r0, c - c0)
+            for (r0, c0), tile in known.items()
+            for r, c in seen.get(tile.letter, ())
+            if not (r - r0) % period[0] and not (c - c0) % period[1]
+        }
+        some_stay = (0, 0) in moves
+        for down, across in moves - {(0, 0)}:
+            tiles = {square: known[square] for square in (away if some_stay else known)}
+            tiles = move_squares(tiles, down, across, len(cells), len(cells[0]))
+            shown = [
+                cells[r][c].letter == tile.letter
+                for (r, c), tile in tiles.items()
+                if cells[r][c].state != UNSEEN and not cells[r][c].uncertain
+            ]
+            if 2 * sum(shown) > len(shown) and sum(shown) >= min(2, len(known)):
+                return (0, 0) if some_stay else (down, across)
+        return None
+
     def _start_over(self, frame) -> Reading:
-        """Forget what belonged to the squares of the old board, and read the picture without it."""
-        self.memory.forget()
+        """Forget what belonged to the squares of the old board, and read the picture without it.
+        If only the place was wrong, the tiles are known and move to their squares."""
         self.last_confirmed = self._assumed = None
+        if self._off is not None and any(self._off):
+            self.memory.shift(*self._off, self.profile.height, self.profile.width)
+            self.recognizer.shift(*self._off)
+            reading = self.recognizer.read(frame)
+            if not self._another_board(reading):
+                self._recall(reading)
+            return reading
+        self.memory.forget()
         self._most_tiles = 0
         new_game = getattr(self.recognizer, "new_game", None)
         if new_game is not None:

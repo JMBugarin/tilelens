@@ -962,3 +962,65 @@ def test_another_game_is_seen_after_a_partial_view(placed, equal_frames):
     assert (ctrl.snapshot.detail == WAITING) == placed
     tick(58)
     assert ctrl.snapshot.board.get(10, 6) == ("A", False)
+
+
+def rows_in_view(rack, board, rows):
+    """These tiles. Each A may be a blank."""
+    part = reading(rack, board)
+    for (r, c), letter in board.items():
+        if letter == "A":
+            part.cells[r][c] = maybe_blank("A")
+    for r in set(range(H)) - set(rows):
+        part.cells[r] = [CellRead(state="unseen") for _ in range(W)]
+    return part
+
+
+CAT = {(2, 4): "C", (2, 5): "A", (2, 6): "T"}
+CAT_BELOW = {(8, 4): "C", (8, 5): "A", (8, 6): "T"}
+TO, TO_BELOW = {(6, 8): "T", (6, 9): "O"}, {(9, 1): "T", (9, 2): "O"}
+
+
+@pytest.mark.parametrize(
+    "period, first, then, known, moves, asked",
+    [
+        ((6, 6), CAT, CAT_BELOW, CAT_BELOW, [(6, 0)], False),
+        ((6, 6), CAT, CAT_BELOW | TO_BELOW, CAT_BELOW | TO_BELOW, [(6, 0)], False),
+        ((6, 6), CAT | TO, CAT_BELOW | TO, CAT_BELOW | TO, ["forgotten"], True),
+        ((6, 6), CAT | TO, TO | TO_BELOW, CAT | TO | TO_BELOW, [], False),
+        ((5, 5), CAT, CAT_BELOW, CAT | CAT_BELOW, [], True),
+        (None, CAT, CAT_BELOW, CAT | CAT_BELOW, [], True),
+    ],
+)
+def test_tiles_that_turn_up_a_period_off_are_the_known_ones(
+    period, first, then, known, moves, asked
+):
+    """Two views of a board with a repeating pattern. The first one was placed wrongly if its
+    tiles are on other squares now. What the player said about them stays true. If a part of them
+    was placed well, nothing shows which ones."""
+    rec, ctrl, tick = make("CATSO")
+    ctrl.profile, moved = replace(PROFILE, period=period), []
+    rec.shift, rec.new_game = lambda *by: moved.append(by), lambda: moved.append("forgotten")
+    rec.current = rows_in_view("CATSO", first, range(7))
+    tick(12)
+    assert ctrl.confirm_tile("cell", (2, 5), "a")
+    rec.current = rows_in_view("CATSO", then, range(6, 13))
+    tick(12)
+    assert moved == moves
+    assert [where for _, where, *_ in ctrl.snapshot.unsure] == ([(8, 5)] if asked else [])
+    tiles = {square: tile.letter for square, tile in ctrl.memory.tiles.items()}
+    assert tiles == {square: known[square] for square in known if not asked or square != (8, 5)}
+    assert not moves or asked or ctrl.snapshot.board.get(8, 5) == ("A", True)
+
+
+def test_a_hold_ends_when_its_view_was_placed_wrongly():
+    rec, ctrl, tick = make("CATSO")
+    ctrl.profile, rec.shift = replace(PROFILE, period=(6, 6)), lambda *by: None
+    rec.current = rows_in_view("CATSO", CAT, range(7))
+    tick(12)
+    assert ctrl.confirm_tile("cell", (2, 5), "a")
+    tick(12)
+    assert ctrl.hold_move(0)
+    rec.current = rows_in_view("CATSO", CAT_BELOW, range(6, 13))
+    tick(12)
+    assert ctrl.hold is None and set(ctrl.memory.tiles) == set(CAT_BELOW)
+    assert ctrl.snapshot.board.get(8, 5) == ("A", True) and ctrl.snapshot.result.moves
