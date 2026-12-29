@@ -398,9 +398,10 @@ def _without_played(rack: list[Blob], view: BoardView | None, most: int) -> list
         at = [place.holds(b) and place.reaches(b, most) for b in rack]
         rack = [b for b, here in zip(rack, at, strict=True) if here or not _on_board(b, view)]
     while len(rack) > RACK_ROW:
-        steps = np.diff([b.rect[0] for b in rack])
-        for end, gap in ((0, steps[0]), (-1, steps[-1])):
-            places = gap / np.median(steps)  # a tile that was taken out leaves a whole place
+        gaps = np.diff([b.rect[0] for b in rack])  # a tile that was taken out leaves a whole place
+        step = np.median(gaps / np.maximum(1, np.round(gaps / (1.15 * side))))
+        for end, gap in ((0, gaps[0]), (-1, gaps[-1])):
+            places = gap / step
             if abs(places - round(places)) > 0.12 and _on_board(rack[end], view):
                 del rack[end]
                 break

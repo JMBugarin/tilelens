@@ -122,6 +122,13 @@ def test_played_tiles_beside_the_rack_stay_out_of_it(theme, seed, looks):
         assert theme == "ember" or rack_of(reading) == "".join("SATIREN"[i] for i in keep)
 
 
+@pytest.mark.parametrize("keep", [(0, 1, 3, 6), (0, 1, 3, 5, 6), (0, 2, 3, 4, 6), (0, 2, 4, 5, 6)])
+@pytest.mark.parametrize("view", [(1.787, -540, -327), (1.964, -960, -128)])
+def test_the_last_rack_tile_lies_on_a_square_and_others_are_out(view, keep):
+    reading = new_reader().read(screen(keep, *view))
+    assert rack_of(reading) == letters(keep) and not reading.rack_covered
+
+
 @pytest.mark.parametrize("slot", range(7))
 def test_a_rack_tile_that_lies_on_a_red_square_is_read(slot):
     """The game gives both nearly the same color, and the tile lies exactly on the square."""
