@@ -25,6 +25,7 @@ from tilelens.vision.cells import (
     crop,
     extract_glyph,
     find_tile_blobs,
+    lab_distance,
     lies_across,
     margin_of,
     median_over,
@@ -104,6 +105,10 @@ OBSTRUCTION_MAX = 8.0
 OBSTRUCTION_DECAY = 0.93
 CUT = 0.92
 RACK_ROW = 3  # this many tiles side by side are the rack, in whatever size
+LAID_PART = 0.7  # of a square: a tile in the hand is this large
+LAID_LEAST = 0.2  # of that part; the letter and what flies over it have other colors
+LAID_RAISED = 0.07
+EMPTY_COLOR = 12.0  # white letters are nearer to a pale square than to the tile, but not near
 SAME_PIXEL = 8  # two pictures of a square are the same if no channel differs by more
 DEFAULT_RACK_ZONE = (0.0, 1.0, 0.35, 1.0)  # whole width: the game window can sit anywhere
 
@@ -852,6 +857,70 @@ class ViewReader:
         self._remember_tiles(reading)
         self._vote_values(img, reading, grid)
         return reading
+
+    def laid(self, img: np.ndarray, reading: Reading, squares) -> dict[tuple[int, int], str]:
+        """Which of these squares show a tile in the look of the rack: one that the player laid
+        in this turn, or one in the player's hand. BLANK stands for a tile without a letter, and
+        "" for a letter that is not sure.
+
+        read() leaves such a tile out, because the game's buttons look the same."""
+        found = {}
+        for r, c in squares:
+            x, y, w, h = reading.grid.cell_rect(r, c)
+            side = round(LAID_PART * w)
+            part = crop(img, (x + (w - side) // 2, y + (h - side) // 2, side, side))
+            part = to_lab(cv2.resize(part, (PATCH, PATCH), interpolation=cv2.INTER_AREA))
+            tile = lab_distance(part, self.rack_lab)
+            empty = lab_distance(part, self.expected[r, c])
+            near = tile < 0.6 * empty
+            open_ = (empty < 0.6 * tile) & (empty < EMPTY_COLOR)
+            if near.mean() < LAID_LEAST or near.sum() <= open_.sum():
+                continue
+            # it lies a little higher than its square
+            tile = crop(img, (x, y - round(LAID_RAISED * h), w, h))
+            tile = cv2.resize(tile, (CROP, CROP), interpolation=cv2.INTER_AREA)
+            glyph = extract_glyph(tile, np.median(part[near], axis=0), retry=True)
+            if glyph is None or glyph.ink_fraction < NO_INK:
+                found[(r, c)] = BLANK
+                continue
+            letter, s1, s2, _, same = self.rec.match(glyph, "rack")
+            sure = self.rec.surely(glyph.vec, "rack", letter, s1, s2, same)
+            found[(r, c)] = letter if sure else ""
+        return found
+
+    def strays(self, img: np.ndarray, reading: Reading) -> list[tuple[int, int]]:
+        """Squares with a tile that the player laid in this turn. The game's buttons have the same
+        color, but they do not end at the lines of the board."""
+        if len(reading.rack) >= self.profile.rack_size:
+            return []
+        open_, grid = [], reading.grid
+        under_rack = _covered_by(grid, grid.rows, grid.cols, [t.rect for t in reading.rack])
+        for r, c in np.argwhere(reading.view.visible & ~under_rack).tolist():
+            cell = reading.cells[r][c]
+            if cell.state == UNSEEN or cell.uncertain:
+                open_.append((r, c))
+        found = [sq for sq, letter in self.laid(img, reading, open_).items() if letter]
+        if not found:
+            return []
+        radius = max(18.0, self.cal.rack_proto.radius * 3)
+        near = (lab_distance(to_lab(img), self.rack_lab) < radius).astype(np.uint8)
+        near = cv2.morphologyEx(near, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+        _, labels, stats, _ = cv2.connectedComponentsWithStats(near, connectivity=4)
+
+        def fits(square) -> bool:
+            x, y, w, h = grid.cell_rect(*square)
+            inside = labels[y : y + h, x : x + w]
+            shape = np.bincount(inside[inside > 0], minlength=1).argmax()
+            left, top, wide, high = stats[shape, :4]
+            sides = (
+                (left - grid.x0) / grid.pitch_x,
+                (left + wide - grid.x0) / grid.pitch_x,
+                (top - grid.y0) / grid.pitch_y + LAID_RAISED,
+                (top + high - grid.y0) / grid.pitch_y + LAID_RAISED,
+            )
+            return shape > 0 and all(abs(side - round(side)) < 0.15 for side in sides)
+
+        return [square for square in found if fits(square)]
 
     def _mark_panels(self, cells, feats: np.ndarray, pictures: dict[int, tuple]) -> None:
         """A panel can have nearly the color of an empty square. It hides the grid lines too,
