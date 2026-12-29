@@ -1141,6 +1141,8 @@ class ViewReader:
             return tile
         if accepted:
             tile.uncertain, tile.only_blank, tile.reason = unsure, unsure, why
+            if unsure and glyph.value_mark and glyph.value_ink is not None:
+                tile.odd_value = one_digit(glyph.value_mask) and not glyph.value_covered
             return tile
         if contrast >= LETTER_CONTRAST:
             # a sign, and a tile can lie under it

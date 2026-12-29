@@ -983,11 +983,14 @@ class LiveController:
         can also cover it. With too little else in view that looks as before, an unclear shape
         that cannot be its letter, and that similar letter, can be another game's: then the word
         list or the player decides."""
-        for (r, c), known in self.memory.tiles.items():
+        for (r, c), known in list(self.memory.tiles.items()):
             cell = reading.cells[r][c]
             if (r, c) in self._covered:
                 pass
             elif not cell.letter or cell.state == TENTATIVE:
+                continue
+            elif self._was_fading(reading, cell, known):
+                del self.memory.tiles[(r, c)]
                 continue
             elif cell.uncertain and not cell.is_other(known.letter):
                 can_be = known.score == NAMED or known.letter in (cell.letter, *cell.candidates)
@@ -1027,6 +1030,14 @@ class LiveController:
         it did before, so there another letter is another tile."""
         zoomed = abs(reading.grid.pitch_x - known.size) > SAME_SIZE * known.size
         return zoomed and known.letter in (cell.letter, *cell.candidates)
+
+    @staticmethod
+    def _was_fading(reading: Reading, cell: CellRead, known: KnownTile) -> bool:
+        """The number of a blank that fades in looks normal at first. The same size shows a tile in
+        the same way, so what the number shows now counts."""
+        sure = known.blank or known.score == NAMED
+        same_size = abs(reading.grid.pitch_x - known.size) <= SAME_SIZE * known.size
+        return cell.odd_value and cell.letter == known.letter and same_size and not sure
 
     def _misread(self, reading: Reading, cell: CellRead, known: KnownTile) -> bool:
         """The known tile was read better than this clear read of it, or the player named it."""

@@ -27,6 +27,9 @@ When a tile is unclear the loop works in this order before it asks anything:
    read of its square if the shape there can be its letter. If more tiles look as before than
    differ, it settles every unclear shape there: something then lies over a part of the tile, for
    example a score. A confirmed rack tile settles a later unclear read of the same glyph.
+   In a board that the app finds itself, a number in the color of a blank is stronger. If nothing
+   lies over that number and the squares have the same size as before, the panel asks about the
+   tile: a blank that fades in shows a normal number at first.
 2. **Word list.** Every run of two or more tiles is a word. For unclear squares (and weakly
    read letters inside a word that is not in the list) the next-best letters are tried. A letter
    is settled if it is the only one that makes all words through the square valid. If another

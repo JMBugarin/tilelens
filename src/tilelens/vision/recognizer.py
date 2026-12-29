@@ -411,6 +411,7 @@ class CellRead:
     foreign: bool = False  # something that is not the game lies over this square
     blank_unsure: bool = False  # uncertain because it may be a blank, not only for its letter
     only_blank: bool = False  # uncertain only because it may be a blank: its letter is certain
+    odd_value: bool = False  # and its number has a color that no normal tile's number has
     own_value: bool = False  # the number was read, and it is the letter's own value
     covered: bool = False  # not read, because something lies over a part of the tile here
     under: bool = False  # not read, because something lies over a part of the square
