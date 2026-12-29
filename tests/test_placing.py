@@ -467,6 +467,42 @@ def test_a_tile_in_the_air_goes_back_to_the_rack(way):
     assert waited < 0.05 if way == "closing" else 0.4 < waited < 1.2
 
 
+@pytest.mark.parametrize("now", [False, True])
+@pytest.mark.parametrize("rack", ["CATSEE?", "S", "SE"])
+@pytest.mark.parametrize("moves", ["window", "board", "size"])
+def test_a_tile_in_the_air_goes_back_to_a_rack_that_moved(moves, rack, now):
+    table = Table(rack=[*rack, *[None] * (7 - len(rack))])
+    over, game, put = drags(table), table.game, table.game._put_down
+    was, let_go = game.geometry, []
+
+    def drop(x, y):
+        slots = game.geometry.rack_slots
+        let_go.append(any(a <= x < a + w and b <= y < b + h for a, b, w, h in slots))
+        put(*((3, 3) if let_go[-1] else (x, y)))  # the rack lies over the board
+
+    game._put_down = drop
+
+    def move():
+        if over() and game.geometry is was:
+            f = 0.8 if moves == "size" else 1.0
+            now_at = was.scaled(f)
+            down = was.rack[1] - was.board[1] - 60  # the board lies where the rack was
+            for slot in range(7) if moves != "board" else ():
+                x, y, w, h = now_at.rack_slots[slot]
+                now_at.rack_slots[slot] = (x + 30, y + down, w, h)
+            now_at.origin = (now_at.origin[0] + 30, now_at.origin[1] + down)
+            game.geometry = now_at
+            if now:
+                table.placer.look(table.see())
+                table.placer.stop("Stopped", now=True)
+
+    table.each_step = move
+    why = table.run(*SEATS[: len(rack)])
+    assert why == ("Stopped" if now else "The board moved")
+    assert "".join(filter(None, game.rack)) == rack and not game.tentative
+    assert let_go == [moves != "board" or len(rack) > 1], "in the rack, or beside the board"
+
+
 def test_the_hand_goes_back_to_the_rack_although_the_player_goes_on_moving():
     table = Table()
     over = drags(table)

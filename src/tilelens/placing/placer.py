@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import math
 import time
 from collections import Counter, deque
@@ -64,7 +65,7 @@ class Placer:
         self.play, self.board, self.rack, self.unread = play, board, rack, unread
         self._own = {(t.row, t.col) for t in play.tiles}
         self._lies: set[Square] = set()  # these have their tile, also if something hides it
-        self._view = self._before = self._fixed = self._window = self._why = None
+        self._view = self._before = self._seen = self._fixed = self._window = self._why = None
         self._down = False
         self._home = self.hand.position()
         self._trail = deque([self._home], maxlen=3)
@@ -104,8 +105,8 @@ class Placer:
             return
         if self._down:
             self._down = False
-            self.hand.move(self._from)
-            self.hand.release(self._from)
+            self.hand.move(at := self._back())
+            self.hand.release(at)
         self._end(self._why or why)
 
     def _end(self, why: str) -> None:
@@ -116,12 +117,45 @@ class Placer:
 
     def _bring_back(self) -> Iterator[float]:
         self._trail.append(self.hand.position())
-        yield from self._glide(self._from)
-        until = self.clock() + FOLLOWS
-        while self.clock() < until:
-            self._put(self.hand.move, self._from)
-            yield LOOK
-        self._release(self._from)
+        end, follows = self.clock() + LANDS, 0.0
+        while follows < FOLLOWS and self.clock() < end:
+            yield from self._glide(at := self._back())
+            start, follows = self.clock(), 0.0
+            while follows < FOLLOWS and math.dist(at, self._back()) < 0.2 * self._seen.pitch:
+                self._put(self.hand.move, at)
+                yield LOOK
+                follows = self.clock() - start
+        self._release(at)
+
+    def _back(self) -> Point:
+        """Where the tile in the hand has its place in the rack now. The rack can move with the
+        board or stay: the other rack tiles tell which it was."""
+        then, now, (x, y) = self._seen, self._view or self._before, self._from
+        if now is None or not _apart(now, then):
+            return self._from
+        beside = self._from
+        if common := now.squares.keys() & then.squares.keys():
+            square = min(common, key=lambda sq: math.dist(then.squares[sq], self._from))
+            (a, b), (c, d), f = now.squares[square], then.squares[square], now.pitch / then.pitch
+            beside = a + (x - c) * f, b + (y - d) * f
+        places = []
+        for new, old in itertools.product(now.rack, then.rack):
+            if new.letter == old.letter:
+                f = new.width / old.width
+                f = f if abs(f - 1) > 0.05 else 1.0
+                places.append((new.at[0] + (x - old.at[0]) * f, new.at[1] + (y - old.at[1]) * f))
+        if places:
+
+            def votes(at: Point) -> tuple[int, float]:
+                same = sum(math.dist(at, other) < 0.3 * now.pitch for other in places)
+                return same, -min(math.dist(at, self._from), math.dist(at, beside))
+
+            return max(places, key=votes)
+        on_board = any(
+            max(abs(beside[0] - a), abs(beside[1] - b)) <= now.pitch / 2
+            for a, b in now.squares.values()
+        )
+        return self._from if on_board else beside
 
     # what can end it
 
@@ -168,6 +202,7 @@ class Placer:
             # from the bottom up: the game's button grows over the lowest rows
             step, *others = sorted(steps, key=lambda s: (s.blank, -s.end[1]))
             self._check_front()
+            self._seen = view
             yield from self._carry(step)
             tries[step.square] += 1
             dropped = self._looks

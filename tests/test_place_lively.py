@@ -291,6 +291,19 @@ def test_after_the_game_moved_the_next_click_goes_on(begin, theme):
     assert p.game.tentative == wants(move), p.note
 
 
+def test_a_tile_in_the_air_goes_back_to_the_rack_of_a_game_that_moved(begin):
+    p = begin(rack="STONEAR")
+    desk = Desk(p)
+    p.session.choose(p.moves.index(p.some(across)[0]))
+    p.look_at = p.now
+    p.run(lambda: p.hand.down)
+    p.wait(0.1)
+    desk.at = (20, 150)  # the board lies where the rack was
+    p.run(lambda: not p.session.placing)
+    assert p.note.startswith("The board moved")
+    assert p.game.rack == list("STONEAR") and not p.game.tentative
+
+
 def misread(p, square, letters, score):
     """The reader takes what this square shows for the first of these letters."""
     read = p.session.recognizer.read
