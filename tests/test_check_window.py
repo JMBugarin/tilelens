@@ -48,11 +48,12 @@ def test_a_resized_board_is_checked_and_is_fine_again_at_its_old_size():
     assert back.status == Status.READY and back.rack == Counter("CATSO")
 
 
-def test_a_warning_that_comes_and_goes_changes_nothing():
+@pytest.mark.parametrize("looks", [2, 4])
+def test_a_warning_that_comes_and_goes_changes_nothing(looks):
     show = still(*make())
     plays = show(reading("CATSO", BOARD)).result
     for _ in range(6):
-        assert show(odd(), 2).result is plays
+        assert show(odd(), looks).result is plays
         assert show(reading("CATSO", BOARD), 1).result is plays
 
 
@@ -160,17 +161,35 @@ def test_a_place_of_the_rack_without_a_tile():
     assert show(reading("CASOX", BOARD)).rack == Counter("CASOX")
 
 
-def test_a_tile_that_the_player_has_not_submitted_is_not_left_out():
+@pytest.mark.parametrize("state", ["unknown", "tentative"])
+def test_a_tile_that_the_player_has_not_submitted_is_not_left_out(state):
+    """If the reader does not know the color of the tile, the player has to say it."""
     rec, ctrl, tick = make()
     show = still(rec, ctrl, tick)
     now = odd("CATS")
     now.cells[6][8] = played("O", uncertain=True)
-    now.cells[6][8].state = "tentative"
-    asked = show(now).reading
-    assert ctrl.apply_corrections({(6, 8): CellFix("O", played=False)}, rack="CATS", asked=asked)
-    tick(12)
+    now.cells[6][8].state = state
+    snap, fix = show(now), {(6, 8): CellFix("O", played=False)}
+    assert (snap.status == Status.CHECK) == (state == "unknown")
+    if snap.status == Status.CHECK:
+        assert ctrl.apply_corrections(fix, rack="CATS", asked=snap.reading)
+        tick(12)
     assert (ctrl.snapshot.status, ctrl.snapshot.detail) == (Status.READING, WAITING)
     assert show(reading("CATSX", {**BOARD, (6, 8): "O"})).rack == Counter("CATSX")
+
+
+@pytest.mark.parametrize("clear", [1, 12])
+def test_checked_plays_stay_each_time_that_a_tile_is_unclear_for_a_moment(clear):
+    rec, ctrl, tick = make()
+    show, view = still(rec, ctrl, tick), reading("CATSO", BOARD)
+    asked = show(odd(uncertain_rack=(4,))).reading
+    rec.learn_from_corrections = lambda *a: setattr(rec, "current", view)
+    assert ctrl.apply_corrections({}, rack="CATSO", asked=asked)
+    tick()
+    plays = ctrl.snapshot.result
+    for _ in range(4):
+        assert show(reading("CATSO", BOARD, uncertain_rack=(4,)), 4).result is plays
+        assert show(view, clear).result is plays
 
 
 def test_an_answer_counts_for_a_picture_that_was_read_before_it():

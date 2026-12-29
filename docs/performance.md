@@ -38,6 +38,20 @@ the standard anchor, cross-check and left-part pruning. The mid-game median went
 1.9 ms. The slowest dense boards got slower: with two blanks, p95 went from 95 to 113 ms.
 The search has its own process, so a slow one doesn't hold up the capture loop.
 
+On a real board the score bounds save more. `benchmarks/profile_solver.py` searched the same positions
+with `951a013`, the last commit before the bounds, and with `929ae90`. The board is the Discord capture
+in `tests/fixtures/discord`, played on by the program, with the ENABLE word list. Each cell is the median
+of 30 searches.
+
+| Position | [Before](../benchmarks/results/solver-bounds-before.json) | [After](../benchmarks/results/solver-bounds-after.json) |
+| --- | ---: | ---: |
+| Board as read from the screen, 2 blanks | 727 ms | 199 ms |
+| Full board (160 tiles), 2 blanks | 328 ms | 245 ms |
+| Full board (160 tiles), 1 blank | 73 ms | 59 ms |
+
+Both versions found the same plays with the same scores, in the same order (`plays_sha256` in the JSON).
+Measured on December 28, 2026. A second pair of runs gave 792 and 206 ms for the first row.
+
 ## Later plays
 
 The panel shows three plays, and its arrows lead to the plays up to number 30. There were two ways
@@ -74,8 +88,8 @@ The first three plays, through the worker process, before and after this change:
 | Dense, 6 tiles + 1 blank | 7.1 ms | 18.5 ms | 7.5 ms | 22.5 ms | 8.1 ms | 19.8 ms |
 | Late game, 2 to 4 tiles | 0.6 ms | 0.8 ms | 0.8 ms | 1.0 ms | 0.9 ms | 1.4 ms |
 
-The search for three plays itself did not change: 2.07 ms median before and after. The worker needs
-up to 1 ms more to send them, and up to 2.3 ms more when a new position has to stop a second search.
+The search for three plays itself did not change. The median time to the first three plays is up to
+1 ms longer, and up to 3 ms longer when a new position has to stop a second search.
 The time from the board to the panel does not change: two in-process runs with seed 3 gave medians of
 233 and 246 ms before, and 254 and 229 ms after.
 
@@ -108,15 +122,15 @@ the live controller at 10 Hz, the recognizer, the solver worker process, the ove
 panel. In in-process mode frames come straight from the fake game window; in screen mode they come
 from real screen capture.
 
-Measured on December 28, 2026 at `872e460`. Each run has 40 game events. The seed sets the
+Measured on December 28, 2026 at `929ae90`. Each run has 40 game events. The seed sets the
 moves.
 
 | Mode | Seed | Position changes | Median | p95 | Worst | Stale results shown |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| in-process frames | 3 | 20 | 231 ms | 296 ms | 331 ms | 0 |
-| in-process frames | 4 | 23 | 172 ms | 277 ms | 282 ms | 0 |
-| real screen capture | 3 | 20 | 255 ms | 279 ms | 383 ms | 0 |
-| real screen capture | 4 | 23 | 164 ms | 255 ms | 274 ms | 0 |
+| in-process frames | 3 | 20 | 255 ms | 295 ms | 342 ms | 0 |
+| in-process frames | 4 | 23 | 172 ms | 268 ms | 268 ms | 0 |
+| real screen capture | 3 | 20 | 252 ms | 294 ms | 388 ms | 0 |
+| real screen capture | 4 | 23 | 197 ms | 288 ms | 302 ms | 0 |
 
 Every change got its result. The README uses the real-screen run with seed 3, the slower of the
 two. With the same seed, the run of October 20 measured 572 ms median, 619 ms p95 and 680 ms
@@ -124,16 +138,22 @@ worst.
 
 - Most of the time is spent waiting on purpose. A position must look the same on three
   consecutive frames at 10 Hz before it is trusted: 200 ms from the first of them to the third,
-  and up to 100 ms until the first. An opponent's move fades in, and its tiles read the same
-  before the last animation frame. The count starts earlier then, so these changes can take less
-  than 200 ms.
-- Reading takes about 23 ms per frame and the search takes a few ms on the demo list. The
-  search starts on the second equal frame, so its result is usually ready at the third.
+  and up to 100 ms until the first. That last part depends on how far apart the timers of the
+  game window and of the loop start, which is different in each run. So two runs with the same
+  seed can differ by some tens of milliseconds. An opponent's move fades in, and its tiles read
+  the same before the last animation frame. The count starts earlier then, so these changes can
+  take less than 200 ms.
+- Reading takes 17 to 23 ms per frame ([vision](vision.md#measured-accuracy)) and the search takes a
+  few ms on the demo list. The search starts on the second equal frame, so its result is usually
+  ready at the third.
 - In the slowest change of seed 3, a rack tile is unclear. The benchmark answers the question
   the way a player would, and the time includes the answer.
+- An earlier run of this seed on the real screen ran while other programs used the processor. One of
+  its 20 changes took 1,561 ms ([raw JSON](../benchmarks/results/e2e-screen-busy.json)). The run in
+  the table did not show it again, and the cause is not known.
 - The real-screen rows (`--mode screen`) are the full app, including real screen capture of the
   fake game window and the overlay drawing ghost tiles on screen. The two runs sampled the
-  ghost-tile squares in 284 captures, and the largest mean difference from the game's own frame
+  ghost-tile squares in 280 captures, and the largest mean difference from the game's own frame
   was 5.2, which is animation noise; a captured ghost tile differs by tens. The overlay was
   never captured.
 - After two quiet seconds the loop looks four times a second instead of ten, so the first move
@@ -147,19 +167,23 @@ worst.
 
 `uv run python benchmarks/bench_real.py` reads frames from the real game and compares the result
 with labels that were written by eye. The other sizes are resampled copies of the same frames.
-Measured on December 28, 2026 at `175f89e`; the raw JSON is in
+Measured on December 28, 2026 at `929ae90`; the raw JSON is in
 `benchmarks/results/real-replay.json`.
 
 **Racks.** Six rack strips with 42 tiles, read without a calibration. Four strips come from one
 game, and 12 of their tiles repeat an earlier tile in the same slot. That leaves 30 distinct
 tiles.
 
-| Size | Top letter correct | Read without a question | Printed value correct |
-| --- | ---: | ---: | ---: |
-| 100% | 42 of 42 | 41 | 42 of 42 |
-| 80% | 42 of 42 | 40 | 39 of 42 |
-| 65% | 42 of 42 | 40 | 39 of 42 |
-| 50% | 42 of 42 | 41 | 39 of 42 |
+| Size | Top letter correct | Read without a question | Printed value read | Read wrong |
+| --- | ---: | ---: | ---: | ---: |
+| 100% | 42 of 42 | 41 | 38 of 42 | 0 |
+| 80% | 42 of 42 | 40 | 39 of 42 | 0 |
+| 65% | 42 of 42 | 40 | 37 of 42 | 0 |
+| 50% | 42 of 42 | 40 | 37 of 42 | 0 |
+
+A printed value counts only if two slightly different cuts of the tile give the same number. If
+they do not, TileLens keeps the value that it already has for the letter. The values that it did
+not read here are on J and M tiles, and at 50% also on one P.
 
 **Board.** One board with 18 tiles, one of them a blank. At 50%, 65%, 80%, 100%, 125% and 150%,
 all 18 letters and the blank were correct, and no empty square was read as a tile. On 14 of the
@@ -173,8 +197,8 @@ first play would score less than the best one for 13 of the 40 racks below, by u
 **Moves.** On that board, 40 random racks gave 120 moves. The rules module agreed with each move
 and its score, and the top three were always the same as in a full enumeration.
 
-**Time.** At 100% (1856x1228 pixels), the first read, which finds the board, took 0.21 s. Later
-reads of the same frame took 5 ms (median of 15). A rack strip took about 5 ms.
+**Time.** At 100% (1856x1228 pixels), the first read, which finds the board, took 0.22 s. Later
+reads of the same frame took 5 ms (median of 15). A rack strip took 8 to 9 ms.
 
 `benchmarks/bench_discord.py` is an older check of two of these racks, and
 `uv run tilelens check-screen` times the same steps on your own screen.

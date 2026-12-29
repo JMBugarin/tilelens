@@ -45,9 +45,9 @@
       "asked_about_no_tile": 0
     },
     "ember": {
-      "tiles_asked_about": 329,
-      "first_key_right": 271,
-      "right_key_shown": 327,
+      "tiles_asked_about": 348,
+      "first_key_right": 288,
+      "right_key_shown": 346,
       "asked_about_no_tile": 0
     }
   },
@@ -102,9 +102,9 @@
     }
   },
   "drawn_views_total": {
-    "tiles_asked_about": 770,
-    "first_key_right": 690,
-    "right_key_shown": 767,
+    "tiles_asked_about": 789,
+    "first_key_right": 707,
+    "right_key_shown": 786,
     "asked_about_no_tile": 0,
     "first_key_right_pct": 89.6,
     "right_key_shown_pct": 99.6
@@ -118,17 +118,17 @@
     "right_key_shown_pct": 100.0
   },
   "real_pictures": {
-    "tiles_asked_about": 89,
-    "first_key_right": 89,
-    "right_key_shown": 89,
+    "tiles_asked_about": 173,
+    "first_key_right": 167,
+    "right_key_shown": 173,
     "asked_about_no_tile": 0,
-    "first_key_right_pct": 100.0,
+    "first_key_right_pct": 96.5,
     "right_key_shown_pct": 100.0
   },
   "all": {
-    "tiles_asked_about": 1072,
-    "first_key_right": 986,
-    "right_key_shown": 1069,
+    "tiles_asked_about": 1175,
+    "first_key_right": 1081,
+    "right_key_shown": 1172,
     "asked_about_no_tile": 0,
     "first_key_right_pct": 92.0,
     "right_key_shown_pct": 99.7

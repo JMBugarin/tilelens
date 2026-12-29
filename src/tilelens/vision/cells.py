@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import cv2
@@ -111,6 +112,8 @@ def lies_across(
         line = int(np.flatnonzero(flat)[flat.sum() // 2])
         seed = (top + line, left + m) if along else (top + m, left + line)
         color = img[seed].copy()
+        if _outlines(img, rect, m, color):
+            continue
         if share >= most:
             found, most = color, share
         inside |= _reaches_middle(img, rect, m, seed, color)
@@ -125,6 +128,21 @@ def lies_across(
         if near.mean() > 0.5:
             return None
     return found, inside
+
+
+def _outlines(img: np.ndarray, rect, m: int, color: np.ndarray) -> bool:
+    """The color runs along all four sides and not over the middle: it is the tile's own outline.
+    Two tiles with an outline can touch."""
+    x, y, w, h = rect
+    x0, y0, a, b = x - m, y - m, round(0.2 * w), round(0.2 * h)
+    if x0 < 0 or y0 < 0:
+        return False
+    part = img[y0 : y + h + m, x0 : x + w + m]
+    near = cv2.absdiff(part, np.full_like(part, color)).max(axis=2) <= 2 * FLAT
+    rows, cols = near[m + b : -m - b], near[:, m + a : -m - a]
+    sides = cols[: 2 * m].any(axis=0), cols[-2 * m :].any(axis=0)
+    sides += rows[:, : 2 * m].any(axis=1), rows[:, -2 * m :].any(axis=1)
+    return all(side.mean() > 0.9 for side in sides) and rows[:, m + a : -m - a].mean() < 0.2
 
 
 def _open(img: np.ndarray, at: tuple[int, int], color: np.ndarray) -> bool:
@@ -170,6 +188,12 @@ def median_over(a: np.ndarray, axis: int = 0) -> np.ndarray:
         return np.partition(a, half, axis=axis)[(*at, half)]
     part = np.partition(a, [half - 1, half], axis=axis)
     return (part[(*at, half - 1)] + part[(*at, half)]) / 2
+
+
+def least_above(a: np.ndarray, share: float) -> float:
+    """The least value of a that is not under np.percentile(a, 100 * share), found faster."""
+    at = math.ceil(share * (len(a) - 1) - 1e-6)
+    return np.partition(a, at)[at]
 
 
 def _band(lo: float, hi: float, size: int = PATCH) -> np.ndarray:
@@ -357,7 +381,7 @@ def extract_glyph(
 
     def ink_of(comp):
         at = labels == comp
-        return median_over(lab[at & (dist >= np.percentile(dist[at], 60))])
+        return median_over(lab[at & (dist >= least_above(dist[at], 0.6))])
 
     def is_label(comp):
         """Printed in a color of its own (a "2W" that shows through the played tile)."""
@@ -413,14 +437,11 @@ def extract_glyph(
     vec = mask_to_vec(letter)
     if vec is None:
         return None
-    strongest = dist[letter]
-    cut = np.percentile(strongest, 70)
-    ink = median_over(lab[letter & (dist >= cut)])
+    ink = median_over(lab[letter & (dist >= least_above(dist[letter], 0.7))])
     value_ink = None
     if value_pixels.sum() >= 3:
-        strongest_v = raw_dist[value_pixels]
-        cut_v = np.percentile(strongest_v, 60)
-        value_ink = median_over(lab[value_pixels & (raw_dist >= cut_v)]).astype(np.float32)
+        cut = least_above(raw_dist[value_pixels], 0.6)
+        value_ink = median_over(lab[value_pixels & (raw_dist >= cut)]).astype(np.float32)
     return Glyph(
         vec,
         ink.astype(np.float32),

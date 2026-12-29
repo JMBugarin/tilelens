@@ -11,6 +11,7 @@ from tilelens.synth.render import COMMITTED
 from tilelens.synth.scenes import random_scene
 from tilelens.synth.views import ViewSpec, render_view, with_appearance
 from tilelens.vision.autoread import ViewReader, calibrate_auto, guess_rack
+from tilelens.vision.evaluate import truth_rack
 
 THEMES = ["slate", "harbor", "apricot", "meadow", "ember"]
 
@@ -99,3 +100,18 @@ def test_an_answer_for_a_square_does_not_name_another_letter_there(named, other)
     cell = reader.read(answered).cells[0][0]
     assert cell.letter == named and not cell.uncertain
     assert names_rightly(reader.read(changed).cells[0][0], other)
+
+
+@pytest.mark.parametrize("seed", [201, 202, 204])
+def test_a_tile_in_a_slanted_font_is_read_or_asked_about(seed):
+    """No stock font has letters like these."""
+    profile = with_appearance(demo_profile("demo_garden"), "ember")
+    first = random_scene(1000, theme="ember", cell=40, tentative=False, min_turn=8)
+    img, labels = render_view(first, ViewSpec())
+    reader = ViewReader(calibrate_auto(img, profile, truth_rack(labels)), profile)
+    scene = random_scene(seed, theme="ember", cell=48, tentative=False)
+    img, labels = render_view(scene, ViewSpec((1500, 1000)))
+    cells, visible = reader.read(img).cells, labels["view"]["visible"]
+    for r, row in enumerate(labels["board"][1:-1], 1):  # panels lie over the edge of the board
+        for c, tile in enumerate(row[1:-1], 1):
+            assert not (tile and visible[r][c]) or cells[r][c].letter, (r, c, tile)

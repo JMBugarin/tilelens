@@ -20,16 +20,16 @@
     "overlay_mode": "exclude",
     "game_events": 40,
     "position_changes_measured": 23,
-    "latency_median_ms": 163.9,
-    "latency_p95_ms": 254.5,
-    "latency_worst_ms": 274.2,
+    "latency_median_ms": 196.6,
+    "latency_p95_ms": 287.9,
+    "latency_worst_ms": 302.0,
     "stale_results_published": 0,
     "check_tiles_answered": 0,
     "changes_never_resolved": 0,
-    "overlay_leak_checks": 144,
+    "overlay_leak_checks": 143,
     "overlay_leak_max_mean_diff": 5.14,
     "final_status": "Ready",
-    "elapsed_s": 135.2,
+    "elapsed_s": 135.3,
     "notes": []
   }
 }

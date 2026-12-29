@@ -77,6 +77,16 @@ class Grid:
         return cls(d["x0"], d["y0"], d["pitch_x"], d["pitch_y"], d["rows"], d["cols"])
 
 
+def move_squares(known: dict, down: int, across: int, rows: int, cols: int) -> dict:
+    """The same items on other squares. A key starts with its row and column. Items that would
+    leave the board are dropped."""
+    return {
+        (r + down, c + across, *rest): item
+        for (r, c, *rest), item in known.items()
+        if 0 <= r + down < rows and 0 <= c + across < cols
+    }
+
+
 class GridNotFound(RuntimeError):
     pass
 
