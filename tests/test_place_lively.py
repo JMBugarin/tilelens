@@ -436,3 +436,21 @@ def test_each_kind_of_play_ends_with_exactly_its_tiles_on_the_board(begin, theme
                 met |= {name for name, wish in wishes.items() if wish(move)}
                 plays += 1
     assert plays > 30 and met == wishes.keys()
+
+
+def test_a_look_that_fails_right_after_the_click_does_not_stop_the_play(begin, monkeypatch):
+    p = begin(rack="STONEAR")
+    p.run(lambda: not p.session.snapshot.result.more)
+    play = p.moves[0]
+    p.session.choose(0)
+
+    def fail(picture):
+        raise IndexError("one bad look")
+
+    with monkeypatch.context() as broken:
+        broken.setattr(p.session.recognizer, "read", fail)
+        p.ctrl._force = True
+        with pytest.raises(IndexError):
+            p.session._tick()
+    p.run(lambda: not p.session.placing)
+    assert p.game.tentative == wants(play)
