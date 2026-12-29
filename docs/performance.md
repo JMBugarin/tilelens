@@ -74,8 +74,8 @@ The first three plays, through the worker process, before and after this change:
 | Dense, 6 tiles + 1 blank | 7.1 ms | 18.5 ms | 7.5 ms | 22.5 ms | 8.1 ms | 19.8 ms |
 | Late game, 2 to 4 tiles | 0.6 ms | 0.8 ms | 0.8 ms | 1.0 ms | 0.9 ms | 1.4 ms |
 
-The search for three plays itself did not change: 2.07 ms median before and after. The worker needs
-up to 1 ms more to send them, and up to 2.3 ms more when a new position has to stop a second search.
+The search for three plays itself did not change. The median time to the first three plays is up to
+1 ms longer, and up to 3 ms longer when a new position has to stop a second search.
 The time from the board to the panel does not change: two in-process runs with seed 3 gave medians of
 233 and 246 ms before, and 254 and 229 ms after.
 
