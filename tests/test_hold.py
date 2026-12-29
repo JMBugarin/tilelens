@@ -670,6 +670,18 @@ def test_a_label_does_not_submit_a_placed_tile():
     assert ctrl.snapshot.detail == WAITING and ctrl.snapshot.board.get(6, 8) is None
 
 
+def test_a_lone_letter_is_a_tile_as_soon_as_another_one_joins_it():
+    rec, ctrl, tick = make("CATSO")
+    word = {(6, 5): "C", (6, 6): "A", (6, 7): "T", (6, 9): "S"}
+    rec.current = reading("CATSO", word)  # the opponent puts down the last letter first
+    tick(12)
+    assert ctrl.snapshot.board.get(6, 7) and not ctrl.snapshot.board.get(6, 9)
+    rec.current = reading("CATS", word)
+    rec.current.cells[6][8] = X_OR_K
+    tick(12)
+    assert ctrl.snapshot.board.get(6, 9) and ctrl.snapshot.unsure[0][:2] == ("cell", (6, 8))
+
+
 @pytest.mark.parametrize("calibrated", [False, True])
 @pytest.mark.parametrize("letter, stays", [("S", True), ("O", False), ("O?", False)])
 def test_a_letter_that_the_word_list_corrected_does_not_end_a_held_play(letter, stays, calibrated):

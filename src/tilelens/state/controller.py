@@ -1072,7 +1072,7 @@ class LiveController:
                     news.highlighted.add((r, c))
                 if cell.state == UNSEEN or before.is_unknown(r, c):
                     continue
-                if (cell.uncertain and (r, c) in alone) or self._as_confirmed(cell, (r, c)):
+                if (cell.uncertain and (r, c) in alone) or self._as_confirmed(reading, r, c):
                     continue
                 was = before.cells[r][c]
                 if cell.uncertain:
@@ -1098,15 +1098,16 @@ class LiveController:
                 (news.clear if was is None else news.unclear).add((r, c))
         return news
 
-    def _as_confirmed(self, cell: CellRead, square: tuple[int, int]) -> bool:
+    def _as_confirmed(self, reading: Reading, r: int, c: int) -> bool:
         """The position has something else on this square, but the look that it is from showed
-        this too."""
-        if square not in self._read_as:
+        this too. A clear letter that was alone there is a tile when another one is beside it."""
+        if (r, c) not in self._read_as:
             return False
-        letter, blank = self._read_as[square]
+        cell, (letter, blank) = reading.cells[r][c], self._read_as[(r, c)]
         if cell.uncertain:
             return not cell.is_other(letter)
-        return (cell.letter, cell.blank) == (letter, blank)
+        joined = not self.last_confirmed[0].get(r, c) and self._touches_tile(reading, r, c)
+        return (cell.letter, cell.blank) == (letter, blank) and not joined
 
     def _moved(self, reading: Reading) -> tuple[int, set[tuple[int, int]]] | None:
         """What the player did since the last confirmed position and did not submit yet: how many
