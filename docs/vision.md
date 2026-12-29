@@ -177,15 +177,18 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   does not apply to a clear letter with its value, or to a tile that shows its whole outline.
 - **The places of the rack.** A rack that floats over a zoomed board can look like a word on it,
   and a word can look like a rack. So TileLens remembers where the rack tiles lay, measured from
-  the picture and from the board. A row that fills squares is the rack if a tile lies at one of
-  these places, if its step is not the step of the squares, or if it is as long and as large as
-  a whole rack. Three tiles beside the squares that lie elsewhere show that the rack has a new
-  place. If the window has another size, the places scale with it, and only tiles of exactly the
-  new size count there. A first rack that can also be a word gives no place to remember.
+  the picture and from the board. While the board stays, it looks for tiles at all places that this
+  rack can have, also behind a gap. A row that fills squares is the rack if a tile lies at one of
+  these places, or if its step is not the step of the squares. A row as long and as large as a
+  whole rack counts if its step is nearer to the step of the rack. Three tiles beside the squares
+  that lie elsewhere show that the rack has a new place. One or two count only if they have the
+  size of a rack tile. If the window has another size, the places scale with it, and only tiles of
+  exactly the new size count there. A first rack that can also be a word gives no place to remember.
 - **Played tiles beside the rack.** The rack, or the edge of the picture, can hide one side of a
   played tile. Such a shape counts as a tile on the board if it would fill a square when it was
-  whole. A rack has no more places than it can hold tiles, so a played tile one step before the
-  first place is not in it.
+  whole. The outline of a new word makes its tiles look smaller, so a row of smaller shapes in the
+  middle of squares is a word too. A shape that the search zone cuts does not count. A rack has no
+  more places than it can hold tiles, so a played tile one step before the first place is not in it.
 - **Which letters are offered.** `src/tilelens/vision/answers.py` puts every letter in order by
   its likeness to the stock-font shapes. A letter that this game has shown before would match
   its own shape almost exactly, so a lower match counts against it. A letter that makes no word

@@ -122,8 +122,10 @@ RACK_LEVEL = 0.35  # of a tile: how far a tile in the rack lies from its row
 RACK_EXACT = 0.12  # and from its place
 RACK_OFF = 0.3  # and the whole row from the place that the board tells
 RACK_SIZE = 0.03  # of a tile: two that differ by less in size are tiles of one rack
+RACK_STEP = 1.2  # sides of a tile from one place to the next, if only one place is known
 RACK_LEAST = 0.2  # of a square: smaller shapes are parts of letters
 WHOLE = 0.95  # of a tile's side: less is in view if something lies over it
+OUTLINED = 0.35  # of a square: the outline of a new word takes less than this
 RACK_NEAR = 0.2  # the rack has no new place in a game that seems to have moved by less
 SAME_PLACE = 0.05
 DEFAULT_RACK_ZONE = (0.0, 1.0, 0.35, 1.0)  # whole width: the game window can sit anywhere
@@ -206,8 +208,8 @@ def rack_zone(profile: Profile) -> tuple[float, float, float, float]:
     return app.rack_zone if app and app.rack_zone else DEFAULT_RACK_ZONE
 
 
-def _square_under(b: Blob, view: BoardView | None) -> tuple[int, int] | None:
-    """The board square that this shape fills exactly."""
+def _square_under(b: Blob, view: BoardView | None, unlike: float = 0.15) -> tuple[int, int] | None:
+    """The board square that this shape fills exactly, or one with another size inside it."""
     if view is None:
         return None
     g = view.grid
@@ -219,7 +221,7 @@ def _square_under(b: Blob, view: BoardView | None) -> tuple[int, int] | None:
         return None
     ccx, ccy = g.cell_center(r, c)
     near = abs(cx - ccx) < 0.15 * g.pitch_x and abs(cy - ccy) < 0.15 * g.pitch_y
-    same_size = abs((w + h) / 2 - g.pitch_x) < 0.15 * g.pitch_x
+    same_size = abs((w + h) / 2 - g.pitch_x) < unlike * g.pitch_x
     return (r, c) if near and same_size else None
 
 
@@ -265,6 +267,13 @@ def find_rack(
     H, W = img.shape[:2]
     x0, x1, y0, y1 = rack_zone(profile)
     band = band or (round(x0 * W), round(y0 * H), round(x1 * W), round(y1 * H))
+    x0, y0, x1, y1 = band
+
+    def cut(x: int, y: int, w: int, h: int) -> bool:
+        """The band ends in this shape."""
+        first = 0 < x0 >= x - 1 or 0 < y0 >= y - 1
+        return first or W > x1 <= x + w + 1 or H > y1 <= y + h + 1
+
     least = max(0.01 * H, 0.0 if view is None else RACK_LEAST * view.grid.pitch_x)
     blobs = find_tile_blobs(img, band, tile_lab, radius, (least, 0.14 * H), memo=memo)
     blobs = [
@@ -272,7 +281,7 @@ def find_rack(
         for b in blobs
         if b.fill >= SOLID
         and 0.8 <= b.rect[2] / b.rect[3] <= 1.25
-        and (b.rect[1] > band[1] + 1 or band[1] <= 0)  # else it begins above the zone
+        and not cut(*b.rect)
         and not _on_board_square(b, view, expected, tile_lab)
         and not (no_tile and no_tile(b, img))
     ]
@@ -292,7 +301,7 @@ def find_rack(
         else:
             rows.append([b])
     best: list[Blob] = []
-    top = (0, False, 0, False, 0.0)
+    top = (0, False, 0, False, False, 0.0)
     for row in rows:
         # a row can hold tiles and other tile-colored shapes of another size (letters of a
         # button label): the rack is the group of one size that covers the most area
@@ -303,20 +312,19 @@ def find_rack(
             at = _at_places(group, side, places, free, profile.rack_size)
             if any(at):
                 group = [b for b, here in zip(group, at, strict=True) if here or free(b)]
-            word = _is_word(group, view)
-            whole = len(group) >= profile.rack_size and any(_same(side, p.side) for p in places)
-            if places and word and not any(at) and not whole:
+            elif places and not _is_new_place(group, side, places, view, profile.rack_size):
                 continue
+            word = _is_word(group, view)
             # played tiles in a row are larger than the rack on a zoomed board
             loose = sum(map(free, group))
             beside = 3 * loose > len(group) and bool(known or len(group) >= RACK_ROW)
             sure = 0 if word else sum(at)
-            size = sure, loose >= RACK_ROW, sum(at), beside, len(group) * side**2
+            size = sure, loose >= RACK_ROW, sum(at), not word, beside, len(group) * side**2
             if size > top:
                 best, top = group, size
     best.sort(key=lambda b: b.rect[0])
     most = profile.rack_size
-    if top[3] and not top[2]:
+    if top[4] and not top[2]:
         best = _without_played(best, view, most)
     if len(best) <= most:
         return best
@@ -335,16 +343,43 @@ def _at_places(
     tiles have just that size too. Otherwise the board was zoomed, and this is a word on it.
     Three tiles beside the squares that lie elsewhere show that the rack has a new place."""
     sure = [p for p in places if _same(p.side, places[0].side) or _same(side, p.side)]
-    at = [any(place.has(b) and place.reaches(b, most) for place in sure) for b in row]
+    at = [any(p.reaches(b, most) and (p.has(b) or p.is_level(b)) for p in sure) for b in row]
     elsewhere = sum(free(b) and not here for b, here in zip(row, at, strict=True))
     return at if elsewhere < RACK_ROW else [False] * len(row)
 
 
+def _is_new_place(
+    row: list[Blob], side: float, places: Sequence[RackPlace], view: BoardView | None, most: int
+) -> bool:
+    """The rack can lie here now, although it had other places."""
+    if len(row) < RACK_ROW:
+        loose = [b for b in row if _square_under(b, view, OUTLINED) is None]
+        return any(place.suits(b) for place in places for b in loose)
+    if not _is_word(row, view):
+        return True
+    step = _place_of([b.rect for b in row], (0, 0), view.grid).step
+    return len(row) >= most and any(
+        _same(side, place.side) and abs(step - place.step) < abs(step - view.grid.pitch_x)
+        for place in places
+    )
+
+
 def _is_word(row: list[Blob], view: BoardView | None) -> bool:
-    """These tiles fill squares, and their step does not tell that they are a rack."""
-    if view is None or 2 * sum(_on_board(b, view) for b in row) < len(row):
+    """These tiles lie in squares, and their step does not tell that they are a rack."""
+    if view is None:
         return False
-    return len(row) < RACK_ROW or _place_of([b.rect for b in row], (0, 0), view.grid).in_step()
+    if len(row) < RACK_ROW:
+        return any(_on_board(b, view) for b in row)
+
+    def inside(b: Blob) -> bool:
+        """The outline of a new word makes its tiles smaller. A cover moves their middles."""
+        whole = min(b.rect[2:]) >= WHOLE * max(b.rect[2:])
+        return whole and _square_under(b, view, OUTLINED) is not None
+
+    played = sum(inside(b) or _on_board(b, view) for b in row)
+    rects = [b.rect for b in row if inside(b)]
+    in_step = len(rects) < 2 or _place_of(rects, (0, 0), view.grid).in_step()
+    return 2 * played >= len(row) and in_step
 
 
 def _without_played(rack: list[Blob], view: BoardView | None, most: int) -> list[Blob]:
@@ -696,7 +731,7 @@ class RackPlace:
 
     def band(self, tiles: int) -> tuple[int, int, int, int]:
         """The part of the picture that a rack of so many tiles can take."""
-        wide = (tiles - 1) * (self.step or 1.2 * self.side) + self.side
+        wide = (tiles - 1) * (self.step or RACK_STEP * self.side) + self.side
         return (
             max(0, round(max(self.xs) - wide)),
             max(0, round(self.y - self.side)),
@@ -730,10 +765,20 @@ class RackPlace:
     def has(self, b: Blob) -> bool:
         return self.holds(b) and _fits(b, self.side)
 
+    def is_level(self, b: Blob) -> bool:
+        """One place does not tell where the others are, but their tiles have just its size."""
+        level = abs(self.off(b)[1]) < RACK_EXACT * self.side
+        return not self.step and level and _same((b.rect[2] + b.rect[3]) / 2, self.side)
+
+    def suits(self, b: Blob) -> bool:
+        """A tile of just this size, or one in this row that the pointer makes larger."""
+        level = abs(self.off(b)[1]) < RACK_LEVEL * self.side
+        return _same((b.rect[2] + b.rect[3]) / 2, self.side) or (level and _fits(b, self.side))
+
     def reaches(self, b: Blob, tiles: int) -> bool:
         """This shape and the known places are in one rack of so many tiles."""
         xs = (*self.xs, b.rect[0] + b.rect[2] / 2)
-        return max(xs) - min(xs) < (tiles - 0.5) * (self.step or self.side)
+        return max(xs) - min(xs) < (tiles - 0.5) * (self.step or RACK_STEP * self.side)
 
     def settled(self, blobs: list[Blob]) -> RackPlace:
         """The place as these tiles show it: a grid is less exact far from the board. Three tiles
@@ -788,7 +833,6 @@ class ViewReader:
             for c in range(c0 % across, profile.width, across)
         }
         self._cache: dict[int, tuple] = {}
-        self._rack_band: tuple[int, int, int, int] | None = None
         self._rack_place: RackPlace | None = None
         self._rack_empty = False  # at the last look for it there
         self._rack_count = 0
@@ -1387,8 +1431,9 @@ class ViewReader:
             blobs = self._find_kept_rack(find, view, no_tile)
             self._rack_empty = not blobs
             return blobs
-        if self._rack_band is not None and self._rack_locates == self.locates:
-            blobs = find(band=self._rack_band)
+        row = self._rack_row
+        if row is not None and row.size == (W, H) and self._rack_locates == self.locates:
+            blobs = find(band=row.band(self.profile.rack_size))
             word = all(_on_board(b, view) for b in blobs)  # it can be one on the board
             if len(blobs) == self._rack_count and not word:
                 return blobs
@@ -1396,16 +1441,9 @@ class ViewReader:
         if known and not blobs and self._rack_locates != self.locates:
             blobs = find(known=None)  # the game can have another size now
             self._rack_side = None if blobs else self._rack_side
+        if len(blobs) >= RACK_ROW:
+            self._rack_side = H, float(np.median([b.rect[2] for b in blobs]))
         if blobs:
-            side = max(b.rect[2] for b in blobs)
-            if len(blobs) >= RACK_ROW:
-                self._rack_side = H, float(np.median([b.rect[2] for b in blobs]))
-            self._rack_band = (
-                max(0, min(b.rect[0] for b in blobs) - side),
-                max(0, min(b.rect[1] for b in blobs) - side // 2),
-                min(W, max(b.rect[0] + b.rect[2] for b in blobs) + side),
-                min(H, max(b.rect[1] + b.rect[3] for b in blobs) + side // 2),
-            )
             self._rack_count, self._rack_locates = len(blobs), self.locates
         return blobs
 
@@ -1428,7 +1466,7 @@ class ViewReader:
                 cut = b.rect[0] <= band[0] or b.rect[0] + b.rect[2] >= band[2]
                 if cut or abs(place.off(b)[1]) > RACK_LEVEL * place.side:
                     return True
-                if not near and _on_board(b, view) and not place.holds(b):
+                if not near and _on_board(b, view) and not (place.holds(b) or place.is_level(b)):
                     return True
                 return no_tile is not None and no_tile(b, img)
 
@@ -1622,7 +1660,7 @@ class ViewReader:
         ]
         for look in looks:
             self.cal.add_no_tile(look)
-        self._rack_band = self._rack_row = None
+        self._rack_row = None
 
     def likeness_at(self, img, reading: Reading, kind: str, where) -> dict[str, float]:
         if kind == "rack":
@@ -1637,7 +1675,7 @@ class ViewReader:
     def forget_no_tiles(self) -> None:
         """The player takes back what was called no tile, and the rack is looked for afresh."""
         self.rec.forget_no_tiles()
-        self._rack_band = self._rack_side = self._rack_row = None
+        self._rack_side = self._rack_row = None
         self.answers += 1
 
     learn_from_corrections = learn

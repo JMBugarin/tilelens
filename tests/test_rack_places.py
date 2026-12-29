@@ -1,6 +1,8 @@
 """The rack is known by the places of its tiles, also over the board and after the game moved."""
 
+import itertools
 import random
+from dataclasses import replace
 
 import cv2
 import gameui
@@ -10,7 +12,7 @@ from test_game_interface import covered, new_reader, rack_of, scanned
 from test_laid import lay
 
 from tilelens.synth.scenes import random_scene
-from tilelens.synth.views import ViewSpec, render_view
+from tilelens.synth.views import ViewSpec, random_view, render_view
 
 FULL = "ANJAIKW"
 
@@ -118,6 +120,76 @@ def test_played_tiles_beside_the_rack_stay_out_of_it(theme, seed, looks):
         # ember needs more pictures to be sure about each letter
         assert len(reading.rack) == len(keep) and not reading.rack_covered
         assert theme == "ember" or rack_of(reading) == "".join("SATIREN"[i] for i in keep)
+
+
+@pytest.mark.parametrize(
+    "theme,seed",
+    [
+        ("harbor", 9086),  # the rack hides a part of the second of two tiles beside it
+        ("harbor", 9116),
+        ("slate", 13171),  # the rack has nearly the step of the squares, and lies in them
+        # the rest is wrong only while the rack is empty
+        ("harbor", 9053),  # a new word has an outline
+        ("harbor", 14049),  # the outline leaves the size of a rack tile
+        ("meadow", 13050),  # the edge of the picture cuts the first tile of a word
+        ("slate", 13144),  # the rack hides a part of the last one
+        ("meadow", 13026),  # the rack hides the lower edge of a word
+        ("meadow", 13053),  # a part of a tile level with the rack
+    ],
+)
+def test_the_rack_is_only_in_its_place_while_it_empties(theme, seed):
+    rng = random.Random(seed)
+    size = rng.choice([(480, 340), (700, 470), (960, 640), (1600, 1000), (1100, 800)])
+    scene = random_scene(seed, theme=theme, cell=48, tentative=rng.random() < 0.6, min_turn=8)
+    view = replace(random_view(rng, size), panels=[])
+    reader, slots = scanned(theme), None
+    for keep in (range(7), (0, 2, 3, 6), (1, 2, 5), (4,), ()):
+        scene.rack = [letter if i in keep else None for i, letter in enumerate("SATIREN")]
+        img, labels = render_view(scene, view)
+        slots = slots or labels["view"]["rack_slots"]
+        at = [tile.rect[0] + tile.rect[2] / 2 for tile in reader.read(img).rack]
+        assert at == pytest.approx([slots[i][0] + slots[i][2] / 2 for i in keep], abs=2)
+
+
+@pytest.mark.parametrize(
+    "looks",
+    [
+        # nothing moves, and the tiles come back beside a few others or behind a gap
+        [((1.85, -983, -584), keep) for keep in (range(7), (0, 1), range(7))],
+        [((1.98, -327, -330), keep) for keep in (range(7), (0, 1, 3), (0, 1, 3, 4, 6))],
+        [((2.36, -943, -554), keep) for keep in (range(7), (2,), (2, 6))],
+        [((1.86, -300, -190), keep) for keep in ((5, 6), (0, 1, 2, 3, 5, 6))],
+        # the reader knows one place only, and the board moves
+        [((2.09, -717, -110), keep) for keep in ((1,), (0, 1, 3, 4, 5, 6))],
+        [((1.78, -936, -470), (3,)), ((1.78, -998, -244), (3, 4, 6))],
+        [((1.809, -323, -371), (1,)), ((1.809, -880, -434), (1, 4))],
+    ],
+)
+def test_every_tile_that_comes_back_is_read(looks):
+    reader = new_reader()
+    for view, keep in looks:
+        reading = reader.read(screen(keep, *view))
+    assert rack_of(reading) == letters(keep) and not reading.rack_covered
+
+
+@pytest.mark.parametrize("view", [(2.04, -500, -560), (2.04, -640, -500), (2.07, -500, -560)])
+def test_seven_laid_tiles_are_not_the_rack(view):
+    """They lie in one row, and a square is as large as a rack tile."""
+    clean, img, reader = screen(range(7), *view), screen((), *view), new_reader()
+    first = reader.read(clean)
+    grid, cells = first.grid, first.cells
+
+    def is_free(r, c):
+        x, y = grid.cell_center(r, c)
+        inside = 80 < x < img.shape[1] - 80 and 260 < y < gameui.RACK_AT[1] - 80
+        return inside and cells[r][c].letter is None
+
+    rows = itertools.product(reversed(range(grid.rows)), range(grid.cols - 7))
+    row, col = next((r, c) for r, c in rows if all(is_free(r, c + i) for i in range(7)))
+    for i, tile in enumerate(first.rack):
+        x, y, w, h = tile.rect
+        lay(img, grid, (row, col + i), clean[y : y + h, x : x + w], size=0.94)
+    assert reader.read(img).visible and not reader.read(img).rack
 
 
 @pytest.mark.parametrize(
