@@ -167,9 +167,18 @@ class Placer:
         def on_board(at: Point) -> bool:
             return any(max(abs(at[0] - a), abs(at[1] - b)) <= now.pitch / 2 for a, b in squares)
 
-        # a tile that is let go beside the board goes back to the rack, wherever that is
-        if on_board(beside) or (sure and not on_board(stays)):
+        def over_board(at: Point) -> bool:
+            """Something can hide the square here, for example a rack that floats over it."""
+            row, col = min(now.squares, key=lambda sq: math.dist(now.squares[sq], at))
+            x, y = now.squares[row, col]
+            row, col = row + (at[1] - y) / now.pitch, col + (at[0] - x) / now.pitch
+            return -0.8 < row < self.board.height - 0.2 and -0.8 < col < self.board.width - 0.2
+
+        if on_board(beside) or not now.squares:
             return stays
+        if sure and not on_board(stays) and (over_board(beside) or not over_board(stays)):
+            return stays
+        # a tile that is let go beside the board goes back to the rack, wherever that is
         return beside if not sure or self.hand.window_at(beside) == self._window else stays
 
     # what can end it
