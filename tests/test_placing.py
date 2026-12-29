@@ -15,6 +15,7 @@ from tilelens.platforms.base import Region
 from tilelens.rules.board import Board, Tile
 from tilelens.rules.profile import BLANK, Placing, ProfileError
 from tilelens.synth.game import FakeGame
+from tilelens.synth.lively import LivelyGame
 
 SPOTS = {(r, c): (100.0 + 10 * c, 200.0 + 10 * r) for r in range(7) for c in range(7)}
 CAT = Board.from_rows([".......", ".......", ".......", "..CAT..", ".......", ".......", "......."])
@@ -477,6 +478,25 @@ def test_the_hand_goes_back_to_the_rack_although_the_player_goes_on_moving():
     table.each_step = push
     assert table.run(*SEATS) == "You moved the mouse"
     assert table.game.rack == list("CATSEE?") and not table.game.tentative
+
+
+@pytest.mark.parametrize("seen", [True, False])
+def test_the_hand_waits_for_the_tile_that_trails_behind_the_pointer(seen):
+    table = Table()
+    game = table.game = LivelyGame(seed=5, opening_turns=0, clock=lambda: table.now)
+    game.rack = list("CATSEE?")
+    table.hand.game = game
+
+    def shown():
+        view = truth(game)
+        if seen and (square := game.target()) is not None:
+            view.tiles[square] = ""  # the tile in the hand, over the square that gets it
+        return view
+
+    table.see = shown
+    assert table.run(*SEATS) == ""
+    assert game.tentative == {(r, c): (ch, False) for r, c, ch in SEATS} and not game.pressed
+    assert table.now < (7 if seen else 9)
 
 
 def test_a_board_out_of_view_ends_the_work():
