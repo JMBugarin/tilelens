@@ -804,11 +804,12 @@ class LiveSession(QObject):
     def _strays(self, play) -> list[tuple[int, int]]:
         """Tiles that the player laid so long ago that they count as gone from the rack."""
         ctrl = self.controller
-        reading, own = ctrl.last_reading, {(t.row, t.col) for t in play.tiles}
+        known = {(t.row, t.col) for t in (*play.tiles, *self.snapshot.board.tiles())}
+        reading = ctrl.last_reading
         look = getattr(self.recognizer, "strays", None)
         if look is None or reading is None or not reading.visible:
             return []
-        return [sq for sq in look(ctrl.last_frame, reading) if sq not in own]
+        return [sq for sq in look(ctrl.last_frame, reading) if sq not in known]
 
     def _panel_covers(self, at: tuple[float, float]) -> bool:
         glass = self.panel.glass_geometry()

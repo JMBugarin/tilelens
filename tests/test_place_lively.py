@@ -215,6 +215,19 @@ def test_a_play_with_a_blank_is_placed_and_the_tiles_beside_a_gap_stay_known(beg
     check(p, p.some(blank)[0])
 
 
+@THEMES
+def test_a_tile_of_the_play_that_the_player_laid_stays_there(begin, theme):
+    p = begin(theme=theme, rack="STONEAR")
+    move = next(m for m in p.moves if across(m) and p.in_view(m))
+    own = move.tiles[0]
+    p.game.rack[p.game.rack.index(own.letter)] = None
+    p.game.tentative[(own.row, own.col)] = (own.letter, False)
+    p.wait(0.3)
+    p.place(p.moves.index(move))
+    assert p.game.tentative == wants(move), p.note
+    assert len([kind for kind, _ in p.hand.log if kind == "press"]) == len(move.tiles) - 1
+
+
 def test_a_play_is_placed_in_real_time(begin, qapp):
     p = begin(rack="STONEAR")
     late = p.now - time.monotonic()
