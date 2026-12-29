@@ -273,6 +273,19 @@ def test_the_rack_is_found_when_the_game_moved(then):
                 assert (x + w / 2, y + h / 2) == pytest.approx(place, abs=4)
 
 
+def test_a_tile_level_with_the_rack_but_past_its_end_is_on_the_board():
+    shown = Shown("meadow", 44, seed=5)
+    img = shown.picture()
+    shown.reader.keep_rack(shown.reader.read(img), (img.shape[1], img.shape[0]))
+    (x, y, w, h), *_, (before, *_), (last, *_) = shown.game.geometry.rack_slots
+    tile = img[y : y + h, x : x + w].copy()
+    shown.game.rack[2:] = [None] * 5
+    img = shown.picture()
+    past = 2 * last - before
+    img[y : y + h, past : past + w] = tile
+    assert "".join(t.letter for t in shown.reader.read(img).rack) == "AE"
+
+
 def test_reading_is_the_same_after_a_look_for_laid_tiles():
     shown, other = Shown("apricot", 44), Shown("apricot", 44)
     for game in (shown.game, other.game):

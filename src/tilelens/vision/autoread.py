@@ -604,12 +604,19 @@ class RackPlace:
     y: float
     side: float
 
+    @property
+    def step(self) -> float:
+        """From one tile to the next, or 0 if only one was there."""
+        wide = max(self.xs) - min(self.xs)
+        return wide / round(wide / min(np.diff(sorted(self.xs)))) if wide else 0.0
+
     def band(self, tiles: int) -> tuple[int, int, int, int]:
-        x, wide = float(np.median(self.xs)), (0.5 + tiles) * self.side
+        """The part of the picture that a rack of so many tiles can take."""
+        wide = (tiles - 1) * (self.step or 1.2 * self.side) + self.side
         return (
-            max(0, round(x - wide)),
+            max(0, round(max(self.xs) - wide)),
             max(0, round(self.y - self.side)),
-            min(self.size[0], round(x + wide)),
+            min(self.size[0], round(min(self.xs) + wide)),
             min(self.size[1], round(self.y + self.side)),
         )
 
@@ -627,9 +634,8 @@ class RackPlace:
     def off(self, b: Blob) -> tuple[float, float]:
         """From the nearest place of a tile to this shape."""
         x, y = b.rect[0] + b.rect[2] / 2, b.rect[1] + b.rect[3] / 2
-        first, last = min(self.xs), max(self.xs)
-        if step := min(np.diff(sorted(self.xs)), default=0.0):
-            step = (last - first) / round((last - first) / step)
+        first = min(self.xs)
+        if step := self.step:
             x -= step * round((x - first) / step)
         return x - first, y - self.y
 
@@ -1285,14 +1291,16 @@ class ViewReader:
         kept = self._rack_place
 
         def search(place: RackPlace) -> list[Blob]:
+            band = place.band(self.profile.rack_size)
+
             def is_none(b: Blob, img: np.ndarray) -> bool:
-                if abs(place.off(b)[1]) > RACK_LEVEL * place.side:
+                cut = b.rect[0] <= band[0] or b.rect[0] + b.rect[2] >= band[2]
+                if cut or abs(place.off(b)[1]) > RACK_LEVEL * place.side:
                     return True
                 if _square_under(b, view) and not place.holds(b):
                     return True
                 return no_tile is not None and no_tile(b, img)
 
-            band = place.band(self.profile.rack_size)
             return find(view=None, band=band, known=place.side, no_tile=is_none)
 
         moved = kept if view is None else kept.beside(view.grid)
@@ -1301,9 +1309,10 @@ class ViewReader:
         found = []
         for place in (replace(kept, grid=view.grid), moved):
             blobs = search(place)
-            found.append((sum(map(place.holds, blobs)), len(blobs), blobs, place))
-        _, _, blobs, place = max(found, key=lambda one: one[:2])
-        if blobs:
+            sure = sum(place.holds(b) and _fits(b, place.side) for b in blobs)
+            found.append((sure, blobs, place))
+        sure, blobs, place = max(found, key=lambda one: one[0])
+        if sure:
             self._rack_place = place.settled(blobs)
             return blobs
 
@@ -1311,7 +1320,7 @@ class ViewReader:
             return _in_column(b, view.grid) or (no_tile is not None and no_tile(b, img))
 
         blobs = find(view=None, known=moved.side, no_tile=is_none)  # the game has a new layout
-        if len(blobs) >= RACK_ROW:
+        if len(blobs) >= self.profile.rack_size:
             self._rack_place = _place_of([b.rect for b in blobs], kept.size, view.grid)
         return blobs
 
