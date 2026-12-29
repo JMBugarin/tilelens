@@ -183,9 +183,11 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   its own shape almost exactly, so a lower match counts against it. A letter that makes no word
   through the square goes back, and so does one with no tile left in the set. This order only
   decides what the player can tap. It never settles a tile.
-- **Square labels.** Tiles carry point values and labels do not. A glyph in the label ink
-  color without a value mark on a premium square is a label unless it is clearly a letter; then
-  it is asked about (a blank tile also has no value) instead of being read as a tile.
+- **Square labels.** Tiles carry point values and labels do not. The bottom of a value is above
+  or below the bottom of its letter. A small sign that stands on the same line as the first one,
+  such as the L of a "2L", is a part of the label. A glyph in the label ink color without a value
+  mark on a premium square is a label unless it is clearly a letter; then it is asked about (a
+  blank tile also has no value) instead of being read as a tile.
 - **Learning.** Letter shapes come from the typed rack. Premium-square labels are learned by
   clustering the glyphs that repeat on squares of one type (glyphs with a point value are
   tiles, not labels). The blank's value mark color comes from a `?` in the rack.

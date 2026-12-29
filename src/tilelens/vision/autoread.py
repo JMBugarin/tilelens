@@ -317,6 +317,11 @@ def _size_groups(row: list[Blob]) -> list[list[Blob]]:
     return groups
 
 
+def _has_label(key: str) -> bool:
+    """A square of this type can show a printed label. A start square can show any sign."""
+    return key != "plain" and not key.endswith("*")
+
+
 def _label_clusters(glyphs: list[np.ndarray]) -> list[np.ndarray]:
     """The most common shape among a premium type's glyphs is its printed label."""
     if len(glyphs) < 2:
@@ -377,7 +382,7 @@ def calibrate_auto(frame: np.ndarray, profile: Profile, rack: str) -> Calibratio
                 if glyph is not None and glyph.value_mark and not glyph.touches_edge:
                     tile_backgrounds.append((feat[:3], glyph.vec))
                 continue
-            glyph = extract_glyph(crop_, feat)
+            glyph = extract_glyph(crop_, feat, label=_has_label(keys[r][c]))
             if glyph is None:
                 empty_feats.setdefault(keys[r][c], []).append(feat)
             else:
@@ -1004,7 +1009,9 @@ class ViewReader:
 
     def _outline(self, r: int, c: int, feat, crop_, lab=None):
         """The letter on a square, found the same way for reading and for learning."""
-        return extract_glyph(crop_, feat, retry=not self._own_color(r, c, feat), lab=lab)
+        own = self._own_color(r, c, feat)
+        label = own and _has_label(self.keys[r][c])
+        return extract_glyph(crop_, feat, retry=not own, lab=lab, label=label)
 
     def _look(self, r: int, c: int, feat: np.ndarray, glyph) -> tuple[NoTile, tuple[float, float]]:
         """What lies on a square, and the size of a square as shares of the frame."""

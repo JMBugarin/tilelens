@@ -16,6 +16,7 @@ OTHER_INK = 20.0  # how far a label's color lies from any mix of the tile and it
 SAME_SURFACE = 10.0
 FLAT = 4  # a surface of one color has channels that differ by at most this much
 ACROSS = 0.15  # of a side of a square; a tile that nothing covers has less than 0.06
+SAME_LINE = 0.05  # of a square; the feet of a "2L" are nearer than this, a value stands off
 A_LITTLE = 0.08  # enough to explain why a letter is unclear
 TOUCHING = 0.7  # of the side between two tiles that touch
 WHOLE = 0.95  # of its box; a corner that something hides takes more than the round corners do
@@ -342,12 +343,14 @@ def extract_glyph(
     thr_scale: float | None = None,
     retry: bool = False,
     lab: np.ndarray | None = None,
+    label: bool = False,
 ) -> Glyph | None:
     """Separate the letter from the tile background, dropping a corner point-value mark.
 
     thr_scale (a fraction of the darkest pixel's distance) raises the threshold, so that a
     fainter point value that touches the letter falls away from it; retry does that on its own
-    when the outline reaches the edge (for tiles, not for printed square labels)."""
+    when the outline reaches the edge (for tiles, not for printed square labels). label: the
+    square can show its own label, and the last sign of that is no value."""
     size = crop_bgr.shape[0]
     if lab is None:
         lab = to_lab(crop_bgr)
@@ -459,6 +462,9 @@ def extract_glyph(
                 value = True
                 value_pixels |= faint
     mx0, my0, mw, mh = stats[main, :4]
+    rows, near = np.flatnonzero(value_pixels.any(axis=1)), SAME_LINE * size
+    if label and value and rows[0] >= my0 - near and abs(rows[-1] - (my0 + mh - 1)) <= near:
+        letter, value, value_pixels = letter | value_pixels, False, np.zeros_like(value_pixels)
     lim = margin + 1
     touches = mx0 <= lim or my0 <= lim or mx0 + mw >= size - lim or my0 + mh >= size - lim
     if touches and thr_scale is None and retry:

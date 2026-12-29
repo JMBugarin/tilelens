@@ -3,9 +3,11 @@ import random
 import numpy as np
 import pytest
 
+from tilelens.capture.source import CallableSource
 from tilelens.rules.profile import demo_profile
+from tilelens.state.controller import LiveController
 from tilelens.synth.game import FakeGame
-from tilelens.synth.scenes import random_scene
+from tilelens.synth.scenes import demo_engine, random_scene
 from tilelens.synth.views import ViewSpec, random_view, render_view, with_appearance
 from tilelens.vision.autoread import ViewReader, add_screen, calibrate_auto
 from tilelens.vision.locate import BoardNotFound, locate_board
@@ -73,6 +75,45 @@ def test_light_letters_are_not_taken_for_blanks():
                     assert cell.blank == truth["blank"]
                     normal += not truth["blank"]
     assert normal >= 8
+
+
+class NoSearch:
+    def submit(self, *position) -> None: ...
+
+    def cancel(self) -> None: ...
+
+    def poll(self) -> list:
+        return []
+
+
+@pytest.mark.parametrize(
+    ("theme", "seed", "width"),
+    [("ember", 1, 463), ("ember", 12, 463), ("ember", 16, 555), ("ember", 34, 463)],
+)
+def test_the_label_of_a_square_is_no_letter_with_a_value(theme, seed, width):
+    """A "2L" or "3L" on an empty square: the L is not the value of a tile with a Z or an I."""
+    profile = with_appearance(demo_profile("demo_garden"), theme)
+    scene = random_scene(seed, theme=theme, cell=40, tentative=False, min_turn=8)
+    img, labels = render_view(scene, ViewSpec((width, round(1.1 * width))))
+    empty = [(r, c) for r in range(13) for c in range(13) if labels["board"][r][c] is None]
+    calibration = calibrate_auto(img, profile, rack_text(labels))
+    reading = ViewReader(calibration, profile).read(img)
+    assert not [(sq, cell) for sq in empty if (cell := reading.cells[sq[0]][sq[1]]).letter]
+    now, lexicon = [0.0], demo_engine("demo_garden")[1]
+    loop = LiveController(
+        CallableSource(lambda: img),
+        ViewReader(calibration, profile),
+        NoSearch(),
+        profile,
+        lexicon.version,
+        clock=lambda: now[0],
+        lexicon=lexicon,
+    )
+    for _ in range(12):
+        now[0] += 0.1
+        loop.tick()
+    board = loop.snapshot.board
+    assert not [sq for sq in empty if board.get(*sq) and not board.is_unknown(*sq)]
 
 
 def test_no_board_in_view(profile):
