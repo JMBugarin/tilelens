@@ -84,3 +84,45 @@ def test_a_cover_over_one_tile_takes_no_other_out_of_the_rack(view, slot, side):
     at = [tile.rect for tile in reader.read(img).rack]
     reading = reader.read(covered(img, at[slot], side, 0.18))
     assert len(reading.rack) >= 6 and len(reading.rack) + reading.rack_covered == 7
+
+
+@pytest.mark.parametrize(
+    "view,by,keep",
+    [
+        ((2.2, -605, -307), (0, -12), range(7)),
+        ((2.2, -957, -446), (8, 0), (2, 3)),
+        ((1.8, -653, -440), (0, -12), (6,)),
+    ],
+)
+def test_a_refill_is_seen_while_a_play_is_held(view, by, keep):
+    """The rack was empty, and the game moved by a few pixels before the new tiles came."""
+
+    def picture(keep, by=(0, 0)):
+        return np.roll(screen(keep, *view), by[::-1], (0, 1))
+
+    img, reader = picture(range(7)), new_reader()
+    reader.keep_rack(reader.read(img), img.shape[1::-1])
+    for keeps, moved in (((), (0, 0)), ((), by), (keep, by)):
+        reading = reader.read(picture(keeps, moved))
+    assert rack_of(reading) == letters(keep)
+
+
+@pytest.mark.parametrize(
+    "view", [(2.27, -640, -840), (2.28, -640, -852), (2.0, -600, -864), (2.0, -600, -852)]
+)
+def test_tiles_laid_beside_a_held_rack_are_on_the_board(view):
+    """They are level with the rack, but they lie before its first place."""
+    whole, reader = screen(range(7), *view), new_reader()
+    tiles = [
+        whole[y : y + h, x : x + w] for x, y, w, h in (t.rect for t in reader.read(whole).rack)
+    ]
+    img = screen((0, 1), *view)
+    reading = reader.read(img)
+    reader.keep_rack(reading, img.shape[1::-1])
+    grid, (first, top, _, tall) = reading.grid, reading.rack[0].rect
+    middles = [grid.cell_center(r, 0)[1] - 0.07 * grid.pitch_y for r in range(grid.rows)]
+    row = int(np.argmin([abs(y - top - tall / 2) for y in middles]))
+    free = [c for c in range(grid.cols) if grid.cell_center(row, c)[0] + 0.6 * grid.pitch_x < first]
+    for c, tile in zip(free[-3:], tiles[2:5], strict=True):
+        lay(img, grid, (row, c), tile, size=0.94)
+    assert rack_of(reader.read(img)) == "AN"

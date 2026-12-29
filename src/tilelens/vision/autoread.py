@@ -1092,6 +1092,9 @@ class ViewReader:
             self._rack_place = None
         elif reading.rack:
             self._rack_place = _place_of([t.rect for t in reading.rack], size, reading.grid)
+            row = self._rack_row
+            if row is not None and row.size == size and all(map(row.has, reading.rack)):
+                self._rack_place = row  # it also knows the places of tiles that are out of it
 
     def strays(self, img: np.ndarray, reading: Reading) -> list[tuple[int, int]]:
         """Squares with a tile that the player laid in this turn. The game's buttons have the same
@@ -1410,7 +1413,10 @@ class ViewReader:
             return find(view=None, band=band, known=place.side, no_tile=is_none)
 
         def settled(place: RackPlace) -> RackPlace:
-            return place.settled(search(place, near=True))  # a tile on a square must be exact
+            blobs = search(place, near=True)
+            if any(map(place.holds, blobs)):  # then a row on the board does not move the place
+                blobs = [b for b in blobs if place.holds(b) or _square_under(b, view) is None]
+            return place.settled(blobs)
 
         moved = kept if view is None else kept.beside(view.grid)
         far = moved.apart(kept)
@@ -1423,12 +1429,12 @@ class ViewReader:
             own = sum(_square_under(b, view) is None for b in held)
             found.append(((own, len(held)), blobs, place))
         (own, held), blobs, place = max(found, key=lambda one: one[0])
+        near = far < RACK_NEAR
         # what fills a square can be a played tile, and is one if the rack was empty before
-        if own or (held and not self._rack_empty):
+        if own or (held and (near or not self._rack_empty)):
             self._rack_place = place.settled(blobs)
+        if own or (held and not self._rack_empty) or near:
             return blobs
-        if far < RACK_NEAR:
-            return [b for b in blobs if not self._rack_empty or _square_under(b, view) is None]
 
         def is_none(b: Blob, img: np.ndarray) -> bool:
             return _in_column(b, view.grid) or (no_tile is not None and no_tile(b, img))
