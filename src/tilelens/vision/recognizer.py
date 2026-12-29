@@ -4,6 +4,7 @@ import base64
 import json
 import time
 from collections import Counter
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -53,6 +54,7 @@ NO_INK = 0.012  # less of a square than this is no letter
 EMPTY_MATCH = 0.85
 SCALE_TOLERANCE = 0.03
 SCALE_CHANGED = "board size changed since calibration; recalibrate"
+OTHER_COLOR = "tile color not seen during calibration"
 
 
 PRIOR_MIN = 0.85  # a stock-font shape must match this well to name a letter never seen
@@ -408,6 +410,7 @@ class CellRead:
     only_blank: bool = False  # uncertain only because it may be a blank: its letter is certain
     own_value: bool = False  # the number was read, and it is the letter's own value
     covered: bool = False  # not read, because something lies over a part of the tile here
+    under: bool = False  # not read, because something lies over a part of the square
     no_tile: bool = False  # the player said that what lies here is no tile
     answers: tuple[str, ...] = ()  # what to offer the player, the likeliest first
 
@@ -415,6 +418,15 @@ class CellRead:
         """The square clearly shows another letter, also if that tile may be a blank."""
         clear = self.only_blank or not self.uncertain
         return clear and self.letter is not None and self.letter != letter
+
+    @property
+    def only_color(self) -> bool:
+        """The letter is certain, but no played tile had this color."""
+        return self.reason == OTHER_COLOR
+
+    @property
+    def unclear_letter(self) -> bool:
+        return self.uncertain and not (self.only_blank or self.only_color)
 
 
 @dataclass
@@ -632,6 +644,17 @@ def is_clear(cell: CellRead) -> bool:
     return bool(cell.letter) and not cell.uncertain and not cell.blank
 
 
+def open_starts(cells: list[list[CellRead]], starts, own: Callable, tile: Callable) -> None:
+    """The first word covers a start square. While no other square has a tile, a start square in
+    its own color is empty, whatever sign the game draws on it."""
+    rows = enumerate(cells)
+    if any(tile(x) for r, row in rows for c, x in enumerate(row) if (r, c) not in starts):
+        return
+    for r, c in starts:
+        if not (cells[r][c].star or is_clear(cells[r][c])) and own(r, c):
+            cells[r][c] = CellRead()
+
+
 def least_across(cell: CellRead) -> float:
     return A_LITTLE if cell.uncertain and not cell.only_blank else ACROSS
 
@@ -646,6 +669,7 @@ class Recognizer:
             [premium_key(profile, r, c) for c in range(profile.width)]
             for r in range(profile.height)
         ]
+        self._starts = {tuple(square) for square in profile.start_squares}
         self._rebuild_templates()
 
     def _rebuild_templates(self) -> None:
@@ -877,14 +901,16 @@ class Recognizer:
                 played = d_tile < MATCH and not self._from_rack(v, tp)
                 cell.state = tp.state if played else UNKNOWN
                 if cell.state == UNKNOWN:
-                    cell.uncertain, cell.reason = True, "tile color not seen during calibration"
+                    cell.uncertain, cell.reason = True, OTHER_COLOR
                 letter, s1, s2, cands, same = self.match(glyph, "board")
                 cell.letter, cell.letter_score, cell.candidates = letter, s1, cands
-                if not self.accept("board", letter, s1, s2, same):
+                # the edge of a tile in the player's hand looks like an I at the side of a square
+                cut = cell.state == UNKNOWN and glyph.touches_edge
+                if cut or not self.accept("board", letter, s1, s2, same):
                     # a part of something over the board, or the square's own label at another size
                     empty = d_empty < MATCH and not (glyph.value_mark and d_tile < d_empty)
                     if empty and not rescaled and not letter_like(glyph.vec, s1):
-                        row.append(CellRead(state=UNSEEN))
+                        row.append(CellRead(state=UNSEEN, under=True))
                         continue
                     cell.uncertain, cell.reason = True, "letter is unclear"
                 blank, unsure, why = self._blank_decision(glyph, v[:3])
@@ -898,6 +924,11 @@ class Recognizer:
         self._uncover(cells, img, grid, feats)
         if self.cal.no_tiles:
             self._leave_out(cells, img, grid, feats, crops)
+
+        def own(r: int, c: int) -> bool:  # its color is not known: a word covered it before
+            return all(p.distance(feats[r, c]) >= MATCH for p in self.cal.tiles)
+
+        open_starts(cells, self._starts, own, lambda x: x.letter)
 
         rack = self._read_rack(img, grid)
         visible = matched >= 0.6 * rows * cols
@@ -935,7 +966,8 @@ class Recognizer:
                 continue
             on_it = same_surface(color, feats[r, c])
             if on_it or hides or (cell.uncertain and not cell.only_blank):
-                cells[r][c] = CellRead(state=UNSEEN, covered=bool(cell.letter) and not on_it)
+                tile = bool(cell.letter) and not on_it
+                cells[r][c] = CellRead(state=UNSEEN, covered=tile, under=True)
 
     def _look(self, r: int, c: int, img, grid: Grid, feats, crops) -> NoTile:
         v, ep = feats[r, c], self.cal.empty.get(self._keys[r][c])
@@ -1067,16 +1099,8 @@ class Recognizer:
         return out
 
     def _sanity(self, cells, rack) -> list[str]:
-        counts: Counter = Counter()
-        for row in cells:
-            for c in row:
-                if c.letter:
-                    counts[BLANK if c.blank else c.letter] += 1
-        for t in rack:
-            if t.blank:
-                counts[BLANK] += 1
-            elif t.letter:
-                counts[t.letter] += 1
+        tiles = [tile for row in (*cells, rack) for tile in row if not tile.uncertain]
+        counts = Counter(BLANK if t.blank else t.letter for t in tiles if t.blank or t.letter)
         out = []
         for letter, n in counts.items():
             limit = (

@@ -443,6 +443,7 @@ def _survey(lab_ii, violet_ii, shape_px, palette_lab, plain, ox, oy, pitch, shap
 
 
 SPARSE = 2  # fewer squares than this in a line are strays
+MIN_SHOWN = 3  # tiles of another game can be on fewer squares of known ones by chance
 
 
 def _dense_run(counts: np.ndarray) -> tuple[int, int]:
@@ -545,6 +546,15 @@ def _home(grid: Grid | None, x0, y0, pitch, shape) -> tuple[int, int] | None:
     r, c = _last_place(grid, x0, y0, pitch, shape)
     near = max(abs(r - round(r)), abs(c - round(c))) < 0.15
     return (round(r), round(c)) if near else None
+
+
+def _periods_off(ends, profile: Profile, axis: int) -> int:
+    """How far to move a place where the layout does not lie between these ends. A board only
+    grows, so its edges are never inside its layout."""
+    first, last = profile.expand, profile.expand + profile.core[axis] - 1
+    short, over = last - ends[axis + 2], ends[axis] - first
+    period = profile.period[axis]
+    return -(-short // period) if short > 0 else min(0, -over // period)
 
 
 def _measure(lab, scale, grid, canvas, profile, palette_lab, keys, lab_ii=None):
@@ -789,9 +799,27 @@ def locate_board(
         profile.width,
         match_rate,
     )
+
     # the board's extent: measured on the squares themselves, so a board that has grown, or
     # that is hidden in part, is judged by what is there rather than by the layout alone
-    extent, span = _measure(lab, s, grid, canvas, profile, palette_lab, keys, lab_ii)
+    def measure(grid):
+        return _measure(lab, s, grid, canvas, profile, palette_lab, keys, lab_ii)
+
+    (extent, span), stayed = measure(grid), (r0, c0) == home
+    known = hint.tiles if hint is not None else ()
+    shown = sum((r0 + i, c0 + j) in known for i, j in np.argwhere(drawn))
+    for axis in (0, 1) if profile.expand else ():
+        by = _periods_off(span, profile, axis) * profile.period[axis]
+        if not by or _periods_off([end + by for end in span], profile, axis):
+            continue
+        # A whole layout is in view, but this place cuts it. So the board did not grow that far,
+        # unless its tiles are here, and even then its edges cannot be inside the layout.
+        y, x = (0, by) if axis else (by, 0)
+        other = replace(grid, x0=grid.x0 - x * grid.pitch_x, y0=grid.y0 - y * grid.pitch_y)
+        there = measure(other)
+        edges = [end - by for end in there[0]]
+        if not (stayed or shown >= MIN_SHOWN) or _periods_off(edges, profile, axis):
+            grid, (extent, span), stayed = other, there, False
     hidden = np.zeros((profile.height, profile.width), bool)
-    base = BoardView(grid, hidden, match_rate, margin, used, stayed=(r0, c0) == home)
+    base = BoardView(grid, hidden, match_rate, margin, used, stayed=stayed)
     return with_extent(base, (extent, span, canvas), profile)
