@@ -84,28 +84,43 @@ the ghost tiles and the tag and leaves the guides to the setting above.
 
 > Discord forbids automation of a normal account and can ban it for this. To keep the mouse to
 > yourself, turn off **Place the play that you click** in the settings. A click then only holds
-> the play.
+> the play. Placing was tested only in our test game, not in a real one.
 
-A click on a card holds the play and moves its new tiles from your rack to their squares, blanks
-last. Then TileLens stops. It never presses the game's play button, and it confirms nothing except
-the letter of a blank. Shortcuts and arrows only show and hold a play; they never move a tile.
+A click on a card holds the play and moves its new tiles from your rack to their squares, the
+lowest first and blanks last. Then TileLens stops. You submit the turn: TileLens never presses the
+game's play button, and it confirms nothing except the letter of a blank. Shortcuts and arrows only
+show and hold a play. They never move a tile, and they change nothing while tiles move.
+
+The first tile moves 0.25 seconds after the click. Until then the panel takes a second click, so a
+double-click does not reach the game. A click on another card in that time chooses that play.
 
 **Before the first tile** the newest frame must show the position that the play was found for.
 Each square and each rack tile must be in view, and the game must be the window at each of these
-places, with no panel of TileLens over it. The game must also be the app in front.
+places, with no panel of TileLens over it. The game must also be the app in front. If a tile of
+your rack lies on a square outside the play, no tile moves and the panel asks you to take it back.
+
+**Each tile** trails behind the pointer in Letter League, and it drops on the square under its own
+middle. So TileLens holds the button for at least 0.15 seconds, until a look at the game shows the
+tile on its square, and for at most 0.8 seconds.
 
 **After each tile** TileLens looks at the game again and plans the rest from what it sees. So a
-rack that closes its gaps, two equal letters or a tile that you laid yourself need no special
-care. The tile must show on its square within 2 seconds.
+rack that closes its gaps, two equal letters or a tile of the play that you laid yourself need no
+special care. The game's outlines, puffs, speech bubble and growing play button can hide a square
+of the play: that square counts as not laid yet, and the work goes on. A tile that the game puts
+back in the rack gets one more try.
 
-**If something is not as expected,** TileLens releases the button, puts the pointer back where it
-was, and the panel says why. It does not try again by itself. Click the card again to go on with
-the tiles that are left.
+**If something is not as expected,** TileLens stops, puts the pointer back where it was, and the
+panel says why. A reason that lasts less than half a second is an effect of the game and stops
+nothing. Click the card again to go on with the tiles that are left.
 
 **You stop it** when you move the mouse, press Escape or press a mouse button, and when the board
-moves.
+moves. A tile in the air goes back to its place in the rack first, which takes about 0.7 seconds.
 
-**A blank** needs its letter. By default TileLens presses the key of the letter. A profile can name
+**A click on a held play** places it or goes on. It lets go of the play if every tile lies on the
+board, if you must choose the letter of a blank, or if placing is off or not possible.
+
+**A blank** needs its letter. TileLens gives it only after a look shows the blank on its square. By
+default it presses the key of the letter. A profile can name
 the game's list of letters instead, or leave the choice to you: see
 [`placing`](profile-format.md). If the letter does not show on the tile, the panel asks you to
 choose it in the game.
@@ -115,7 +130,13 @@ TileLens. Without it a click only holds the play. The panel says so once and has
 opens the correct page of the system settings. On other systems TileLens does not place tiles.
 
 The plan is a pure function in `src/tilelens/placing/plan.py`; `placer.py` carries it out and
-`macos.py` sends the events.
+`macos.py` sends the events. `ViewReader.laid()` sees the tiles of an open turn, which look like
+rack tiles. The tests use `src/tilelens/synth/lively.py`, a test game that trails, raises and covers
+tiles as a recording of a real game shows.
+
+A tile takes a median 0.9 seconds and at worst 2.2 seconds, the letter of a blank included. A play
+of five tiles takes a median 5.5 seconds from the click, and at worst 6.1. This is from 300 plays in
+that test game (December 29, 2026), on a simulated clock with 40 ms for each look at the game.
 
 ## Settings window
 

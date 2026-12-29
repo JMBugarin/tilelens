@@ -48,7 +48,8 @@ On an Apple M5 Pro with macOS 26.6 and Python 3.13.16:
 
 ## The first game with placing
 
-Discord forbids automation of a normal account and can ban it for this. Use a private game.
+Discord forbids automation of a normal account and can ban it for this. Use a private game. So far
+placing was tested only in our test game. You submit each turn yourself.
 
 Try it without Discord first: `uv run tilelens demo`, then click a card. The tiles must move from
 the rack to the board of the fake game.
@@ -59,19 +60,25 @@ Then, in the real game, on your turn:
    away: the play that was on show comes back.
 2. **A play without a blank.** Click its card and take your hand off the mouse. Each tile must
    land on its ghost tile, the pointer must go back, and the game must not submit the play.
+   Outlines, flying pieces and the larger PLAY button must not stop it. Measure a play of five
+   tiles: about six seconds is normal.
    - If no tile leaves the rack, set `tiles = "click"` under `[placing]` in the profile and try
      again.
    - If the panel says that a tile did not land although it did, note the text.
 3. **Your turn to submit.** Press the game's play button. The panel must resume by itself when your
    rack refills.
-4. **Stop.** Click a card and move the mouse while tiles move. It must stop at once, and no tile
-   may stick to the pointer. Do the same with Escape and with a mouse button. Click the card again:
-   the other tiles must follow.
-5. **A play with a blank.** Look at how the game asks for the letter. TileLens presses the key of
+4. **Stop.** Click a card and move the mouse while a tile is in the air. The tile must go back to
+   the rack, and no tile may stick to the pointer. Do the same with Escape and with a mouse button.
+   Click the card again: the other tiles must follow.
+5. **Double-click** a card. The tiles must move as after one click, and the game must not react to
+   the second one.
+6. **A tile of your own.** Lay one tile beside the play by hand, then click a card. No tile may
+   move, and the panel must ask you to take yours back.
+7. **A play with a blank.** Look at how the game asks for the letter. TileLens presses the key of
    the letter. If the game does not take it, choose the letter yourself, and set `blank = "ask"` or
    the [list of letters](profile-format.md#a-list-of-letters-for-blanks) in the profile.
-6. **Two equal letters** in one play, and a zoomed board. Each tile must land on its square.
-7. **Off.** Turn off **Place the play that you click** in the settings. A click must only hold.
+8. **Two equal letters** in one play, and a zoomed board. Each tile must land on its square.
+9. **Off.** Turn off **Place the play that you click** in the settings. A click must only hold.
 
 ## Please verify by hand
 
