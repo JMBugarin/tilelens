@@ -100,6 +100,7 @@ dropped or corrected that letter.
 Each square and each rack tile must be in view, and the game must be the window at each of these
 places, with no panel of TileLens over it. The game must also be the app in front. If a tile of
 your rack lies on a square outside the play, no tile moves and the panel asks you to take it back.
+This check does not work if played tiles look like rack tiles and TileLens cannot read them.
 
 **Each tile** trails behind the pointer in Letter League, and it drops on the square under its own
 middle. So TileLens holds the button for at least 0.15 seconds, until a look at the game shows the
@@ -118,8 +119,9 @@ nothing. Click the card again to go on with the tiles that are left.
 **You stop it** when you move the mouse, press Escape or press a mouse button, and when the board
 moves. A tile in the air goes back to its place in the rack first, which takes about 0.7 seconds.
 If the rack moved too, the other rack tiles or the board tell where that place is now. The last
-tile has no others beside it. If its old place can lie over the board now, TileLens lets it go
-beside the board, and from there it goes back to the rack too.
+tile has no others beside it. Squares that are newly hidden around its old place show that the
+rack is still there. If nothing shows it, and the old place can lie over the board now, TileLens
+lets the tile go beside the board, and from there it goes back to the rack too.
 TileLens then looks for the rack where it was, because you can pan and zoom the board alone, and
 beside the board, because the whole window can move. So the next click goes on.
 

@@ -528,8 +528,8 @@ def test_a_tile_in_the_air_goes_back_to_a_rack_that_moved(moves, rack, known, no
     why = table.run(*SEATS[: len(rack)])
     assert why == ("Stopped" if now else "The board moved")
     assert "".join(filter(None, game.rack)) == rack and not game.tentative
-    # nothing tells for sure that the rack of the last tile stayed, so it goes beside the board
-    assert let_go == [moves != "board" or len(rack) > 1], "in the rack, or beside it"
+    # without the window, nothing tells that the rack of the last tile stayed: beside the board then
+    assert let_go == [moves != "board" or len(rack) > 1 or known], "in the rack, or beside it"
 
 
 @pytest.mark.parametrize("now", [False, True])
@@ -586,7 +586,8 @@ def test_the_last_tile_goes_back_when_the_game_moves_in_its_window(now, hides):
         view = truth(table.game)
         if hides == "the tile" and table.hand.down:  # it hides the square under it
             near = min(view.squares, key=lambda sq: math.dist(view.squares[sq], table.hand.at))
-            del view.squares[near]
+            if math.dist(view.squares[near], table.hand.at) < was.pitch:
+                del view.squares[near]
         if hides == "a bubble":  # of the game, over the lower left corner, before and after
             for square in itertools.product(range(was.rows - 2, was.rows), range(5)):
                 del view.squares[square]
@@ -614,6 +615,48 @@ def test_the_last_tile_goes_back_when_the_game_moves_in_its_window(now, hides):
     table.each_step = move
     assert table.run(*SEATS[:1]) == ("Stopped" if now else "The board moved")
     assert let_go == [(x + w / 2, y + down + h / 2)] and not game.tentative
+
+
+@pytest.mark.parametrize("now", [False, True])
+@pytest.mark.parametrize("ends", [False, True], ids=["", "the picture ends below"])
+@pytest.mark.parametrize(
+    "right,down,zoom",
+    [(0, 1, 1), (0, 2, 1), (0, -1, 1), (1, 0, 1), (-2, 0, 1), (0, 0, 1.3), (0, 0, 0.7)],
+)
+def test_the_last_tile_goes_back_to_a_rack_that_stayed(right, down, zoom, ends, now):
+    """The player moves the board, or changes its size, under a rack that floats over it."""
+    table = Table(rack=["S", *[None] * 6])
+    over, game = drags(table), table.game
+    was, let_go, put = game.geometry, [], game._put_down
+    was.rack_slots[:] = [(x, y - round(3 * was.pitch), w, h) for x, y, w, h in was.rack_slots]
+    x, y, w, h = was.rack_slots[0]
+
+    def see():
+        view, pitch = truth(game), game.geometry.pitch
+        for square, at in [*view.squares.items()] if ends else ():
+            if at[1] + pitch / 2 > y + 1.3 * h:
+                del view.squares[square]
+        return view
+
+    def move():
+        if over() and game.geometry is was:
+            now_at = was.scaled(zoom)
+            (a, b), pitch = was.origin, was.pitch
+            now_at.origin = (
+                a + 6.5 * pitch * (1 - zoom) + right * pitch,
+                b + 5 * pitch * (1 - zoom) + down * pitch,
+            )
+            now_at.rack_slots[:] = was.rack_slots
+            game.geometry = now_at
+            if now:
+                table.placer.look(table.see())
+                table.placer.stop("Stopped", now=True)
+
+    game._put_down = lambda x, y: (let_go.append((x, y)), put(3, 3))
+    table.see, table.each_step = see, move
+    table.hand.frame = (0, 0, 2000, 2000)
+    assert table.run((2, 4, "S")) == ("Stopped" if now else "The board moved")
+    assert let_go == [(x + w / 2, y + h / 2)]
 
 
 def test_the_hand_goes_back_to_the_rack_although_the_player_goes_on_moving():

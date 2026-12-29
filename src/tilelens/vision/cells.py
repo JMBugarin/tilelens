@@ -16,9 +16,11 @@ OTHER_INK = 20.0  # how far a label's color lies from any mix of the tile and it
 SAME_SURFACE = 10.0
 FLAT = 4  # a surface of one color has channels that differ by at most this much
 ACROSS = 0.15  # of a side of a square; a tile that nothing covers has less than 0.06
+SAME_LINE = 0.05  # of a square; the feet of a "2L" are nearer than this, a value stands off
 A_LITTLE = 0.08  # enough to explain why a letter is unclear
 TOUCHING = 0.7  # of the side between two tiles that touch
 WHOLE = 0.95  # of its box; a corner that something hides takes more than the round corners do
+EVEN = 0.03  # of a quarter of its box
 SOLID = 0.82  # a tile fills this much of its box, a small one too; a circle less than 0.8
 
 
@@ -135,14 +137,16 @@ def reach_of(size: int) -> int:
     return round(0.3 * size)
 
 
-def is_whole(img: np.ndarray, rect: tuple[int, int, int, int]) -> bool:
-    """A tile lies on this square, and nothing hides a part of it: its color ends on all sides, and
-    no corner is missing. The square can be found a little beside the tile."""
+def _shapes(img: np.ndarray, rect: tuple[int, int, int, int]):
+    """The shape of one color on this square, for some limits of that color, if it ends on all
+    sides: its color, its pixels, its width and height in squares, and how far it lies beside the
+    square."""
     x, y, w, h = rect
     mx, my, a, b = reach_of(w), reach_of(h), w // 5, h // 5
     lab = to_lab(crop(img, (x - mx, y - my, w + 2 * mx, h + 2 * my)))
     inner = slice(my + b, my + h - b), slice(mx + a, mx + w - a)
-    dist = lab_distance(lab, median_over(lab[inner].reshape(-1, 3)))
+    color = median_over(lab[inner].reshape(-1, 3))
+    dist = lab_distance(lab, color)
     H, W = dist.shape
     for limit in (8.0, 5.0, 3.0):  # the border of the board can have nearly the tile's color
         near = (dist < limit).astype(np.uint8)
@@ -152,15 +156,26 @@ def is_whole(img: np.ndarray, rect: tuple[int, int, int, int]) -> bool:
         if not (left and top and left + width < W and top + height < H):
             continue
         beside = abs(left + width / 2 - W / 2) / w, abs(top + height / 2 - H / 2) / h
-        if (
-            min(width / w, height / h) >= 0.8
-            and abs(width - height) <= max(1, 0.05 * w)
-            and max(beside) < 0.22
-        ):
-            box = labels[top : top + height, left : left + width] == inside.argmax()
-            if fill_of(box.astype(np.uint8)) >= WHOLE:
-                return True
-    return False
+        box = labels[top : top + height, left : left + width] == inside.argmax()
+        yield color, box.astype(np.uint8), (width / w, height / h), max(beside)
+
+
+def is_whole(img: np.ndarray, rect: tuple[int, int, int, int]) -> bool:
+    """A tile lies on this square, and nothing hides a part of it: its color ends on all sides, and
+    no corner is missing. The square can be found a little beside the tile."""
+    return any(
+        min(sides) >= 0.8
+        and abs(box.shape[1] - box.shape[0]) <= max(1, 0.05 * rect[2])
+        and beside < 0.22
+        and fill_of(box) >= WHOLE
+        for _, box, sides, beside in _shapes(img, rect)
+    )
+
+
+def shape_on(img: np.ndarray, rect: tuple[int, int, int, int]):
+    """The color, the width and height in squares, and the shape of what lies on this square. None
+    if it goes on far beyond it."""
+    return next(((color, sides, box) for color, box, sides, _ in _shapes(img, rect)), None)
 
 
 def _outlines(img: np.ndarray, rect, m: int, color: np.ndarray) -> bool:
@@ -208,6 +223,15 @@ def fill_of(mask: np.ndarray) -> float:
     h, w = mask.shape
     area = max((cv2.contourArea(c) for c in outline), default=0.0)
     return area / max(1, (w - 1) * (h - 1))
+
+
+def is_even(mask: np.ndarray) -> bool:
+    """The four corners are equal, so nothing hides one of them, also if they are very round."""
+    outline, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    full = cv2.drawContours(np.zeros_like(mask), outline, -1, 1, cv2.FILLED)
+    h, w = (n // 2 for n in mask.shape)
+    corners = full[:h, :w], full[:h, -w:], full[-h:, :w], full[-h:, -w:]
+    return float(np.ptp([corner.mean() for corner in corners])) < EVEN
 
 
 def median_over(a: np.ndarray, axis: int = 0) -> np.ndarray:
@@ -342,12 +366,14 @@ def extract_glyph(
     thr_scale: float | None = None,
     retry: bool = False,
     lab: np.ndarray | None = None,
+    label: bool = False,
 ) -> Glyph | None:
     """Separate the letter from the tile background, dropping a corner point-value mark.
 
     thr_scale (a fraction of the darkest pixel's distance) raises the threshold, so that a
     fainter point value that touches the letter falls away from it; retry does that on its own
-    when the outline reaches the edge (for tiles, not for printed square labels)."""
+    when the outline reaches the edge (for tiles, not for printed square labels). label: the
+    square can show its own label, and the last sign of that is no value."""
     size = crop_bgr.shape[0]
     if lab is None:
         lab = to_lab(crop_bgr)
@@ -459,6 +485,9 @@ def extract_glyph(
                 value = True
                 value_pixels |= faint
     mx0, my0, mw, mh = stats[main, :4]
+    rows, near = np.flatnonzero(value_pixels.any(axis=1)), SAME_LINE * size
+    if label and value and rows[0] >= my0 - near and abs(rows[-1] - (my0 + mh - 1)) <= near:
+        letter, value, value_pixels = letter | value_pixels, False, np.zeros_like(value_pixels)
     lim = margin + 1
     touches = mx0 <= lim or my0 <= lim or mx0 + mw >= size - lim or my0 + mh >= size - lim
     if touches and thr_scale is None and retry:

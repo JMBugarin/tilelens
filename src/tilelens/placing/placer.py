@@ -69,6 +69,7 @@ class Placer:
         self._down = False
         self._home = self.hand.position()
         self._trail = deque([self._home], maxlen=3)
+        self._hands = deque([self._home] * 2, maxlen=2)  # at the last two looks
         self._shaken = 0.0
         self.hand.watch()
         self._work = self._place_all()
@@ -77,6 +78,8 @@ class Placer:
         """The newest look at the game, or None if the board is not in view."""
         self._before, self._view = self._view, view
         self._looks += 1
+        if self.running:
+            self._hands.append(self._trail[-1])
 
     def step(self) -> float:
         """Do the next bit. Returns the seconds until the following one."""
@@ -148,6 +151,11 @@ class Placer:
             old = [*then.squares.values(), self._from]
             *moved, beside = [(a + (x - c) * f, b + (y - d) * f) for x, y in old]
             squares += moved  # the tile in the hand can hide the square under it
+            moved_to = zip(then.squares, moved, strict=True)
+            gone = [at for square, at in moved_to if square not in now.squares]
+            # a rack that stayed lies over other squares now, and hides more than the tile does
+            near = [at for at in gone if _near(at, stays, 2 * now.pitch)]
+            self._stayed |= any(not self._under_hand(at, 1.1 * now.pitch) for at in near)
         places = []
         for new, old in itertools.product(now.rack, then.rack):
             if new.letter == old.letter:
@@ -165,7 +173,7 @@ class Placer:
             return max(places, key=votes)
 
         def on_board(at: Point) -> bool:
-            return any(max(abs(at[0] - a), abs(at[1] - b)) <= now.pitch / 2 for a, b in squares)
+            return any(_near(at, square, now.pitch / 2) for square in squares)
 
         def over_board(at: Point) -> bool:
             """Something can hide the square here, for example a rack that floats over it."""
@@ -174,12 +182,17 @@ class Placer:
             row, col = row + (at[1] - y) / now.pitch, col + (at[0] - x) / now.pitch
             return -0.8 < row < self.board.height - 0.2 and -0.8 < col < self.board.width - 0.2
 
-        if on_board(beside) or not now.squares:
+        if on_board(beside) or not now.squares or (sure and self._stayed):
             return stays
         if sure and not on_board(stays) and (over_board(beside) or not over_board(stays)):
             return stays
         # a tile that is let go beside the board goes back to the rack, wherever that is
         return beside if not sure or self.hand.window_at(beside) == self._window else stays
+
+    def _under_hand(self, at: Point, reach: float) -> bool:
+        """The tile in the hand can hide this point in the last look, also if it trails behind."""
+        ways = zip(at, *self._hands, strict=True)
+        return all(min(a, b) - reach <= to <= max(a, b) + reach for to, a, b in ways)
 
     # what can end it
 
@@ -380,7 +393,7 @@ class Placer:
 
     def _press(self, at: Point) -> Iterator[float]:
         yield REST
-        self._down, self._from = True, at
+        self._down, self._from, self._stayed = True, at, False
         self._frame = self.hand.frame_of(self._window)
         self._put(self.hand.press, at)
 
@@ -397,6 +410,10 @@ class Placer:
     def _put(self, act: Callable[[Point], None], at: Point) -> None:
         self._trail.append(at)
         act(at)
+
+
+def _near(a: Point, b: Point, reach: float) -> bool:
+    return max(abs(a[0] - b[0]), abs(a[1] - b[1])) <= reach
 
 
 def _apart(a: View, b: View) -> bool:
