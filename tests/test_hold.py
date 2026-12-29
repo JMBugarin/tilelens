@@ -555,6 +555,20 @@ def test_a_hold_that_starts_on_another_view_ends():
     assert ctrl.hold is None
 
 
+def test_an_unclear_tile_beside_a_placed_one_is_no_label():
+    """The player placed an S and an unclear tile. The unclear one after C A T is an opponent's."""
+    rec, ctrl, tick = make("CATSO")
+    rec.current = with_labels("CATSO", 0)
+    tick(12)
+    assert ctrl.hold_move(0)
+    rec.current = with_labels("CAT", 0)
+    rec.current.cells[6][8] = X_OR_K
+    rec.current.cells[7][5] = CellRead("S", state=TENTATIVE, letter_score=0.99)
+    rec.current.cells[8][5] = replace(X_OR_K, state=TENTATIVE)
+    tick(70)
+    assert ctrl.hold is None
+
+
 @pytest.mark.parametrize("seen, stays", [(("O", "Q"), True), (("X", "K"), False)])
 def test_an_unclear_rack_tile_ends_a_hold_only_if_it_is_another_letter(seen, stays):
     rec, ctrl, tick = make("CATSO")

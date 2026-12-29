@@ -607,7 +607,8 @@ class LiveController:
         square, but one can be in the hand and make up to 2 x 2 squares unclear. An unclear shape
         with no tile beside it is a label."""
         unclear = {(r, c) for r, c in new if reading.cells[r][c].uncertain}
-        labels = {square for square in unclear if not self._touches_tile(reading, *square)}
+        states = COMMITTED, RECENT, TENTATIVE
+        labels = {square for square in unclear if not self._touches_tile(reading, *square, states)}
         unclear -= labels
         corners = {(r - i, c - j) for r, c in unclear for i in (0, 1) for j in (0, 1)}
         blocks = [{(r, c), (r, c + 1), (r + 1, c), (r + 1, c + 1)} for r, c in corners]
@@ -780,14 +781,14 @@ class LiveController:
         return reading.rack_counter(clear=True)
 
     @staticmethod
-    def _touches_tile(reading: Reading, r: int, c: int) -> bool:
+    def _touches_tile(reading: Reading, r: int, c: int, states=(COMMITTED, RECENT)) -> bool:
         """A new tile always joins the others, so an unclear square with no tile beside it is
         part of the game's interface, not a tile worth asking about."""
         for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             rr, cc = r + dr, c + dc
             if 0 <= rr < len(reading.cells) and 0 <= cc < len(reading.cells[0]):
                 near = reading.cells[rr][cc]
-                if near.letter and near.state in (COMMITTED, RECENT):
+                if near.letter and near.state in states:
                     return True
         return False
 
