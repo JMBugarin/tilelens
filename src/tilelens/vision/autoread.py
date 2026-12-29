@@ -6,6 +6,7 @@ treats them as walls, so suggestions never depend on squares that cannot be seen
 
 from __future__ import annotations
 
+import math
 import time
 from collections.abc import Sequence
 from dataclasses import dataclass, replace
@@ -119,6 +120,7 @@ EMPTY_COLOR = 12.0  # white letters are nearer to a pale square than to the tile
 SAME_PIXEL = 8  # two pictures of a square are the same if no channel differs by more
 RACK_LEVEL = 0.35  # of a tile: how far a tile in the rack lies from its row
 RACK_EXACT = 0.12  # and from its place
+RACK_OFF = 0.3  # and the whole row from the place that the board tells
 RACK_NEAR = 0.2  # the rack has no new place in a game that seems to have moved by less
 SAME_PLACE = 0.05
 DEFAULT_RACK_ZONE = (0.0, 1.0, 0.35, 1.0)  # whole width: the game window can sit anywhere
@@ -661,8 +663,15 @@ class RackPlace:
         return max(map(abs, self.off(b))) < RACK_EXACT * self.side
 
     def settled(self, blobs: list[Blob]) -> RackPlace:
-        """The place as these tiles show it: a grid is less exact far from the board."""
-        dx, dy = np.median([self.off(b) for b in blobs if self.holds(b)] or [(0, 0)], axis=0)
+        """The place as these tiles show it: a grid is less exact far from the board. Three tiles
+        that are off by the same way show it too. Tiles on the board have another step."""
+        offs = [self.off(b) for b in blobs]
+        near = [at for at in offs if max(map(abs, at)) < RACK_OFF * self.side]
+        some = ([x for x in near if math.dist(at, x) < SAME_PLACE * self.side] for at in near)
+        same = max(some, key=len, default=[])
+        if len(same) < RACK_ROW or abs(self.step - self.grid.pitch_x) < 0.03 * self.step:
+            same = [at for at, b in zip(offs, blobs, strict=True) if self.holds(b)] or [(0, 0)]
+        dx, dy = np.median(same, axis=0)
         return replace(self, xs=tuple(x + dx for x in self.xs), y=self.y + dy)
 
 
@@ -1324,35 +1333,39 @@ class ViewReader:
         window with both, and the tiles tell which it was. With none in sight both stay possible."""
         kept = self._rack_place
 
-        def search(place: RackPlace) -> list[Blob]:
+        def search(place: RackPlace, near=False) -> list[Blob]:
             band = place.band(self.profile.rack_size)
 
             def is_none(b: Blob, img: np.ndarray) -> bool:
                 cut = b.rect[0] <= band[0] or b.rect[0] + b.rect[2] >= band[2]
                 if cut or abs(place.off(b)[1]) > RACK_LEVEL * place.side:
                     return True
-                if _square_under(b, view) and not place.holds(b):
+                if not near and _square_under(b, view) and not place.holds(b):
                     return True
                 return no_tile is not None and no_tile(b, img)
 
             return find(view=None, band=band, known=place.side, no_tile=is_none)
 
+        def settled(place: RackPlace) -> RackPlace:
+            return place.settled(search(place, near=True))  # a tile on a square must be exact
+
         moved = kept if view is None else kept.beside(view.grid)
         far = moved.apart(kept)
         if far < SAME_PLACE:
-            return search(kept)
+            return search(settled(kept))
         found = []
         for place in (replace(kept, grid=view.grid), moved):
-            blobs = search(place)
+            blobs = search(place := settled(place))
             held = [b for b in blobs if place.holds(b) and _fits(b, place.side)]
             own = sum(_square_under(b, view) is None for b in held)
             found.append(((own, len(held)), blobs, place))
         (own, held), blobs, place = max(found, key=lambda one: one[0])
         # what fills a square can be a played tile, and is one if the rack was empty before
-        if sure := own or (held and not self._rack_empty):
+        if own or (held and not self._rack_empty):
             self._rack_place = place.settled(blobs)
-        if sure or far < RACK_NEAR:
             return blobs
+        if far < RACK_NEAR:
+            return [b for b in blobs if not self._rack_empty or _square_under(b, view) is None]
 
         def is_none(b: Blob, img: np.ndarray) -> bool:
             return _in_column(b, view.grid) or (no_tile is not None and no_tile(b, img))
@@ -1367,7 +1380,8 @@ class ViewReader:
         if place is None or abs(place.step - view.grid.pitch_x) < 0.03 * place.step:
             place = full(blobs := find(view=None, known=moved.side, no_tile=is_none))
         self._rack_place = place or kept
-        return blobs
+        # one or two shapes show no new place of a rack that was empty
+        return [] if self._rack_empty and len(blobs) < RACK_ROW else blobs
 
     def _read_rack(self, img: np.ndarray, view: BoardView | None = None) -> list[RackRead]:
         radius = max(18.0, self.cal.rack_proto.radius * 3)

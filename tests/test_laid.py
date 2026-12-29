@@ -298,6 +298,13 @@ def test_the_rack_over_the_board_is_whole_after_the_window_moved_a_little(by):
         assert rack(zoom=1.25, center=(0.5, 0.45), at=at) == "AEIRTSN"
 
 
+def test_the_rack_over_the_board_is_whole_after_small_moves_in_a_row():
+    """The board is found with an error of some pixels, which can hide that the window moved."""
+    _, rack = kept_on_a_desk()
+    for x in range(158, 240, 8):
+        assert rack(zoom=1.25, center=(0.5, 0.45), at=(x, 260)) == "AEIRTSN", x
+
+
 def test_a_new_rack_is_whole_after_the_window_and_the_board_moved():
     """Each moved by its own way while no tile was in the rack."""
     scene, rack = kept_on_a_desk()
