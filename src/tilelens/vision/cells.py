@@ -20,6 +20,7 @@ SAME_LINE = 0.05  # of a square; the feet of a "2L" are nearer than this, a valu
 A_LITTLE = 0.08  # enough to explain why a letter is unclear
 TOUCHING = 0.7  # of the side between two tiles that touch
 WHOLE = 0.95  # of its box; a corner that something hides takes more than the round corners do
+EVEN = 0.03  # of a quarter of its box
 SOLID = 0.82  # a tile fills this much of its box, a small one too; a circle less than 0.8
 
 
@@ -222,6 +223,15 @@ def fill_of(mask: np.ndarray) -> float:
     h, w = mask.shape
     area = max((cv2.contourArea(c) for c in outline), default=0.0)
     return area / max(1, (w - 1) * (h - 1))
+
+
+def is_even(mask: np.ndarray) -> bool:
+    """The four corners are equal, so nothing hides one of them, also if they are very round."""
+    outline, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    full = cv2.drawContours(np.zeros_like(mask), outline, -1, 1, cv2.FILLED)
+    h, w = (n // 2 for n in mask.shape)
+    corners = full[:h, :w], full[:h, -w:], full[-h:, :w], full[-h:, -w:]
+    return float(np.ptp([corner.mean() for corner in corners])) < EVEN
 
 
 def median_over(a: np.ndarray, axis: int = 0) -> np.ndarray:

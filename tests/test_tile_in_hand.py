@@ -182,3 +182,14 @@ def test_a_sign_over_a_played_tile_does_not_make_it_a_laid_one(calibration, them
     cv2.circle(img, (x + w - w // 5, y + w // 5), w // 5, (220, 60, 120), -1, cv2.LINE_AA)
     cell = h.ctrl.recognizer.read(img).cells[tile.row][tile.col]
     assert cell.under and not cell.own_look
+
+
+@pytest.mark.parametrize("theme", ["meadow", "apricot", "ember"])
+def test_a_laid_tile_looks_like_one_of_the_rack_also_with_very_round_corners(calibration, theme):
+    h, _ = _found(calibration, seed=5, theme=theme, cell=44)
+    h.game.tentative[7, 6] = "E", False
+    img, reader = h.game.frame(), h.ctrl.recognizer
+    grid = reader.read(img).grid
+    cells = [[CellRead(state=UNSEEN, under=True) for _ in range(13)] for _ in range(13)]
+    reader._mark_own(cells, img, grid)
+    assert cells[7][6].own_look

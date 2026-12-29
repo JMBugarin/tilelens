@@ -27,6 +27,7 @@ from tilelens.vision.cells import (
     extract_glyph,
     fill_of,
     find_tile_blobs,
+    is_even,
     is_whole,
     lab_distance,
     lies_across,
@@ -965,8 +966,9 @@ class ViewReader:
                     color, sides, box = shape
                     off = float(np.linalg.norm(color - self.rack_lab[:3]))
                     near = off < min(OWN_COLOR, float(np.linalg.norm(color - empty)))
-                    whole = max(sides) < ONE_TILE and fill_of(box) >= WHOLE
-                    cell.own_look = near and (whole or self._in_hand(img, rect, empty))
+                    whole = fill_of(box) >= WHOLE or is_even(box)
+                    laid = whole and max(sides) < ONE_TILE
+                    cell.own_look = near and (laid or self._in_hand(img, rect, empty))
 
     def _remember_tiles(self, reading: Reading) -> None:
         """Where tiles were last seen, so a later view of a repeating board lines up with them."""
