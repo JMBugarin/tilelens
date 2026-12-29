@@ -245,9 +245,10 @@ it can fit at several places. A new game does not move the board, and a play tha
 does not move it either. So the loop keeps the last place, and it can place a near view without
 known tiles. After a view was placed wrongly, the known tiles turn up some periods off. The loop
 then moves the tiles, answers and numbers that it knows to the right squares. If only the tiles
-out of view turn up that far off, it starts without them. The tiles of the old game can put an
-empty new board in the wrong place. The [star on the start square](vision.md) shows this. The next
-look then finds the board without the old tiles and the old place.
+out of view turn up that far off, it starts without them. The tiles of the old game can put the
+first look at a new one in the wrong place. So when a new game starts, the loop goes back to the
+place of the last confirmed look. On an empty board the [star on the start square](vision.md)
+shows a wrong place. The next look then finds the board without the old tiles and the old place.
 
 Answers and numbers also go when a confirmed look shows their square empty. Numbers can come from
 looks that were never confirmed, for example of a board that was in view for a moment. They go as

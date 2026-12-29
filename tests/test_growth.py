@@ -708,7 +708,7 @@ def test_the_star_of_a_new_game_places_the_board(grown_profile, new_board, view)
     assert not reader.hint.tiles  # the next view is not placed by the old tiles
 
 
-@pytest.mark.parametrize("view", VIEWS[1:4])
+@pytest.mark.parametrize("view", [(0.9, -500, 0), (1.4, -400, -160), (1.6, -900, -500)])
 def test_a_wrong_place_ends_also_with_a_panel_beside_the_star(grown_profile, new_board, view):
     """The search does not see the star then, so the last place would count each time."""
     before, empty = new_board
@@ -780,6 +780,47 @@ def moved_grid(grid, zoom, right, down):
         pitch_x=zoom * grid.pitch_x,
         pitch_y=zoom * grid.pitch_y,
     )
+
+
+def another_game(grid, img, squares):
+    """The board with these tiles of the screenshot, each on its new square, and no others."""
+    out = taken_back(grid, img, WORDS | LAST_WORD)
+    for old, new in squares.items():
+        x, y, w, h = grid.cell_rect(*old)
+        put(out, grid, new, img[y : y + h, x : x + w])
+    return out
+
+
+@pytest.mark.parametrize("near", [(1.6, -512, -840), (1.6, -112, -840)])
+@pytest.mark.parametrize("sure", [False, True])
+def test_a_new_game_starts_at_the_last_sure_place(grown_profile, grown, near, sure):
+    """The tiles of the old game put this look at the new one 12 columns off. Without them the
+    board is again where the last confirmed look had it, or where the loop found it since."""
+    grid, img = grown
+    other = another_game(grid, img, {(r, c): (r, c - 12) for r, c in WORDS | LAST_WORD if c >= 24})
+    now = zoomed(other, *near)
+    reader = new_reader(grown_profile)
+    reader.board_confirmed(reader.read(img))
+
+    def columns_off():
+        place = reader.read(now).grid
+        return round((place.x0 - moved_grid(grid, *near).x0) / place.pitch_x)
+
+    assert columns_off() == -12
+    if sure:
+        reader.shift(0, 0)
+    reader.new_game()
+    assert columns_off() == (-12 if sure else 0)
+
+
+@pytest.mark.parametrize("view", [(0.8, 60, 20), (0.7, 250, 60)])
+def test_a_game_that_is_already_running_is_found_in_another_view(grown_profile, grown, view):
+    """No star shows the place, and the known tiles belong to the old game."""
+    grid, img = grown
+    squares = {(21, 23 + i): (21, 24 + i) for i in range(5)}
+    ctrl, frames, clock = live(grown_profile)
+    watch(ctrl, frames, clock, img, zoomed(another_game(grid, img, squares), *view))
+    assert set(board_of_the_plays(ctrl, moved_grid(grid, *view))) == set(squares.values())
 
 
 def watch(ctrl, frames, clock, *boards):
