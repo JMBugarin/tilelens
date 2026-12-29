@@ -654,7 +654,10 @@ class ViewReader:
     def _still_aligned(self, img: np.ndarray, view: BoardView) -> bool:
         if (img.shape[1], img.shape[0]) != getattr(self, "_size", None):
             return False
-        rows, cols = np.nonzero(view.visible)
+        bare = view.visible.copy()
+        for square in self.hint.tiles:  # a tile hides the color of its square
+            bare[square] = False
+        rows, cols = np.nonzero(bare)
         if len(rows) < 8:
             return False
         rng = np.random.default_rng(len(rows))
