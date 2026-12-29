@@ -44,9 +44,10 @@
   outer row or column can count as not seen.
 - **A board that jumps.** The pattern of the board repeats every 12 squares. If the board moves
   far between two looks, all known tiles can be out of view. TileLens can then take the view for
-  the part 12 squares away. The same can happen if it moves while a window covers all known tiles.
-  When they are back in view, the place is right again, but TileLens can forget the tiles outside
-  the view.
+  the part 12 squares away. The same can happen if it moves while a window covers all known tiles,
+  or if the first view of a game shows only a part of the board. When known tiles come into view 12
+  squares off, TileLens moves what it knows to the right squares. If only some of them are off, it
+  forgets the tiles outside the view.
 - **Letter League was tested live on one machine** (macOS 26.6, Apple silicon, Discord's
   windowed and maximized view). Discord's own fullscreen could not be driven from the test
   setup; the panel, overlay and dialogs were verified over a native fullscreen window of
@@ -55,7 +56,8 @@
   cannot be told apart by color. TileLens then goes by the rack: the suggestion stays while
   tiles are missing from it. A tile that you hold in your hand for more than 5 seconds, away from
   the board, counts as gone. Clicking a card holds the suggestion, so your own placing never
-  counts as a change.
+  counts as a change. If a label appears on the board while a tile is missing from the rack,
+  TileLens can take it for that tile.
 - **The end of a game.** When the bag is empty, the rack does not refill after your move. With
   automatic calibration, or in a game that does not highlight the last move, TileLens cannot
   know that the move is complete. It keeps the old suggestion with "Waiting for board" until

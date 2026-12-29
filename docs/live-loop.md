@@ -34,7 +34,8 @@ When a tile is unclear the loop works in this order before it asks anything:
    A letter settled this way is reported in a notice. It is not remembered: the next look
    decides again.
 3. **Neighbors.** A tile always joins the others, so a lone unclear square with no tile beside
-   it is part of the game's interface and is ignored without asking.
+   it is part of the game's interface and is ignored without asking. A lone clear letter is left
+   out too, until another tile is beside it.
 4. **Walls and questions.** What is still unclear after about 0.6 s (so animations and hover
    states can pass) is carried on: an unclear board square becomes a wall that no suggestion
    may touch, and an unclear rack tile is left out of the search. In a new position the plays
@@ -54,16 +55,27 @@ The hold ends when the view shows another position for three looks in a row. A p
 not change counts as a new look each time. These things show another position:
 
 - The rack is full and has a new letter. If the rack was never seen short, it must have two new
-  letters, because one can be a misread.
+  letters, because one can be a misread. An unclear rack tile counts as an old tile that it can
+  be. So it does not hide a new clear one.
 - A tile left the board or changed, or the board has a new tile that you did not place.
-- Something that is hard to read does not fit the held position: an unclear new tile on the
-  board, an unclear rack tile that cannot be the old one, or a new tile while your own tiles are
-  out of the rack. This must stay for 5 seconds.
+- The view was placed wrongly, because the pattern of the board repeats.
+- Something that is hard to read does not fit the held position. This must stay for 5 seconds:
+  - an unclear new tile on the board
+  - an unclear rack tile that cannot be the old one
+  - a new tile while your own tiles are out of the rack
+  - another letter on a tile that was read in a nearer view, while more tiles look as before
 
-These things do not end it: a shuffle, a flicker or misread of one tile, a hand or dragged tile
-that hides the board, tiles that you take back, or a newly learned tile value. If the board stays
-hidden for more than four seconds, the ghost tiles go and the hold stays. Clicking the held card
-again, Rescan or Pause also releases it.
+These things do not end it:
+
+- a shuffle, or tiles that you take back
+- a flicker or misread of one tile
+- a hand or dragged tile that hides the board
+- a tile that you drag over a played one, or over up to four empty squares (2 x 2)
+- a label on the board that looks a little like a letter
+- a letter that the word list corrected, or a newly learned tile value
+
+If the board stays hidden for more than four seconds, the ghost tiles go and the hold stays.
+Clicking the held card again, Rescan or Pause also releases it.
 
 Every start and release is written, with its reason, to `events.log` in the data folder
 (`~/Library/Application Support/tilelens/` on macOS), so an unexpected release can be traced.
@@ -98,16 +110,19 @@ Every start and release is written, with its reason, to `events.log` in the data
 5. **Decision.**
    - Tentative tiles (a learned tentative color, or an unknown tile color while the rack has
      shrunk) show "Waiting for board". The loop does not search the board without them, also if
-     one of them is unclear, or if the player says in the check dialog that a tile is not
-     submitted.
+     the player says in the check dialog that a tile is not submitted. An unclear shape with the
+     tentative color can also be a label, or a square under the tile in your hand. So it counts
+     only if it is new and the rack misses a tile for each such shape.
    - A rack with fewer tiles than the confirmed one also shows "Waiting for board" if nothing
      else changed. When the missing tiles are on the board, the loop waits until they are
      submitted or taken back. When they are not there, or one of them lies over a played tile,
      they are in the player's hand; after 5 seconds the loop accepts the short rack. Unclear rack
      tiles count too.
    - A new tile on the board counts as a missing one only if it shows a letter that left the
-     rack. A blank or an unclear tile, on the board or in the rack, can be any letter. A new tile
-     that does not match is someone else's move, so the old plays go on that same frame.
+     rack. A blank, an unclear tile on the board, and a rack tile that was unclear in the
+     confirmed position can be any letter. An unclear tile in the rack is first taken for an old
+     tile that it can be. A new tile that does not match is someone else's move, so the old plays
+     go on that same frame.
    - When the bag is empty, the rack stays short after a submit. The position then moves on if
      the new tiles, and no others, have the highlight of the last move.
    - Anything uncertain is worked around as described above; only what cannot be goes to
@@ -152,7 +167,8 @@ TileLens stays on the display that it used. The change check then covers the who
 - **Steady results.** While a result is shown, a new frame that contradicts nothing keeps it
   in view: zooming, panning, a known tile that is unclear for less than 0.6 s, and tiles the
   player moves out of the rack (dragged, or placed but not submitted) do not clear it. The
-  panel then says the suggestion stays until submit. A contradiction clears it on that frame: a
+  panel then says the suggestion stays until submit. If the known tile is clear again and then
+  unclear again, the 0.6 s start again. A contradiction clears it on that frame: a
   tile that vanished, a tile that changed while the rack is complete, a new letter in the rack,
   a new tile while the rack is unchanged (someone else moved), or a newly highlighted tile
   (just played). While the rack is short, a tile that changed is under the player's hand.
@@ -187,19 +203,33 @@ one of these:
   prove nothing alone:
   - an unclear shape that cannot be the known letter
   - a similar letter at another zoom
-  - the square of an unclear tile, if it is empty now or clearly shows a letter that the tile
-    could not be
+  - the square of an unclear tile, if it clearly shows a letter that the tile could not be
+  - that square, if it is empty now and there is another sign, because something else than a tile
+    can pass over a square
 
 The loop then forgets the known tiles, the answers for squares, the numbers and the open question.
-It reads the same picture again without them. While a tile is out of the rack, a changed square
-can be under the player's hand. So for 5 seconds it is no proof. After that, the loop takes the
-board for another one. An unclear shape proves nothing while a tile is out, also if an opponent
-plays at the same time. A tile is out while the rack has fewer tiles than the fullest rack of this
-game.
+It reads the same picture again without them.
 
-The board of Letter League repeats its pattern, so the tiles of the old game can put an empty new
-board in the wrong place. The [star on the start square](vision.md) shows this. The next look then
-finds the board without the old tiles.
+**The player's hand.** The loop knows which tiles the player has. A tile that left the rack and is
+not on the board is in the hand, unless the rack shows a tile that the player did not have. A tile
+in the hand can lie over a played one:
+
+- The played tile is still there, and the loop reads it as before. For this, at least two other
+  tiles must look as before. Each changed square needs its own tile in the hand, and it must show
+  one of the player's tiles.
+- Otherwise the loop checks if all that is new can be the player's tiles. If so, a changed square
+  is no proof for 5 seconds. After that, the loop takes the board for another one.
+- An unclear shape proves nothing while a tile is in the hand, also if an opponent plays at the
+  same time.
+
+**The place of the board.** The board of Letter League repeats its pattern, so a view of a part of
+it can fit at several places. A new game does not move the board, and a play that was taken back
+does not move it either. So the loop keeps the last place, and it can place a near view without
+known tiles. After a view was placed wrongly, the known tiles turn up some periods off. The loop
+then moves the tiles, answers and numbers that it knows to the right squares. If only the tiles
+out of view turn up that far off, it starts without them. The tiles of the old game can put an
+empty new board in the wrong place. The [star on the start square](vision.md) shows this. The next
+look then finds the board without the old tiles and the old place.
 
 Answers and numbers also go when a confirmed look shows their square empty. Numbers can come from
 looks that were never confirmed, for example of a board that was in view for a moment. They go as
@@ -232,9 +262,16 @@ after every tick, and fails if a shown result's ID differs from the ID of what i
 events are plays by both sides, draws, exchanges, undos, lifted tiles, held cards, answers, zooms,
 unclear tiles, a covered board, pauses and new games. The games run with changing and with equal
 frames, and with both kinds of reader. For the calibrated reader, the board also changes its size,
-and the check dialog is open while the game goes on. After each game the view stays still until the
-loop must have settled. Then the player must see what a new loop shows that only saw the last view.
-The test permits only these differences:
+and the check dialog is open while the game goes on. A second set of games adds these events:
+
+- a play that is taken back in a near view
+- a small movement of the board
+- a label that looks a little like a letter
+- a tile in the hand that lies exactly over a played one, whose letter must stay
+- a known tile that is unclear for 0.4 seconds, three times, while the plays must stay
+
+After each game the view stays still until the loop must have settled. Then the player must see
+what a new loop shows that only saw the last view. The test permits only these differences:
 
 - An answer of the player that still applies, and a tile or number that was read clearly in
   another view of the same board. After a play is taken back, the loop can have forgotten those
@@ -242,13 +279,14 @@ The test permits only these differences:
 - An unclear tile that is taken for the known one, while nothing in view tells the games apart.
 - A question about a clear tile that can also be the known one, seen at another zoom.
 - The plays from before, while the player's tiles are out of the rack and on the board.
-- A held play, while the view fits its position.
+- A held play, while the view fits its position, or while one tile in the hand can explain the
+  unclear squares.
 - A question that is asked again although it was answered, if a new loop would ask it too.
 - A position that the player checked, while the reader still warns about it.
 
 `tests/test_hold.py` has one test for each rule above, `tests/test_check_window.py` tests the
-check dialog, and `tests/test_real_board.py` tests the numbers and answers on a picture of the
-real game.
+check dialog, `tests/test_growth.py` tests the place and the edges of the board, and
+`tests/test_real_board.py` tests the numbers and answers on a picture of the real game.
 
 `tests/test_tracking.py` covers memory rules, zooming in on a confirmed board (same result, no
 new search), a pan and zoom path during which the result never leaves Ready, a new tile in
@@ -273,6 +311,9 @@ placement keeping the suggestion, and corrections that stick.
   tile is back in the rack.
 - A letter that looks like another letter from afar, without a doubt, ends a held play after 5
   seconds.
+- While a tile is in your hand, a new lone shape that looks a little like a letter can be taken for
+  that tile. The plays for all your tiles then stay until the tile is back in the rack or on the
+  board.
 - With more than two players, someone can play out of view after the move that you saw. The panel
   can then say "Partial view, tracking" although a square out of view changed.
 - The cursor is not part of macOS screen captures. If it ever is, hovering over a square for

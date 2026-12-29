@@ -102,7 +102,8 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   on that square, or the place where tiles were last seen shows which one is right. If the
   squares did not move, the offset stays the same, unless the squares of the known tiles are
   empty now. A window over these tiles does not change the offset. If nothing else shows the
-  offset, the one nearest to the last place counts. If the star then lies one period away from
+  offset, the one nearest to the last place counts, also in a new game or while the board was
+  hidden. If the star then lies one period away from
   the start square and no tile is in view, TileLens forgets the remembered tiles and finds the
   board again.
 - **The starting round.** Before the first word the start square shows a spinning purple star.
@@ -128,8 +129,11 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   whose grid lines fit best counts. Colors that cannot be told apart (a start square drawn like a
   double word) count as one class. Blocks of one premium color wider than a square are treated as
   interface panels.
-- **Tracking.** While a sample of visible squares still shows the expected colors, the last
-  position is reused. A zoom, pan or resize triggers a new search.
+- **Tracking.** While a sample of visible squares still shows the expected colors, and the lines
+  in them are where they were, the last position is reused. A zoom, pan or resize triggers a new
+  search. A small movement leaves most squares their color, also if it is along one side only, but
+  it moves the lines in all of them. So the lines in at least half of the squares must be in place.
+  Noise and another brightness move no lines.
 - **What is read.** Only squares fully on screen are read. A square that is covered by a
   panel, a popup or the floating rack, or whose glyph runs off the square, is marked unseen
   rather than empty. The search treats unseen squares as unavailable, so suggestions are the
