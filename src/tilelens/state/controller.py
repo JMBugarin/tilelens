@@ -578,8 +578,9 @@ class LiveController:
         if changed:
             self._last_change = now
         if changed or self._force or self._unfinished(now):
-            self._force, self._looked_at = False, now
+            self._force, self._looked_at = True, now  # the next look too, if this one fails
             reading = self._read_frame(frame)
+            self._force = False
             self.last_reading = reading
             if not reading.visible:
                 self._held_unseen(now)

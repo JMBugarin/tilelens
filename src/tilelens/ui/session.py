@@ -34,6 +34,7 @@ from tilelens.vision.recognizer import Calibration, CalibrationError, Recognizer
 BACKDROP_EVERY = 1.0
 PANEL_SAVE_MS = 600
 MIN_REST = 0.5
+FAILED_LOOKS = 5  # in a row: then a held play is dropped too
 PLACING_LOOK = 0.04  # while tiles move, the next one waits for a look at the last one
 DOUBLE_CLICK_MS = 250  # the panel takes the second click, not the game under it
 
@@ -122,6 +123,7 @@ class LiveSession(QObject):
         self._offset_timer.timeout.connect(lambda: self.settings_changed.emit("panel_offset"))
         self._grid_key = None
         self._saved_at = 0.0
+        self._failed = 0  # looks in a row
         self._words_seen = None
         self.needs_letters = None
         self._saved_mark = None
@@ -515,8 +517,13 @@ class LiveSession(QObject):
         try:
             self.controller.tick()
         except Exception:
-            self.controller.rescan()  # the frame counts as seen, but nothing read it
+            self._failed += 1
+            if self.controller.hold is None or self._failed > FAILED_LOOKS:
+                self.controller.rescan()  # the frame counts as seen, but nothing read it
+            else:
+                self.stop_placing("A look at the game failed")
             raise
+        self._failed = 0
         if self._hand_works:
             self.placer.look(self._game_view())
         self._sample_backdrop()

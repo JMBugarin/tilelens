@@ -23,7 +23,7 @@ from tilelens.synth.game import FakeGame, calibration_samples  # noqa: E402
 from tilelens.ui import notify  # noqa: E402
 from tilelens.ui.design import Appearance  # noqa: E402
 from tilelens.ui.main_window import MainWindow  # noqa: E402
-from tilelens.ui.session import LiveSession  # noqa: E402
+from tilelens.ui.session import FAILED_LOOKS, LiveSession  # noqa: E402
 from tilelens.ui.settings import Settings  # noqa: E402
 from tilelens.vision.recognizer import Calibration, calibrate  # noqa: E402
 
@@ -295,6 +295,42 @@ def test_an_error_in_one_look_does_not_stop_the_loop(qapp, calibration, tmp_path
         session._tick()
     assert session.timer.isActive() and session.snapshot.result is None
     assert [*until(qapp, session).board.tiles()] == [*game.board.tiles()]
+    session.stop()
+
+
+def test_a_failed_look_does_not_end_a_held_play(qapp, calibration, tmp_path, monkeypatch):
+    session, _, frame, _ = make(qapp, calibration, tmp_path)
+    plays = until(qapp, session).result
+    session.timer.stop()
+    session.select(1)
+    session._tick()
+    reader, looks = session.controller.recognizer, []
+    read = reader.read
+
+    def show(color):
+        frame["img"] = frame["img"].copy()
+        h, w = frame["img"].shape[:2]
+        frame["img"][h // 2 : h // 2 + 12, w // 2 : w // 2 + 12] = color
+
+    def fail(picture):
+        raise IndexError("one bad look")
+
+    show(0)
+    with monkeypatch.context() as broken:
+        broken.setattr(reader, "read", fail)
+        for _ in range(FAILED_LOOKS):
+            with pytest.raises(IndexError):
+                session._tick()
+            assert session.snapshot.held == 1 and session.snapshot.result is plays
+    monkeypatch.setattr(reader, "read", lambda img: looks.append(1) or read(img))
+    session._tick()
+    assert looks and session.snapshot.held == 1  # the picture that no look read is read now
+    monkeypatch.setattr(reader, "read", fail)
+    show(255)
+    for _ in range(FAILED_LOOKS + 1):
+        with pytest.raises(IndexError):
+            session._tick()
+    assert session.controller.hold is None and session.snapshot.result is None
     session.stop()
 
 
