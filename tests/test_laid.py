@@ -223,7 +223,7 @@ def test_the_last_tiles_of_the_rack_are_not_mistaken_for_a_row_on_the_board():
         at = [x for x, ch in zip(slots, left, strict=True) if ch != "."]
         assert [t.rect[0] + t.rect[2] / 2 for t in rack] == pytest.approx(at, abs=3)
     reader.keep_rack(None)
-    assert len(reader.read(shown.picture()).rack) > 3  # a word on the board has the same color
+    assert not reader.read(shown.picture()).rack  # a word on the board has the same color
 
 
 def on_a_desk(scene, zoom=1.4, center=(0.5, 0.5), at=(150, 260), size=1.0):

@@ -169,7 +169,7 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   answers.
 - **The game's own icons.** A shape counts as a rack tile only if it fills its box like a tile
   and has the size of the rack tiles that were seen before. A row of played tiles is not the
-  rack if another row is there. On the board, a color that runs across the edge of a square
+  rack if another row is there, or if the rack was seen in another place before. On the board, a color that runs across the edge of a square
   belongs to something that lies over the board. A letter on it is no tile. A tile that it
   hides in part is not read, and suggestions avoid that square until it is clear. The border of
   the board or a tile beside it can have that color too. So this rule does not apply to a clear

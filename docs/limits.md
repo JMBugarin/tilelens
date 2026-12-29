@@ -18,10 +18,13 @@
     them. A new automatic calibration keeps them.
   - A tile that an icon hides in part is not read until the icon is gone, unless it was read
     before. For a tile in the rack, the panel says so while two of its corners are in view.
+    This works only if TileLens knows the places of the rack: from tiles in full view, or from an
+    earlier look. If something covers a part of every tile at the first look, the panel says that
+    the rack is empty.
   - On squares smaller than about 25 screen pixels, TileLens can leave out a tile that nothing
     covers, without a question. Suggestions avoid that square. Zoom in on the board then.
-  - If the rack is hidden and a row of played tiles is in the lower part of the screen, that row
-    can be taken for the rack.
+  - If the rack was hidden since the start, a row of played tiles in the lower part of the screen
+    can be taken for it.
 - **Letter keys.** The right letter can be missing from the keys, mostly on small squares.
   **All letters** always has it.
 - **Blank tiles.** A blank scores zero, so a blank that is read as a normal tile makes a

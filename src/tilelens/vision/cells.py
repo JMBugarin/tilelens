@@ -597,9 +597,12 @@ def tiles_in_part(
     radius: float,
     places: list[tuple[float, float]],
     side: float,
+    row: tuple[float, float],
 ) -> int:
     """How many of these places (left, top) hold a tile that something hides in part: two or more
-    of its corners are in view, with the color of a tile inside and none beyond both edges."""
+    of its corners are in view, with the color of a tile inside and none beyond both edges. Before
+    and after the row (first and last left side) that can also be a played tile beside the rack, so
+    there three of its edges must be where a rack tile has them."""
     margin = round(0.2 * side)
     x0, y0 = (max(0, round(min(at)) - margin) for at in zip(*places, strict=True))
     x1, y1 = (round(max(at) + side) + margin for at in zip(*places, strict=True))
@@ -615,6 +618,24 @@ def tiles_in_part(
         return float(area.mean()) if area.size else 1.0
 
     inside, beyond = (0.08, 0.26), (-0.1, -0.03)
+
+    def exact(x, y) -> bool:
+        near_by = max(2.0, 0.06 * side)
+        shapes = cv2.connectedComponentsWithStats(near, connectivity=4)[2][1:]
+        return any(
+            sum(
+                abs(a - b) <= near_by
+                for a, b in (
+                    (x - x0, u),
+                    (y - y0, v),
+                    (x - x0 + side, u + w),
+                    (y - y0 + side, v + h),
+                )
+            )
+            >= 3
+            for u, v, w, h, _ in shapes
+        )
+
     found = 0
     for x, y in places:
         corners = sum(
@@ -624,7 +645,8 @@ def tiles_in_part(
             for right in (False, True)
             for low in (False, True)
         )
-        found += corners >= 2
+        inside_row = row[0] - side / 2 < x < row[1] + side / 2
+        found += corners >= 2 and (inside_row or exact(x, y))
     return found
 
 

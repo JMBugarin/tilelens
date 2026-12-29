@@ -123,6 +123,8 @@ def _empty_reason(snap: Snapshot) -> tuple[str, str]:
     detail = (snap.detail or "").strip()
     if detail.lower().startswith("rack is empty"):
         return "Rack is empty", "Plays return when your next tiles arrive."
+    if detail.lower().startswith("rack is covered"):
+        return "Rack is covered", "Plays return when your tiles are in view."
     if snap.coverage == Coverage.PARTIAL:
         return (
             "No legal placement",
