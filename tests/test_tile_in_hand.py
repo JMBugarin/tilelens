@@ -193,3 +193,14 @@ def test_a_laid_tile_looks_like_one_of_the_rack_also_with_very_round_corners(cal
     cells = [[CellRead(state=UNSEEN, under=True) for _ in range(13)] for _ in range(13)]
     reader._mark_own(cells, img, grid)
     assert cells[7][6].own_look
+
+
+def test_a_strip_in_the_color_of_the_rack_is_no_laid_tile(calibration):
+    h, _ = _found(calibration, seed=5, theme="meadow", cell=44)
+    img, reader = h.game.frame(), h.ctrl.recognizer
+    grid = reader.read(img).grid
+    x, y, w, tall = grid.cell_rect(7, 6)
+    img[y + tall // 3 : y + 2 * tall // 3 + 1, x + 2 : x + w - 2] = THEMES["meadow"].tile
+    cells = [[CellRead(state=UNSEEN, under=True) for _ in range(13)] for _ in range(13)]
+    reader._mark_own(cells, img, grid)
+    assert not cells[7][6].own_look

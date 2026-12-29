@@ -1262,8 +1262,8 @@ class ViewReader:
                     color, sides, box = shape
                     off = float(np.linalg.norm(color - self.rack_lab[:3]))
                     near = off < min(OWN_COLOR, float(np.linalg.norm(color - empty)))
-                    whole = fill_of(box) >= WHOLE or is_even(box)
-                    laid = whole and max(sides) < ONE_TILE
+                    laid = min(sides) > IN_HAND[0] and max(sides) < ONE_TILE
+                    laid = laid and (fill_of(box) >= WHOLE or is_even(box))
                     cell.own_look = near and (laid or self._in_hand(img, rect, empty))
 
     def _remember_tiles(self, reading: Reading) -> None:
