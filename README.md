@@ -19,7 +19,7 @@ On a captured test window, the panel updated a median **252 ms** after the board
 - **Recognition.** On six Letter League rack captures, the top letter was correct for **42/42 tiles** at native size and at 80%, 65% and 50%. It read 37 to 39 of the 42 printed values, depending on the size, and none of them wrong. 12 of the 42 tiles repeat an earlier tile of the same game. On synthetic boards in eight themes there were no silent errors after a calibration by hand: what the reader doubts, it flags. In zoomed views with panels over the board, the automatic calibration showed 4 of 9,103 tiles wrong without a question, and it refuses two of the eight themes.
 - **Live updates.** The app looks at the screen 10 times a second during play, skips recognition on unchanged frames and checks the latest capture before it shows a result.
 - **Engineered like a product.** Strict lint and format checks, 745 test functions including GUI and randomized suites, CI on macOS and Ubuntu, reproducible `uv` lockfile, benchmarks with raw JSON committed.
-- **Private.** No network requests, telemetry, accounts or cloud models. Frames stay in memory.
+- **Private.** No telemetry, accounts or cloud models, and no network requests while you play. Frames stay in memory.
 
 **Stack:** Python · OpenCV · NumPy · PySide6 · PyObjC/Quartz · DAWG · multiprocessing · uv · pytest · ruff · GitHub Actions
 
@@ -136,8 +136,9 @@ TileLens maximizes this turn's score only (no strategy or opponent modeling). It
 
 ## Privacy
 
-Everything runs locally. TileLens makes no network requests at run time and has no telemetry,
-accounts, API keys or cloud models. Captured frames stay in memory and are never written to
+Everything runs locally. TileLens makes no network requests while you play and has no telemetry,
+accounts, API keys or cloud models. The only download is optional: `tilelens words install-baseline` gets the
+ENABLE word list from GitHub. Captured frames stay in memory and are never written to
 disk unless you press **Save debug dump**, which writes the current capture and what was read from it to `~/Library/Application Support/tilelens/debug_dumps`. Your settings, calibration, imported word lists and search-graph cache are stored in
 `~/Library/Application Support/tilelens` and `~/Library/Caches/tilelens`.
 
