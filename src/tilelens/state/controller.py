@@ -12,7 +12,7 @@ import numpy as np
 
 from tilelens import telemetry
 from tilelens.capture.change import ChangeDetector
-from tilelens.rules.board import WALL_CELL, Board, rack_to_str
+from tilelens.rules.board import WALL_CELL, Board, Cell, rack_to_str
 from tilelens.rules.profile import BLANK, Profile
 from tilelens.solver.movegen import SearchResult
 from tilelens.state.memory import NAMED, BoardMemory, Coverage, KnownTile
@@ -804,14 +804,16 @@ class LiveController:
         return reading.rack_counter(clear=True)
 
     @staticmethod
-    def _touches_tile(reading: Reading, r: int, c: int, states=(COMMITTED, RECENT)) -> bool:
+    def _touches_tile(
+        reading: Reading, r: int, c: int, states=(COMMITTED, RECENT), but: Collection = ()
+    ) -> bool:
         """A new tile always joins the others, so an unclear square with no tile beside it is
         part of the game's interface, not a tile worth asking about."""
         for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             rr, cc = r + dr, c + dc
             if 0 <= rr < len(reading.cells) and 0 <= cc < len(reading.cells[0]):
                 near = reading.cells[rr][cc]
-                if near.letter and near.state in states:
+                if near.letter and near.state in states and (rr, cc) not in but:
                     return True
         return False
 
@@ -1138,7 +1140,16 @@ class LiveController:
         away = {(r, c): ch for (r, c), ch in self._read_as.items() if cells[r][c].state == UNSEEN}
         self._read_as, self._confirmed_sig = away | reading.read_as, sig
 
-    def _as_confirmed(self, reading: Reading, r: int, c: int) -> bool:
+    def as_confirmed(self, reading: Reading, own: Collection) -> dict[tuple[int, int], Cell]:
+        """What the position has on the squares that it did not take as the reader shows them, if
+        they still show the same. The tiles on `own` are those of the held play."""
+        if self.last_confirmed is None:
+            return {}
+        board = self.last_confirmed[0]
+        same = [sq for sq in self._read_as if self._as_confirmed(reading, *sq, own)]
+        return {square: board.get(*square) for square in same}
+
+    def _as_confirmed(self, reading: Reading, r: int, c: int, own: Collection = ()) -> bool:
         """The position has something else on this square, but the look that it is from showed
         this too. A certain letter that was alone there is a tile when another one is beside it."""
         if (r, c) not in self._read_as:
@@ -1146,7 +1157,8 @@ class LiveController:
         cell = reading.cells[r][c]
         if cell.uncertain and not cell.only_blank:
             return True
-        joined = not self.last_confirmed[0].get(r, c) and self._touches_tile(reading, r, c)
+        joined = not self.last_confirmed[0].get(r, c)
+        joined = joined and self._touches_tile(reading, r, c, but=own)
         return cell.letter == self._read_as[(r, c)] and not joined
 
     def _moved(self, reading: Reading) -> tuple[int, set[tuple[int, int]]] | None:

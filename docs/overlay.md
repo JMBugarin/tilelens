@@ -94,7 +94,9 @@ show and hold a play. They never move a tile, and they change nothing while tile
 The first tile moves 0.25 seconds after the click. Until then the panel takes a second click, so a
 double-click does not reach the game. A click on another card in that time chooses that play.
 
-**Before the first tile** the newest frame must show the position that the play was found for.
+**Before the first tile** the newest frame must show the position that the play was found for. A
+square counts as unchanged if it looks the same to the reader as it did then, also if TileLens
+dropped or corrected that letter.
 Each square and each rack tile must be in view, and the game must be the window at each of these
 places, with no panel of TileLens over it. The game must also be the app in front. If a tile of
 your rack lies on a square outside the play, no tile moves and the panel asks you to take it back.

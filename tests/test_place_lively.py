@@ -24,7 +24,7 @@ from tilelens.ui.fakegame import FakeGameWindow  # noqa: E402
 from tilelens.ui.session import PLACING_LOOK, LiveSession  # noqa: E402
 from tilelens.ui.settings import Settings  # noqa: E402
 from tilelens.vision.autoread import ViewReader, calibrate_auto  # noqa: E402
-from tilelens.vision.recognizer import UNSEEN  # noqa: E402
+from tilelens.vision.recognizer import COMMITTED, UNSEEN, CellRead  # noqa: E402
 
 READ = 0.04
 
@@ -289,6 +289,69 @@ def test_after_the_game_moved_the_next_click_goes_on(begin, theme):
     assert p.note == "The board moved. Click the play again to go on."
     p.place(p.moves.index(move))
     assert p.game.tentative == wants(move), p.note
+
+
+def misread(p, square, letters, score):
+    """The reader takes what this square shows for the first of these letters."""
+    read = p.session.recognizer.read
+
+    def wrong(img):
+        reading = read(img)
+        if reading.visible:
+            cell = CellRead(letters[0], state=COMMITTED, letter_score=score, candidates=(*letters,))
+            reading.cells[square[0]][square[1]] = cell
+        return reading
+
+    p.session.recognizer.read = wrong
+    p.ctrl.rescan()
+    p.wait(3)
+    p.ready()
+
+
+def test_a_label_that_was_read_as_a_tile_does_not_stop_the_hand(begin):
+    p = begin(theme="meadow", cell=60, seed=2, rack=RACKS[2])
+    (move,) = p.some(across)
+    square = next(
+        (t.row + down, t.col)
+        for t in move.tiles
+        for down in (-1, 1)
+        if p.ctrl.last_reading.cells[t.row + down][t.col] == CellRead()
+    )
+    misread(p, square, "I", 0.95)
+    assert p.session.snapshot.board.get(*square) is None
+    check(p, move)
+
+
+def test_a_letter_that_the_word_list_corrected_does_not_stop_the_hand(begin):
+    p = begin(rack="STONEAR")
+    tile = next(t for t in p.game.board.tiles() if not t.blank)
+    square = tile.row, tile.col
+    misread(p, square, "Q" + tile.letter, 0.85)
+    assert p.session.snapshot.board.get(*square)[0] == tile.letter
+    check(p, p.some(across)[0])
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_a_change_of_a_square_that_was_read_wrongly_stops_the_hand(begin, known):
+    p = begin(rack="STONEAR")
+    tile = next(t for t in p.game.board.tiles() if not t.blank)
+    square = (tile.row, tile.col) if known else (0, 0)
+    misread(p, square, "Q" + tile.letter, 0.85 if known else 0.95)
+    (move,) = p.some(across)
+    p.session.choose(p.moves.index(move))
+    p.look_at = p.now
+    p.run(lambda: len(p.game.tentative) == 1)
+    misread_now = p.session.recognizer.read
+
+    def changed(img):
+        reading = misread_now(img)
+        reading.cells[square[0]][square[1]] = CellRead("X", state=COMMITTED, letter_score=0.99)
+        return reading
+
+    p.session.recognizer.read = changed
+    p.run(lambda: not p.session.placing)
+    why = "The board has changed" if known else "The tile on A1 is not part of this play"
+    assert p.note.startswith(why)
 
 
 def test_a_play_is_placed_in_real_time(begin, qapp):

@@ -857,11 +857,17 @@ class LiveSession(QObject):
         if region is None or ctrl.last_frame is None or reading is None or not reading.visible:
             return None
         laid, look = None, getattr(self.recognizer, "laid", None)
+        own = [(t.row, t.col) for t in self.placer.play.tiles]
         if look is not None:
-            own = [(t.row, t.col) for t in self.placer.play.tiles]
             found = look(ctrl.last_frame, reading, own)
             laid = {square: found.get(square) for square in own}
-        return view_of(reading, ctrl.last_frame_size, region, laid)
+        view = view_of(reading, ctrl.last_frame_size, region, laid)
+        for square, cell in ctrl.as_confirmed(reading, own).items():
+            if square not in own:
+                view.tiles.pop(square, None)
+                if cell is not None:
+                    view.tiles[square] = cell[0].lower() if cell[1] else cell[0]
+        return view
 
     def stop_placing(self, why: str, now: bool = False) -> None:
         if self._starting:
