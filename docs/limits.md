@@ -17,7 +17,7 @@
   - TileLens keeps the last 40 of these answers. **Rescan** and a new calibration by hand delete
     them. A new automatic calibration keeps them.
   - A tile that an icon hides in part is not read until the icon is gone, unless it was read
-    before.
+    before. For a tile in the rack, the panel says so.
   - If the rack is hidden and a row of played tiles is in the lower part of the screen, that row
     can be taken for the rack.
 - **Letter keys.** The right letter can be missing from the keys, mostly on small squares.

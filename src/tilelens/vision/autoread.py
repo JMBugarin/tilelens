@@ -778,7 +778,7 @@ class ViewReader:
             return reading
         grid = view.grid
         rack = self._read_rack(img, view)
-        rack_glyphs = self.last_rack_glyphs
+        rack_glyphs, rack_covered = self.last_rack_glyphs, self.last_rack_covered
         board_img, board_grid = work_frame(img, grid)
         rows, cols = self.profile.height, self.profile.width
         covered = _covered_by(grid, rows, cols, [t.rect for t in rack if t.rect is not None])
@@ -879,6 +879,7 @@ class ViewReader:
         reading.crops = [NO_CROP if x is None else x for x in crops]
         reading.view = view
         reading.rack_glyphs = rack_glyphs
+        reading.rack_covered = rack_covered
         reading.base_values = self.known_values
         reading.bounds = view.extent
         self._remember_tiles(reading)
@@ -1133,7 +1134,7 @@ class ViewReader:
     def _read_rack(self, img: np.ndarray, view: BoardView | None = None) -> list[RackRead]:
         radius = max(18.0, self.cal.rack_proto.radius * 3)
         out = []
-        self.last_rack_glyphs = []
+        self.last_rack_glyphs, self.last_rack_covered = [], 0
         blobs = self._find_rack(img, view, radius)
         side = np.median([s for b in blobs for s in b.rect[2:]]) if blobs else 0
         for b in blobs:
@@ -1153,6 +1154,7 @@ class ViewReader:
                     continue
                 if min(b.rect[2:]) < CUT * side:  # something lies over a part of this tile
                     self.last_rack_glyphs.pop()
+                    self.last_rack_covered += 1
                     continue
             out.append(
                 RackRead(

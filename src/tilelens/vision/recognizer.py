@@ -429,6 +429,7 @@ class Reading:
     bounds: tuple[int, int, int, int] | None = None  # first/last row and column of the board
     start_open: bool = False  # every visible start square is empty: no word has been played
     star_seen: bool = False
+    rack_covered: int = 0  # rack tiles that are not read, because something lies over a part
     features: np.ndarray | None = field(default=None, repr=False)
     crops: list | None = field(default=None, repr=False)
 
@@ -539,7 +540,7 @@ class Reading:
         rack = tuple(sorted(("?" if t.uncertain else t.letter or "", t.blank) for t in self.rack))
         # a shuffle changes nothing, unless it moves a tile that the panel asks about
         unclear = tuple(i for i, t in enumerate(self.rack) if t.uncertain)
-        return (cells, rack, unclear, self.bounds)
+        return (cells, rack, unclear, self.rack_covered, self.bounds)
 
     def guesses(self) -> tuple:
         """What the unclear tiles look like, and the warnings, which can come from a guess."""

@@ -841,6 +841,10 @@ class LiveController:
             self._assumed, self._guessing = (notice, self.clock()), True
         elif self._assumed is not None and self.clock() - self._assumed[1] < ASSUMED_SHOWN:
             notice = self._assumed[0]
+        if n := reading.rack_covered:
+            some = "A rack tile is" if n == 1 else f"{n} rack tiles are"
+            covered = f"{some} partly covered; plays leave {'it' if n == 1 else 'them'} out."
+            notice = f"{covered} {notice}".rstrip()
         self.notice, self.unsure = notice, tuple(unsure)
         if not unsure:
             self._asked = None
@@ -850,10 +854,10 @@ class LiveController:
         if self._assumed is None or now - self._assumed[1] < ASSUMED_SHOWN:
             return
         text, self._assumed = self._assumed[0], None
-        if self.notice == text and not self._guessing:
-            self.notice = ""
-            if self._snapshot.notice == text:
-                self._publish(replace(self._snapshot, notice=""))
+        if self.notice.endswith(text) and not self._guessing:
+            shown, self.notice = self.notice, self.notice.removesuffix(text).rstrip()
+            if self._snapshot.notice == shown:
+                self._publish(replace(self._snapshot, notice=self.notice))
 
     def confirm_tile(self, kind: str, where, answer: str) -> bool:
         """The player named an unclear tile (a small letter is a blank), or said that it is no
