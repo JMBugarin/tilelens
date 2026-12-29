@@ -61,6 +61,7 @@ PRIOR_SKIP = 0.93  # a learned template this close already explains the glyph
 PRIOR_SCORE = 0.96  # stands in for the score of a prior-named letter; see Recognizer.match
 
 LETTER_MIN_STRICT = 0.95
+SAME_TILE = 0.98
 SAME_PICTURE = 0.92  # the player's answer that something is no tile holds for a shape this like it
 SAME_COLOR = 20.0
 NEAR = 0.75  # of a square: what stays there on the screen is still the same thing
@@ -205,6 +206,7 @@ class Calibration:
     # background colors of played tiles that differ from their square's own color
     tile_backgrounds: list[np.ndarray] = field(default_factory=list)
     no_tiles: list[NoTile] = field(default_factory=list)
+    blanks: list[np.ndarray] = field(default_factory=list)  # rack tiles that the player named so
     version: int = 1
 
     def add_tile_background(self, lab: np.ndarray, close: float = 10.0) -> bool:
@@ -250,6 +252,15 @@ class Calibration:
         self.no_tiles.append(look)
         del self.no_tiles[:-MAX_NO_TILES]
 
+    def name_rack_tile(self, vec: np.ndarray, letter: str) -> None:
+        """What the player said that a tile of this shape in the rack is."""
+        self.blanks = [v for v in self.blanks if float(v @ vec) <= SAME_TILE]
+        if letter == BLANK:
+            self.blanks.append(vec.astype(np.float32))
+            del self.blanks[:-MAX_TEMPLATES]
+        else:
+            self.add_template(letter, vec, rack=True)
+
     def add_template(self, letter: str, vec: np.ndarray, rack: bool = False) -> None:
         store = self.rack_templates if rack else self.templates
         bucket = store.setdefault(letter, [])
@@ -286,6 +297,7 @@ class Calibration:
             "label_ink": None if self.label_ink is None else self.label_ink.tolist(),
             "tile_backgrounds": [t.tolist() for t in self.tile_backgrounds],
             "no_tiles": [n.to_dict(enc) for n in self.no_tiles],
+            "blanks": [enc(v) for v in self.blanks],
             "blank_value_ink": (
                 None if self.blank_value_ink is None else self.blank_value_ink.tolist()
             ),
@@ -335,6 +347,7 @@ class Calibration:
                 if tile_like(np.array(t, np.float32))
             ],
             no_tiles=[NoTile.from_dict(n, dec) for n in d.get("no_tiles", [])],
+            blanks=[dec(s) for s in d.get("blanks", [])],
             label_ink=(
                 None if d.get("label_ink") is None else np.array(d["label_ink"], np.float32)
             ),
@@ -628,7 +641,6 @@ class Recognizer:
     def __init__(self, calibration: Calibration, profile: Profile):
         self.cal = calibration
         self.profile = profile
-        self.blanks: list[np.ndarray] = []  # rack tiles that the player called blank
         self._keys = [
             [premium_key(profile, r, c) for c in range(profile.width)]
             for r in range(profile.height)
@@ -1008,10 +1020,8 @@ class Recognizer:
                     self.cal.add_no_tile(self.rack_look(blobs[i], img))
                     continue
                 glyph = extract_glyph(blobs[i].crop, blobs[i].ring)
-                if glyph is not None and letter == BLANK:
-                    self.blanks.append(glyph.vec)
-                elif glyph is not None:
-                    self.cal.add_template(letter, glyph.vec, rack=True)
+                if glyph is not None:
+                    self.cal.name_rack_tile(glyph.vec, letter)
         self._rebuild_templates()
 
     def _rack_band(self, img, grid: Grid):
@@ -1044,7 +1054,7 @@ class Recognizer:
                 continue
             letter, s1, s2, _, same = self.match(glyph, "rack")
             unsure = not self.accept("rack", letter, s1, s2, same)
-            if unsure and any(float(v @ glyph.vec) >= SAME_PICTURE for v in self.blanks):
+            if unsure and any(float(v @ glyph.vec) >= SAME_PICTURE for v in self.cal.blanks):
                 out.append(RackRead(None, True, rect=b.rect))
                 continue
             out.append(

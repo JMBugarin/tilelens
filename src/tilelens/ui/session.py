@@ -533,6 +533,7 @@ class LiveSession(QObject):
             len(cal.tile_backgrounds),
             sum(len(v) for v in cal.empty_glyphs.values()),
             [n.spot for n in cal.no_tiles],
+            len(cal.blanks),
         )
         if mark != self._saved_mark:
             if self._saved_mark is not None:
