@@ -371,6 +371,15 @@ def test_the_buttons_of_the_game_are_no_strays():
         cv2.putText(over, "SWAP", (x - 40, y + down + 33), 0, 1.1, (255, 255, 255), 4)
         reading = shown.reader.read(over)
         assert reading.visible and shown.reader.strays(over, reading) == []
+    game.rack[1] = None
     game.tentative = {(5, 9): ("A", False), (5, 10): ("E", False)}
     img = shown.picture()
     assert shown.reader.strays(img, shown.reader.read(img)) == [(5, 9), (5, 10)]
+
+
+def test_played_tiles_that_look_like_rack_tiles_are_no_strays():
+    shown = Shown("harbor", 36)
+    shown.game.rack[0] = None
+    img = shown.picture()
+    reading = shown.reader.read(img)
+    assert len(reading.rack) == 6 and shown.reader.strays(img, reading) == []

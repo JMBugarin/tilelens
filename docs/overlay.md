@@ -100,6 +100,7 @@ dropped or corrected that letter.
 Each square and each rack tile must be in view, and the game must be the window at each of these
 places, with no panel of TileLens over it. The game must also be the app in front. If a tile of
 your rack lies on a square outside the play, no tile moves and the panel asks you to take it back.
+This check does not work if played tiles look like rack tiles and TileLens cannot read them.
 
 **Each tile** trails behind the pointer in Letter League, and it drops on the square under its own
 middle. So TileLens holds the button for at least 0.15 seconds, until a look at the game shows the

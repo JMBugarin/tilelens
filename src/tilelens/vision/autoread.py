@@ -1075,7 +1075,9 @@ class ViewReader:
             tile = found[square] or max(wide / grid.pitch_x, high / grid.pitch_y) < 1.15
             return shape > 0 and tile and all(abs(side - round(side)) < 0.15 for side in sides)
 
-        return [square for square in found if fits(square)]
+        found = [square for square in found if fits(square)]
+        # with more than the rack misses, played tiles of this game look the same
+        return found if len(found) <= self.profile.rack_size - len(reading.rack) else []
 
     def _mark_panels(self, cells, feats: np.ndarray, pictures: dict[int, tuple]) -> None:
         """A panel can have nearly the color of an empty square. It hides the grid lines too,
