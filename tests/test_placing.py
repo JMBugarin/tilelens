@@ -575,10 +575,20 @@ def test_the_button_comes_up_when_the_window_cannot_be_asked():
     assert not table.hand.down and not table.hand.watching
 
 
+@pytest.mark.parametrize("hides", [False, True])
 @pytest.mark.parametrize("now", [False, True])
-def test_the_last_tile_goes_back_when_the_game_moves_in_its_window(now):
+def test_the_last_tile_goes_back_when_the_game_moves_in_its_window(now, hides):
     """Something opens above the game, and a free square lies where the tile was taken."""
     table = Table(rack=["S", *[None] * 6])
+
+    def see():
+        view = truth(table.game)
+        if hides and table.hand.down:  # the tile in the hand hides the square under it
+            near = min(view.squares, key=lambda sq: math.dist(view.squares[sq], table.hand.at))
+            del view.squares[near]
+        return view
+
+    table.see = see
     over, game = drags(table), table.game
     was, let_go = game.geometry, []
     table.hand.frame = (0, 0, 2000, 2000)
