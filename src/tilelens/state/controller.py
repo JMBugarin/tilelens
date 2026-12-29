@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 import time
 from collections import Counter, OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field, replace
 from enum import StrEnum
 from functools import partial
@@ -19,7 +19,14 @@ from tilelens.state.memory import NAMED, BoardMemory, Coverage, KnownTile
 from tilelens.state.names import square_name
 from tilelens.state.position import position_id
 from tilelens.vision.answers import suggest
-from tilelens.vision.lexfix import LexResult, drop_isolated, settle, valid_word_cells
+from tilelens.vision.grid import move_squares
+from tilelens.vision.lexfix import (
+    LexResult,
+    drop_isolated,
+    isolated,
+    settle,
+    valid_word_cells,
+)
 from tilelens.vision.recognizer import (
     COMMITTED,
     RECENT,
@@ -78,14 +85,46 @@ def _look(reading: Reading) -> tuple:
     return reading.signature(), reading.guesses()
 
 
-def _pair_up(some: list[set], others: list[set]) -> bool:
-    """Each set of the first list can have a partner of its own that shares an item with it."""
-    if not some:
-        return True
-    return any(
-        some[0] & other and _pair_up(some[1:], others[:i] + others[i + 1 :])
-        for i, other in enumerate(others)
-    )
+def _alone(some: list[set], others: list[set]) -> list[int]:
+    """Where the first list has sets without a partner, if each one gets a partner of its own
+    from the second list that shares an item with it. The first ones come first."""
+    partner: dict[int, int] = {}
+
+    def find(i: int, tried: set[int]) -> bool:
+        for j, other in enumerate(others):
+            if j not in tried and some[i] & other:
+                tried.add(j)
+                if j not in partner or find(partner[j], tried):
+                    partner[j] = i
+                    return True
+        return False
+
+    return [i for i in range(len(some)) if not find(i, set())]
+
+
+def _new_tiles(
+    known: Counter, size: int, rack: Counter, unclear: list[set], shown: list[set]
+) -> int:
+    """How many clear tiles, in the rack or shown on the board, were not in a rack of that size
+    with these known tiles. A tile that was unclear there can have any letter by now, but an
+    unclear one in the rack is an old tile first."""
+    clear = [{ch} for ch in rack.elements()] + shown
+    then = [{ch} for ch in known.elements()]
+    then += [set().union(*unclear, *clear)] * (size - len(then))
+    return sum(i >= len(unclear) for i in _alone(unclear + clear, then))
+
+
+def _looks(reading: Reading) -> tuple[Counter, list[set]]:
+    """The clear tiles in the rack, and what each unclear one can be."""
+    unclear = [{t.letter, *t.candidates} for t in reading.rack if t.uncertain]
+    return reading.rack_counter(clear=True), unclear
+
+
+def _shows(cell: CellRead) -> set:
+    """What the tile on a square can be in the rack. A blank can show any letter."""
+    if cell.uncertain:
+        return {BLANK, cell.letter, *cell.candidates}
+    return {BLANK} if cell.blank else {BLANK, cell.letter}
 
 
 @dataclass(frozen=True)
@@ -130,7 +169,9 @@ class BoardNews:
     clear: set[tuple[int, int]] = field(default_factory=set)
     unclear: set[tuple[int, int]] = field(default_factory=set)
     highlighted: set[tuple[int, int]] = field(default_factory=set)  # all tiles of the last move
-    letters: Counter = field(default_factory=Counter)  # of the clear ones; BLANK for a blank
+    shown: list[set] = field(default_factory=list)  # what the clear ones can be in the rack
+    changed: set[tuple[int, int]] = field(default_factory=set)  # known tiles, now another one
+    same: int = 0  # known tiles that look as they did
 
 
 class LiveController:
@@ -187,9 +228,12 @@ class LiveController:
         self._looked_at = clock()
         self._force = False
         self._confirmed_rack_size: int | None = None
-        self._most_tiles = 0  # the largest confirmed rack of this game
+        self._own = Counter()  # the player's tiles, in the rack and in the hand
+        self._own_tiles = 0  # how many these are, with the unclear ones
         self._disputed = False  # too little in view tells a known tile from another game's
         self._under_hand = False  # a known tile changed, and the player's hand can explain it
+        self._covered: set[tuple[int, int]] = set()  # known tiles that are under it for sure
+        self._off: tuple[int, int] | None = None  # rows and columns that a view was placed off
         self._searching: str | None = None  # the position the solver works on for us
         self._read: tuple[np.ndarray, Reading] | None = None  # reused for an identical frame
         self._confirmed_at: float | None = None
@@ -209,12 +253,16 @@ class LiveController:
         self._bounds_logged = None
         self._soft_sig = None
         self._soft_since = 0.0
+        self._confirmed_sig = None  # of the look that the confirmed position comes from
         self._assumed: tuple[str, float] | None = None
         self._guessing = False  # the note is about a letter that the word list settles now
         self._guessed: set[tuple[int, int]] = set()
+        # what the confirmed look showed on squares where the position has something else
+        self._read_as: dict[tuple[int, int], str | None] = {}
         self.notice = ""
         self._walled: list = []
         self.unsure: tuple = ()
+        self._unclear_rack: list[set] = []  # what each of its unclear rack tiles can be
         self.hold: HeldPlay | None = None
         self._asked: tuple[Reading, np.ndarray] | None = None
         self._answered = False
@@ -405,7 +453,7 @@ class LiveController:
         if not reading.visible:
             self._not_visible("Board not found in the captured region")
             return
-        other = self._another_game(reading)
+        other = self._another_board(reading)
         if not other:
             self._recall(reading)
         sig = reading.signature()
@@ -416,6 +464,8 @@ class LiveController:
             self._candidate_since = now
             self._count = 1
             self._searching = None
+            if sig == self._confirmed_sig and self._showing():
+                self._soft_sig = None  # the look was only different for a moment
         if self._answered and not changed:
             # the answer changed the reading, not the picture, which was stable already
             self._count = self.stable_frames
@@ -507,7 +557,7 @@ class LiveController:
             hold.unseen_since = None
             self.last_grid = reading.grid
             self.last_frame_size = (frame.shape[1], frame.shape[0])
-            if not self._another_game(reading):
+            if not self._another_board(reading):
                 self._recall(reading)
             hold.short = len(reading.rack) < hold.rack_size
             other = self._left_held_position(reading)
@@ -532,29 +582,59 @@ class LiveController:
     def _left_held_position(self, reading: Reading) -> float | None:
         """None while the view fits the held position and the player's tiles for it. Otherwise
         the seconds that the view must stay: none if the rack is full and the board or the rack
-        is clearly another one, and HAND_AFTER if a tile that is hard to read can explain it."""
+        is clearly another one, and HAND_AFTER if a tile that is hard to read, or that was read in
+        a nearer view, can explain it."""
         hold = self.hold
+        if self._off is not None:
+            return 0.0  # the play was held at a wrong place
         if hold.short:
-            taken, new = self._moved(reading) or (0, (None,))
-            return HAND_AFTER if len(new) > taken else None
+            moved = self._moved(reading)
+            return None if moved is not None and self._by_hand(reading, *moved) else HAND_AFTER
         news = self._news(reading, hand=False)
-        if news is None or self._fresh_letters(reading) > (not hold.seen_short):
+        if (
+            news is None
+            or (news.changed and not self._from_afar(reading, news))
+            or self._fresh_letters(reading) > (not hold.seen_short)
+        ):
             return 0.0
         own = {
             (r, c) for r, c in reading.tentative_squares() if reading.cells[r][c].state == TENTATIVE
         }
         if news.clear - own:
             return 0.0
-        return HAND_AFTER if news.unclear - own or not self._same_rack(reading) else None
+        doubt = news.changed or news.unclear - own or not self._same_rack(reading)
+        return HAND_AFTER if doubt else None
+
+    def _from_afar(self, reading: Reading, news: BoardNews) -> bool:
+        """The tiles that changed were read in a nearer view, and more tiles look as they did."""
+        known = [self.memory.tiles.get(square) for square in news.changed]
+        size = reading.grid.pitch_x
+        nearer = all(tile and size < (1 - SAME_SIZE) * tile.size for tile in known)
+        return nearer and len(known) < news.same
+
+    def _by_hand(self, reading: Reading, taken: int, new: set[tuple[int, int]]) -> bool:
+        """All that is new on the board can be the tiles that left the rack: each one lies on a
+        square, but one can be in the hand and make up to 2 x 2 squares unclear. An unclear shape
+        with no tile beside it is a label."""
+        unclear = {(r, c) for r, c in new if reading.cells[r][c].uncertain}
+        states = COMMITTED, RECENT, TENTATIVE
+        labels = {square for square in unclear if not self._touches_tile(reading, *square, states)}
+        unclear -= labels
+        corners = {(r - i, c - j) for r, c in unclear for i in (0, 1) for j in (0, 1)}
+        blocks = [{(r, c), (r, c + 1), (r + 1, c), (r + 1, c + 1)} for r, c in corners]
+        in_hand = max((len(block & unclear) for block in blocks), default=1)
+        return len(new - labels) - in_hand + 1 <= taken
 
     def _same_rack(self, reading: Reading) -> bool:
         """The rack can still be the confirmed one, if each unclear tile is one that it can be."""
-        known, clear = self.last_confirmed[1], reading.rack_counter(clear=True)
-        then = [{ch} for ch in (known - clear).elements()]
-        then += [{letter, *others} for kind, _, letter, others in self.unsure if kind == "rack"]
-        now = [{ch} for ch in (clear - known).elements()]
-        now += [{t.letter, *t.candidates} for t in reading.rack if t.uncertain]
-        return len(reading.rack) <= self._confirmed_rack_size and _pair_up(then, now)
+        known, (clear, unclear) = self.last_confirmed[1], _looks(reading)
+        then = [{ch} for ch in (known - clear).elements()] + self._unsure_rack()
+        now = [{ch} for ch in (clear - known).elements()] + unclear
+        return len(reading.rack) <= self._confirmed_rack_size and not _alone(then, now)
+
+    def _unsure_rack(self) -> list[set]:
+        """What each unclear tile of the confirmed rack can be."""
+        return self._unclear_rack if self.unsure else []
 
     def _held_unseen(self, now: float) -> None:
         """The board is hidden for a moment (a hand over it): keep the last alignment."""
@@ -586,18 +666,20 @@ class LiveController:
                 self._stable_sig = None  # in the player's hand: look again until it is put down
             self._wait_for_submit()
             return
-        tentative = [reading.cells[r][c] for r, c in reading.tentative_squares()]
-        if not all(cell.uncertain for cell in tentative):
+        if self._unsubmitted(reading):
             self._cancel_search()
             self._drop_plays(WAITING)  # more is new than the player's tiles
             return
-        if self.soft:
-            drop_isolated(reading)
+        looked = [[cell.letter for cell in row] for row in reading.cells]
+        alone = drop_isolated(reading) if self.soft else []
         fixed = self._settle(reading) if self.lexicon is not None else None
         self._guessed = {(r, c) for r, c, _, _ in fixed.changed} if fixed is not None else set()
+        reading.read_as = {(r, c): looked[r][c] for r, c in (*alone, *self._guessed)}
         unclear = self._unclear_tiles(reading)
-        doubted = self._covered(reading, self.memory)
-        if not reading.confident:
+        doubted = self._hidden_tiles(reading, self.memory)
+        if reading.confident:
+            self._soft_sig = None  # what was unclear for a moment can be so again
+        else:
             self._suggest(reading, frame)
             if not self.soft:
                 self._hard_check(reading)
@@ -645,6 +727,20 @@ class LiveController:
         if confirmed is not None:
             confirmed(reading, self._guessed)
         self._confirm(reading.placed(), rack, order, now, doubted)
+        self._keep_look(reading, sig)
+
+    def _unsubmitted(self, reading: Reading) -> bool:
+        """The board shows tiles of the player that are not submitted. Unclear ones can also be
+        labels, or the squares under a tile in the hand. So they count if they were not there
+        before, and if the rack misses a tile for each of them."""
+        squares = reading.tentative_squares()
+        if any(not reading.cells[r][c].uncertain for r, c in squares):
+            return True
+        if self.last_confirmed is not None:
+            known = self.last_confirmed[0]
+            squares = [square for square in squares if not known.is_unknown(*square)]
+        own = sum(reading.cells[r][c].state == TENTATIVE for r, c in squares)
+        return 0 < own <= self.profile.rack_size - len(reading.rack)
 
     def _settle(self, reading: Reading) -> LexResult:
         """Let the word list decide about unclear tiles. If it finds a disputed tile again, that
@@ -661,7 +757,7 @@ class LiveController:
     def _unclear_tiles(self, reading: Reading) -> dict[tuple[int, int], set[str]]:
         """The letters that each unclear tile can be. With a tile out of the rack, an unclear square
         can be the player's hand."""
-        if len(reading.rack) < self._most_tiles:
+        if len(reading.rack) < self._own_tiles:
             return {}
         cells = {(r, c): reading.cells[r][c] for r, c in (*reading.uncertain_cells, *self._guessed)}
         return {
@@ -671,7 +767,7 @@ class LiveController:
         }
 
     @staticmethod
-    def _covered(reading: Reading, memory: BoardMemory) -> list[tuple[int, int]]:
+    def _hidden_tiles(reading: Reading, memory: BoardMemory) -> list[tuple[int, int]]:
         """Squares that hide a tile nobody has read yet: something lies over a part of it."""
         return [square for square in reading.covered_cells if square not in memory.tiles]
 
@@ -708,14 +804,14 @@ class LiveController:
         return reading.rack_counter(clear=True)
 
     @staticmethod
-    def _touches_tile(reading: Reading, r: int, c: int) -> bool:
+    def _touches_tile(reading: Reading, r: int, c: int, states=(COMMITTED, RECENT)) -> bool:
         """A new tile always joins the others, so an unclear square with no tile beside it is
         part of the game's interface, not a tile worth asking about."""
         for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             rr, cc = r + dr, c + dc
             if 0 <= rr < len(reading.cells) and 0 <= cc < len(reading.cells[0]):
                 near = reading.cells[rr][cc]
-                if near.letter and near.state in (COMMITTED, RECENT):
+                if near.letter and near.state in states:
                     return True
         return False
 
@@ -726,6 +822,7 @@ class LiveController:
             for i, t in enumerate(reading.rack)
             if t.uncertain
         ]
+        self._unclear_rack = _looks(reading)[1]
         unsure += [("cell", (r, c), letter, cands) for r, c, letter, cands in self._walled]
         self._walled = []
         notice = ""
@@ -768,7 +865,7 @@ class LiveController:
             self.recognizer.learn_from_corrections(frame, reading, {}, {where: answer})
             if answer == NO_TILE:  # the rack is shorter, but no tile is in the player's hand
                 self._confirmed_rack_size -= 1
-                self._most_tiles -= 1
+                self._own_tiles -= 1
         else:
             tile = None if answer == NO_TILE else (answer.upper(), answer.islower())
             self.recognizer.learn_from_corrections(frame, reading, {where: tile})
@@ -789,14 +886,17 @@ class LiveController:
 
     def _recall(self, reading: Reading) -> None:
         """Played tiles never change, so a known tile settles an unclear read of its square, if
-        the shape there can be its letter. It also settles a clear one that takes it for a similar
-        letter at another zoom. With too little else in view that looks as before, that clear tile
-        can be another game's: then the word list or the player decides."""
+        the shape there can be its letter, or if a tile in the player's hand covers it. It also
+        settles a clear one that takes it for a similar letter at another zoom. With too little
+        else in view that looks as before, that clear tile can be another game's: then the word
+        list or the player decides."""
         for (r, c), known in self.memory.tiles.items():
             cell = reading.cells[r][c]
-            if not cell.letter or cell.state == TENTATIVE:
+            if (r, c) in self._covered:
+                pass
+            elif not cell.letter or cell.state == TENTATIVE:
                 continue
-            if cell.uncertain and not cell.is_other(known.letter):
+            elif cell.uncertain and not cell.is_other(known.letter):
                 if known.score != NAMED and known.letter not in (cell.letter, *cell.candidates):
                     continue
             elif (cell.letter, cell.blank) == known[:2] or not self._misread(reading, cell, known):
@@ -824,6 +924,7 @@ class LiveController:
                 reason="",
                 letter_score=known.score,
                 value=known.stamp,
+                own_value=False,
             )
 
     @staticmethod
@@ -846,12 +947,13 @@ class LiveController:
         board is another game's or a play was taken back. This looks at the view before known
         tiles settle it. A shape that is unclear, or that another zoom can explain, is no proof:
         then more tiles must look as they did than look different."""
-        self._disputed = changed = False
-        odd = same = misread = 0
+        self._disputed, self._under_hand, self._covered = False, False, set()
+        changed = set()
+        odd = same = misread = gone = 0
         for (r, c), known in self.memory.tiles.items():
             cell = reading.cells[r][c]
             if cell.state == TENTATIVE:
-                changed = True
+                changed.add((r, c))
             elif cell.state == UNSEEN or (cell.uncertain and cell.letter is None):
                 continue
             elif cell.no_tile:
@@ -862,10 +964,12 @@ class LiveController:
                 same += cell.letter == known.letter
                 odd += known.letter not in (cell.letter, *cell.candidates)
             elif (cell.letter, cell.blank) == known[:2]:
-                same += 1
-                changed |= bool(known.stamp) and reading.renumbered(cell, known.stamp)
+                if known.stamp and reading.renumbered(cell, known.stamp):
+                    changed.add((r, c))
+                else:
+                    same += 1
             elif not self._similar(reading, cell, known):
-                changed = True
+                changed.add((r, c))
             elif self._misread(reading, cell, known):
                 misread += 1
             else:
@@ -874,21 +978,83 @@ class LiveController:
             cell = reading.cells[r][c]
             if cell.state != UNSEEN and (cell.only_blank or not cell.uncertain):
                 same += cell.letter in letters
-                odd += cell.letter not in letters
+                odd += cell.letter is not None and cell.letter not in letters
+                gone += cell.letter is None
+        if odd or changed:  # else something else than a tile was there
+            odd += gone
         # a tile in the player's hand can lie over a played one
-        out = len(reading.rack) < self._most_tiles
-        in_hand, _ = self._moved(reading) or (0, ())
-        if (changed and not in_hand) or (odd >= max(1, same) and not out):
+        covered = same > 1 and len(changed) <= self._in_hand(reading, changed)
+        moved = changed and not covered and (self._moved(reading) or (0,))[0]
+        if changed and not covered and not moved:
+            return True
+        if odd >= max(1, same) and len(reading.rack) >= self._own_tiles:
             return True
         self._disputed = misread > 0 and odd + misread >= same
-        self._under_hand = changed
+        self._under_hand = bool(changed) and not covered
+        self._covered = changed if covered else set()
         return False
 
+    def _in_hand(self, reading: Reading, over: Collection[tuple[int, int]]) -> int:
+        """How many tiles left the rack and are not on the board. None if the rack, or what lies
+        over these squares, is not all from the tiles that the player had."""
+        shown = [_shows(reading.cells[r][c]) for r, c in over]
+        new = _new_tiles(self._own, self._own_tiles, *_looks(reading), shown)
+        return 0 if new else max(0, self._own_tiles - len(reading.rack))
+
+    def _another_board(self, reading: Reading) -> bool:
+        """The known tiles are not the ones on the board: it shows another game, or the view
+        before was placed wrongly."""
+        other = self._another_game(reading)
+        self._off = self._misplaced(reading, other)
+        return other or self._off is not None
+
+    def _misplaced(self, reading: Reading, other: bool) -> tuple[int, int] | None:
+        """The pattern of a board can repeat, so a view of a part of it can be placed some periods
+        off. Its tiles then turn up that far from the known ones. Returns how far, or (0, 0) if
+        that is so for a part of them only, which are out of view now."""
+        known, cells, period = self.memory.tiles, reading.cells, self.profile.period
+        if period is None or not getattr(self.recognizer, "tracks_view", False):
+            return None
+        away = [(r, c) for r, c in known if cells[r][c].state == UNSEEN]
+        if not away and not other:
+            return None
+        seen: dict[str, list[tuple[int, int]]] = {}
+        for r, row in enumerate(cells):
+            for c, cell in enumerate(row):
+                if cell.letter and not cell.uncertain:
+                    seen.setdefault(cell.letter, []).append((r, c))
+        moves = {
+            (r - r0, c - c0)
+            for (r0, c0), tile in known.items()
+            for r, c in seen.get(tile.letter, ())
+            if not (r - r0) % period[0] and not (c - c0) % period[1]
+        }
+        some_stay = (0, 0) in moves
+        for down, across in moves - {(0, 0)}:
+            tiles = {square: known[square] for square in (away if some_stay else known)}
+            tiles = move_squares(tiles, down, across, len(cells), len(cells[0]))
+            shown = [
+                cells[r][c].letter == tile.letter
+                for (r, c), tile in tiles.items()
+                if cells[r][c].state != UNSEEN and not cells[r][c].uncertain
+            ]
+            if 2 * sum(shown) > len(shown) and sum(shown) >= min(2, len(known)):
+                return (0, 0) if some_stay else (down, across)
+        return None
+
     def _start_over(self, frame) -> Reading:
-        """Forget what belonged to the squares of the old board, and read the picture without it."""
-        self.memory.forget()
+        """Forget what belonged to the squares of the old board, and read the picture without it.
+        If only the place was wrong, the tiles are known and move to their squares."""
         self.last_confirmed = self._assumed = None
-        self._most_tiles = 0
+        if self._off is not None and any(self._off):
+            self.memory.shift(*self._off, self.profile.height, self.profile.width)
+            self.recognizer.shift(*self._off)
+            reading = self.recognizer.read(frame)
+            if not self._another_board(reading):
+                self._recall(reading)
+            return reading
+        self.memory.forget()
+        self._own, self._own_tiles = Counter(), 0
         new_game = getattr(self.recognizer, "new_game", None)
         if new_game is not None:
             new_game()
@@ -917,26 +1083,29 @@ class LiveController:
         else:
             self._drop_plays(WAITING)
 
-    def _fresh_letters(self, reading: Reading) -> int:
-        """How many clear rack tiles the last confirmed rack did not hold. One that was unclear
-        then can have a letter by now."""
-        known = self.last_confirmed[1]
-        fresh = sum((reading.rack_counter(clear=True) - known).values())
-        return max(0, fresh - (self._confirmed_rack_size - sum(known.values())))
+    def _fresh_letters(self, reading: Reading, shown: Collection[set] = ()) -> int:
+        """How many clear tiles, in the rack or shown on the board, the last confirmed rack did
+        not hold."""
+        rack, size = self.last_confirmed[1], self._confirmed_rack_size
+        return _new_tiles(rack, size, *_looks(reading), [*shown])
 
     def _news(self, reading: Reading, hand: bool) -> BoardNews | None:
         """What is new on the board since the last confirmed position. None when a played tile
-        vanished, or changed without a hand over it."""
+        vanished or has another number. A square that looks as it did then is not new, and with
+        every tile in the rack a lone unclear shape is no tile."""
         before = self.last_confirmed[0]
         if (before.height, before.width) != (len(reading.cells), len(reading.cells[0])):
             return None
         news = BoardNews()
         stamps = before.stamps
+        alone = set(isolated(reading, least=1)) if self.soft and not hand else set()
         for r, row in enumerate(reading.cells):
             for c, cell in enumerate(row):
                 if cell.letter and cell.state == RECENT:
                     news.highlighted.add((r, c))
                 if cell.state == UNSEEN or before.is_unknown(r, c):
+                    continue
+                if (cell.uncertain and (r, c) in alone) or self._as_confirmed(reading, r, c):
                     continue
                 was = before.cells[r][c]
                 if cell.uncertain:
@@ -944,19 +1113,41 @@ class LiveController:
                     if was is None and cell.letter is not None:
                         news.unclear.add((r, c))
                     elif was is not None and cell.is_other(was[0]) and not hand:
-                        return None
+                        news.changed.add((r, c))
                     continue
                 now = (cell.letter, cell.blank) if cell.letter else None
                 if now == was:
                     if (r, c) in stamps and reading.renumbered(cell, stamps[(r, c)]):
                         return None
+                    news.same += was is not None
                     continue
-                if now is None or (was is not None and not hand):
+                if now is None:
                     return None
-                news.letters[BLANK if cell.blank else cell.letter] += 1
+                if was is not None and not hand:
+                    news.changed.add((r, c))
+                    continue
+                news.shown.append(_shows(cell))
                 # a played tile never changes: the hand is over it
                 (news.clear if was is None else news.unclear).add((r, c))
         return news
+
+    def _keep_look(self, reading: Reading, sig) -> None:
+        """Remember the look that the confirmed position is from. Squares that are out of view now
+        looked as they did before."""
+        cells = reading.cells
+        away = {(r, c): ch for (r, c), ch in self._read_as.items() if cells[r][c].state == UNSEEN}
+        self._read_as, self._confirmed_sig = away | reading.read_as, sig
+
+    def _as_confirmed(self, reading: Reading, r: int, c: int) -> bool:
+        """The position has something else on this square, but the look that it is from showed
+        this too. A certain letter that was alone there is a tile when another one is beside it."""
+        if (r, c) not in self._read_as:
+            return False
+        cell = reading.cells[r][c]
+        if cell.uncertain and not cell.only_blank:
+            return True
+        joined = not self.last_confirmed[0].get(r, c) and self._touches_tile(reading, r, c)
+        return cell.letter == self._read_as[(r, c)] and not joined
 
     def _moved(self, reading: Reading) -> tuple[int, set[tuple[int, int]]] | None:
         """What the player did since the last confirmed position and did not submit yet: how many
@@ -966,21 +1157,18 @@ class LiveController:
         and tiles from the rack do not count as contradictions; a tile that appeared otherwise,
         or one that changed or vanished without a hand over it, does.
         """
-        if self.last_confirmed is None or self._fresh_letters(reading):
+        if self.last_confirmed is None:
             return None
-        size, known = self._confirmed_rack_size, self.last_confirmed[1]
-        taken = max(0, size - len(reading.rack))
+        taken = max(0, self._confirmed_rack_size - len(reading.rack))
         news = self._news(reading, hand=bool(taken))
+        if news is None or news.changed:
+            return None
         # while tiles are out of the rack, unclear new squares are those tiles: placed, or in
         # the player's hand overlapping up to four squares. With the rack unchanged a new tile
         # is someone else's move.
-        if news is None or len(news.clear) > taken or len(news.unclear) > 4 * taken:
+        if len(news.clear) > taken or len(news.unclear) > 4 * taken:
             return None
-        # the clear ones must show letters that left the rack. A blank, or a tile that was
-        # unclear in the rack, can show any letter.
-        missing = known - reading.rack_counter(clear=True)
-        any_letter = missing.pop(BLANK, 0) + size - sum(known.values())
-        if sum((news.letters - missing).values()) > any_letter:
+        if self._fresh_letters(reading, news.shown):
             return None
         # with an empty bag the rack stays short after a submit; the new tiles are the last move
         # then, so they have its highlight and no other tile does
@@ -1014,7 +1202,7 @@ class LiveController:
         doubted=(),
     ) -> None:
         self._confirmed_rack_size = max(sum(rack.values()), self._rack_tiles)
-        self._most_tiles = max(self._most_tiles, self._confirmed_rack_size)
+        self._keep_own(board, rack)
         board, coverage = self.memory.update(board, rack, doubted)
         self.last_confirmed = (board, Counter(rack), order)
         self._confirmed_at = now
@@ -1047,6 +1235,20 @@ class LiveController:
             return
         self._set(Status.SOLVING, "Solving", **base)
 
+    def _keep_own(self, board: Board, rack: Counter) -> None:
+        """A tile that left the rack and is not on the board is still the player's."""
+        size, out = self._confirmed_rack_size, self._own - rack
+        new = _new_tiles(self._own, self._own_tiles, rack, self._unsure_rack(), [])
+        if new or self.last_confirmed is None:
+            self._own_tiles = size
+        else:
+            before = self.last_confirmed[0]
+            new = (tile for tile in board.tiles() if before.get(tile.row, tile.col) is None)
+            played = out & Counter(BLANK if tile.blank else tile.letter for tile in new)
+            self._own_tiles = max(size, self._own_tiles - played.total())
+            out -= played
+        self._own = rack + out if self._own_tiles > size else Counter(rack)
+
     def _search(self, pid: str, board: Board, rack: Counter) -> None:
         if pid == self._searching:
             return
@@ -1076,7 +1278,7 @@ class LiveController:
             self._settle(reading)
         if not reading.confident:
             return
-        board, _ = memory.update(reading.placed(), rack, self._covered(reading, memory))
+        board, _ = memory.update(reading.placed(), rack, self._hidden_tiles(reading, memory))
         pid = position_id(board, rack, self.profile, self.lexicon_version)
         if pid not in self.cache:
             self._search(pid, board, rack)
@@ -1223,7 +1425,7 @@ class LiveController:
             return False
         rack_counter = Counter(letters)
         self._rack_tiles = len(reading.rack) - no_tiles
-        self._most_tiles = max(0, self._most_tiles - no_tiles)
+        self._own_tiles = max(0, self._own_tiles - no_tiles)
         self._check_reading = self._read = None
         again = self.recognizer.read(frame)
         if again.confident and again.placed() == board and again.rack_counter() == rack_counter:
@@ -1231,6 +1433,8 @@ class LiveController:
             self._candidate_sig = self._stable_sig
         self.memory.keep(reading, self._guessed, {})
         self._confirm(board, rack_counter, letters, self.clock())
+        self._keep_look(reading, self._candidate_sig)
+        self._soft_sig = None
         for (r, c), fix in fixes.items():
             self.memory.tiles.pop((r, c), None)
             if fix.letter and fix.played:

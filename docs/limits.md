@@ -32,16 +32,36 @@
     printed values. If the letter of a blank looks like every other letter, such a calibration
     can still read it as a normal tile without a warning. Calibrate that game again. Letter
     League uses the automatic calibration and does not need this.
-  - On synthetic zoomed views with covered squares, the reader for automatic calibrations
-    flagged 30 of 311 blanks and asked about them. It read none as a normal tile without a
-    warning.
-- **Tile values.** Rack tiles show a letter's own value, which TileLens learns. Played tiles show
+  - On [synthetic zoomed views](../benchmarks/results/vision.json) with panels over the board, the
+    reader for automatic calibrations doubted 21 of 276 blanks. The panel asked about 15 of them,
+    and the word list settled the others. No blank was shown as a normal tile.
+- **Tile values.** Rack tiles show a letter's own value, which TileLens learns if it can read the
+  number without a doubt. Until then it uses the value in the profile. Played tiles show
   the value they scored (premiums applied) and Letter League counts that number when the tile is
   used again, so TileLens reads it per tile. A number it cannot read falls back to the letter's
   own value, which scores such a play too low. No number is read on squares smaller than 44
   screen pixels: enlarge the game's window then. On the labelled board it reads all 14 numbers that
-  differ from the letter's value, from 100% to 150%. A letter that has not been in your rack yet
-  uses the profile's value until it is.
+  differ from the letter's value, from 100% to 150%. In a few fonts with thin or unusual digits, a
+  number can still be read as another one.
+- **Similar letters.** C, D, G, O and Q look nearly the same in a small picture. TileLens asks
+  about them more often than about other letters, until it has seen each of them. If a panel hides
+  a part of a tile, the rest can look like another letter, for example an N like an I.
+- **Automatic calibration needs clear colors.** It finds the board by the colors of its squares
+  and by the light lines between them. It refuses `paper`, which has nearly white squares, and
+  `candy`, where white tiles look like those lines. In `harbor` a played tile looks like a rack
+  tile or a button that lies over the board, so most played tiles stay unknown. The
+  [table of synthetic views](vision.md#zoomed-and-covered-views) shows all three. Calibrate such a
+  game by hand.
+- **A small part of a packed board.** A zoomed view can show few premium squares, and a window can
+  leave only a small part in view. TileLens cannot always tell which part of the board that is.
+  Then it says that it cannot find the board. If a side of the view has few empty squares, the
+  outer row or column can count as not seen.
+- **A board that jumps.** The pattern of the board repeats every 12 squares. If the board moves
+  far between two looks, all known tiles can be out of view. TileLens can then take the view for
+  the part 12 squares away. The same can happen if it moves while a window covers all known tiles,
+  or if the first view of a game shows only a part of the board. When known tiles come into view 12
+  squares off, TileLens moves what it knows to the right squares. If only some of them are off, it
+  forgets the tiles outside the view.
 - **Letter League was tested live on one machine** (macOS 26.6, Apple silicon, Discord's
   windowed and maximized view). Discord's own fullscreen could not be driven from the test
   setup; the panel, overlay and dialogs were verified over a native fullscreen window of
@@ -50,7 +70,8 @@
   cannot be told apart by color. TileLens then goes by the rack: the suggestion stays while
   tiles are missing from it. A tile that you hold in your hand for more than 5 seconds, away from
   the board, counts as gone. Clicking a card holds the suggestion, so your own placing never
-  counts as a change.
+  counts as a change. If a label appears on the board while a tile is missing from the rack,
+  TileLens can take it for that tile.
 - **The end of a game.** When the bag is empty, the rack does not refill after your move. With
   automatic calibration, or in a game that does not highlight the last move, TileLens cannot
   know that the move is complete. It keeps the old suggestion with "Waiting for board" until

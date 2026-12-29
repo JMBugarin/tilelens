@@ -8,6 +8,9 @@ from livegame import Game
 SEEDS = [*range(300), 330, 535, 624, 1506, 2021, 3957, 4146]
 # those that show an old check window that is applied, and a typed rack that is not learned
 CHECKED = [*range(200), 200, 601, 725, 1378]
+# with small movements, labels, moments without a clear tile, and plays taken back in a near view;
+# the last two show a lone letter that the loop had left out when another one joins it
+MORE = [*range(400), 31000080, 31002701]
 # seed, most events and share of equal frames of games that seldom come up: a clear letter of a new
 # game replaced by the old one, a search dropped when a tile is placed, doubted known tiles, a new
 # game that begins with a tile in the hand, and the number of a tile that only the words confirm
@@ -25,6 +28,17 @@ def test_the_loop_ends_at_what_a_new_look_shows(follows):
     for seed in SEEDS:
         game = Game(seed, follows)
         problems = game.play()
+        if problems:
+            wrong[seed] = game.log, problems
+    assert not wrong
+
+
+@pytest.mark.parametrize("follows", [False, True], ids=["calibrated", "found"])
+def test_the_loop_ends_at_what_a_new_look_shows_after_more_kinds_of_events(follows):
+    wrong = {}
+    for seed in MORE:
+        game = Game(seed, follows, more=True)
+        problems = game.play(12)
         if problems:
             wrong[seed] = game.log, problems
     assert not wrong

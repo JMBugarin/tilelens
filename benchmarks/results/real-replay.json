@@ -20,12 +20,12 @@
             614
           ],
           "derived_from_real_frame": true,
-          "cold_read_ms": 156.4,
+          "cold_read_ms": 168.2,
           "warm_read": {
             "n": 15,
-            "median_ms": 2.06,
-            "p95_ms": 16.17,
-            "worst_ms": 16.17
+            "median_ms": 2.18,
+            "p95_ms": 18.22,
+            "worst_ms": 18.22
           },
           "locates_over_run": 1,
           "first_frame": {
@@ -74,12 +74,12 @@
             798
           ],
           "derived_from_real_frame": true,
-          "cold_read_ms": 193.8,
+          "cold_read_ms": 201.6,
           "warm_read": {
             "n": 15,
-            "median_ms": 2.08,
-            "p95_ms": 3.88,
-            "worst_ms": 3.88
+            "median_ms": 2.22,
+            "p95_ms": 4.13,
+            "worst_ms": 4.13
           },
           "locates_over_run": 1,
           "first_frame": {
@@ -128,12 +128,12 @@
             982
           ],
           "derived_from_real_frame": true,
-          "cold_read_ms": 190.8,
+          "cold_read_ms": 206.3,
           "warm_read": {
             "n": 15,
-            "median_ms": 2.27,
-            "p95_ms": 4.35,
-            "worst_ms": 4.35
+            "median_ms": 2.43,
+            "p95_ms": 4.57,
+            "worst_ms": 4.57
           },
           "locates_over_run": 1,
           "first_frame": {
@@ -182,12 +182,12 @@
             1228
           ],
           "derived_from_real_frame": false,
-          "cold_read_ms": 207.5,
+          "cold_read_ms": 223.0,
           "warm_read": {
             "n": 15,
-            "median_ms": 4.75,
-            "p95_ms": 10.29,
-            "worst_ms": 10.29
+            "median_ms": 4.83,
+            "p95_ms": 10.64,
+            "worst_ms": 10.64
           },
           "locates_over_run": 1,
           "first_frame": {
@@ -236,12 +236,12 @@
             1535
           ],
           "derived_from_real_frame": true,
-          "cold_read_ms": 208.8,
+          "cold_read_ms": 225.4,
           "warm_read": {
             "n": 15,
-            "median_ms": 5.59,
-            "p95_ms": 7.34,
-            "worst_ms": 7.34
+            "median_ms": 5.9,
+            "p95_ms": 6.88,
+            "worst_ms": 6.88
           },
           "locates_over_run": 1,
           "first_frame": {
@@ -290,12 +290,12 @@
             1842
           ],
           "derived_from_real_frame": true,
-          "cold_read_ms": 215.9,
+          "cold_read_ms": 233.0,
           "warm_read": {
             "n": 15,
-            "median_ms": 6.25,
-            "p95_ms": 10.18,
-            "worst_ms": 10.18
+            "median_ms": 6.57,
+            "p95_ms": 10.69,
+            "worst_ms": 10.69
           },
           "locates_over_run": 1,
           "first_frame": {
@@ -343,7 +343,7 @@
       "id": "discord-board-turn4",
       "kind": "moves-on-real-board",
       "racks_are_synthetic": true,
-      "word_list": "~/Library/Application Support/tilelens/words/enable1.txt",
+      "word_list": "enable1.txt",
       "word_count": 172823,
       "racks": 40,
       "empty_results": 0,
@@ -358,11 +358,11 @@
       },
       "solve": {
         "n": 40,
-        "median_ms": 9.98,
-        "p95_ms": 54.37,
-        "worst_ms": 56.67
+        "median_ms": 9.92,
+        "p95_ms": 52.6,
+        "worst_ms": 59.47
       },
-      "graph_build_s": 0.38,
+      "graph_build_s": 0.4,
       "scoring_vs_game": "not measured: needs the game's own score before and after a play"
     },
     {
@@ -376,8 +376,9 @@
           "tiles_labelled": 7,
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
-          "values_correct": 7,
-          "read_ms": 4.6,
+          "values_correct": 6,
+          "values_wrong": 0,
+          "read_ms": 7.5,
           "derived_from_real_frame": true
         },
         {
@@ -386,8 +387,9 @@
           "tiles_labelled": 7,
           "letters_correct": 7,
           "letters_named_with_confidence": 6,
-          "values_correct": 7,
-          "read_ms": 4.1,
+          "values_correct": 6,
+          "values_wrong": 0,
+          "read_ms": 7.1,
           "derived_from_real_frame": true
         },
         {
@@ -397,7 +399,8 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 6,
-          "read_ms": 5.0,
+          "values_wrong": 0,
+          "read_ms": 7.9,
           "derived_from_real_frame": true
         },
         {
@@ -407,7 +410,8 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 7,
-          "read_ms": 5.4,
+          "values_wrong": 0,
+          "read_ms": 8.7,
           "derived_from_real_frame": false
         }
       ]
@@ -424,7 +428,8 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 7,
-          "read_ms": 4.2,
+          "values_wrong": 0,
+          "read_ms": 6.5,
           "derived_from_real_frame": true
         },
         {
@@ -434,7 +439,8 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 7,
-          "read_ms": 4.5,
+          "values_wrong": 0,
+          "read_ms": 6.7,
           "derived_from_real_frame": true
         },
         {
@@ -444,7 +450,8 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 7,
-          "read_ms": 4.9,
+          "values_wrong": 0,
+          "read_ms": 7.6,
           "derived_from_real_frame": true
         },
         {
@@ -454,7 +461,8 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 7,
-          "read_ms": 5.2,
+          "values_wrong": 0,
+          "read_ms": 8.2,
           "derived_from_real_frame": false
         }
       ]
@@ -470,8 +478,9 @@
           "tiles_labelled": 7,
           "letters_correct": 7,
           "letters_named_with_confidence": 6,
-          "values_correct": 7,
-          "read_ms": 4.2,
+          "values_correct": 6,
+          "values_wrong": 0,
+          "read_ms": 6.7,
           "derived_from_real_frame": true
         },
         {
@@ -480,8 +489,9 @@
           "tiles_labelled": 7,
           "letters_correct": 7,
           "letters_named_with_confidence": 6,
-          "values_correct": 7,
-          "read_ms": 4.4,
+          "values_correct": 6,
+          "values_wrong": 0,
+          "read_ms": 7.0,
           "derived_from_real_frame": true
         },
         {
@@ -491,7 +501,8 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 6,
           "values_correct": 7,
-          "read_ms": 4.8,
+          "values_wrong": 0,
+          "read_ms": 7.6,
           "derived_from_real_frame": true
         },
         {
@@ -500,8 +511,9 @@
           "tiles_labelled": 7,
           "letters_correct": 7,
           "letters_named_with_confidence": 6,
-          "values_correct": 7,
-          "read_ms": 5.4,
+          "values_correct": 6,
+          "values_wrong": 0,
+          "read_ms": 8.6,
           "derived_from_real_frame": false
         }
       ]
@@ -516,9 +528,10 @@
           "tiles_found": 7,
           "tiles_labelled": 7,
           "letters_correct": 7,
-          "letters_named_with_confidence": 7,
+          "letters_named_with_confidence": 6,
           "values_correct": 6,
-          "read_ms": 3.8,
+          "values_wrong": 0,
+          "read_ms": 6.3,
           "derived_from_real_frame": true
         },
         {
@@ -528,7 +541,8 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 6,
-          "read_ms": 4.3,
+          "values_wrong": 0,
+          "read_ms": 6.7,
           "derived_from_real_frame": true
         },
         {
@@ -538,7 +552,8 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 6,
           "values_correct": 7,
-          "read_ms": 5.1,
+          "values_wrong": 0,
+          "read_ms": 7.8,
           "derived_from_real_frame": true
         },
         {
@@ -547,8 +562,9 @@
           "tiles_labelled": 7,
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
-          "values_correct": 7,
-          "read_ms": 5.6,
+          "values_correct": 6,
+          "values_wrong": 0,
+          "read_ms": 8.2,
           "derived_from_real_frame": false
         }
       ]
@@ -565,7 +581,8 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 6,
-          "read_ms": 3.9,
+          "values_wrong": 0,
+          "read_ms": 6.1,
           "derived_from_real_frame": true
         },
         {
@@ -575,7 +592,8 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 6,
-          "read_ms": 4.5,
+          "values_wrong": 0,
+          "read_ms": 6.6,
           "derived_from_real_frame": true
         },
         {
@@ -585,7 +603,8 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 6,
-          "read_ms": 5.3,
+          "values_wrong": 0,
+          "read_ms": 7.6,
           "derived_from_real_frame": true
         },
         {
@@ -594,8 +613,9 @@
           "tiles_labelled": 7,
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
-          "values_correct": 7,
-          "read_ms": 5.4,
+          "values_correct": 6,
+          "values_wrong": 0,
+          "read_ms": 8.5,
           "derived_from_real_frame": false
         }
       ]
@@ -612,7 +632,8 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 6,
-          "read_ms": 3.9,
+          "values_wrong": 0,
+          "read_ms": 6.4,
           "derived_from_real_frame": true
         },
         {
@@ -622,7 +643,8 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 6,
-          "read_ms": 4.5,
+          "values_wrong": 0,
+          "read_ms": 6.7,
           "derived_from_real_frame": true
         },
         {
@@ -632,7 +654,8 @@
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
           "values_correct": 6,
-          "read_ms": 4.8,
+          "values_wrong": 0,
+          "read_ms": 7.4,
           "derived_from_real_frame": true
         },
         {
@@ -641,8 +664,9 @@
           "tiles_labelled": 7,
           "letters_correct": 7,
           "letters_named_with_confidence": 7,
-          "values_correct": 7,
-          "read_ms": 5.2,
+          "values_correct": 6,
+          "values_wrong": 0,
+          "read_ms": 9.2,
           "derived_from_real_frame": false
         }
       ]

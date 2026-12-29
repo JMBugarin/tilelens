@@ -34,7 +34,7 @@ from tilelens.vision.cells import (
     same_surface,
     to_lab,
 )
-from tilelens.vision.grid import Grid
+from tilelens.vision.grid import Grid, move_squares
 from tilelens.vision.locate import (
     BoardHint,
     BoardNotFound,
@@ -121,6 +121,18 @@ def _gone(cell: CellRead, letter: str) -> bool:
 
 def _same_picture(a: np.ndarray, b: np.ndarray) -> bool:
     return a.shape == b.shape and cv2.norm(a, b, cv2.NORM_INF) <= SAME_PIXEL
+
+
+def _same_lines(a: np.ndarray, b: np.ndarray) -> bool:
+    """Two pictures of a square show its lines at the same place. Noise and another brightness do
+    not count: their difference is about the same in each row and column."""
+    if a.shape != b.shape:
+        return False
+    if np.array_equal(a, b):
+        return True
+    off = cv2.subtract(a, b, dtype=cv2.CV_32F)
+    off -= off.mean(axis=(0, 1))
+    return max(np.abs(off.mean(axis=k)).max() for k in (0, 1)) <= SAME_PIXEL
 
 
 def _copy(cell: CellRead) -> CellRead:
@@ -574,6 +586,7 @@ class ViewReader:
         self.expected = _expected_lab(profile)
         self.keys = self.rec._keys
         self.view: BoardView | None = None
+        self._place: Grid | None = None  # where the board was last, also in another game
         app = profile.appearance
         rack_bgr = app.rack_tile if app and app.rack_tile else None
         self.rack_lab = (
@@ -604,6 +617,7 @@ class ViewReader:
         self._rack_side: tuple[int, float] | None = None  # height of the frame, size of a tile
         self._blob_memo: dict = {}
         self._rings: dict[tuple[int, int], tuple[np.ndarray, np.ndarray]] = {}
+        self._anchors: dict[tuple[int, int], np.ndarray] = {}  # empty squares when it was found
         self._cache_rev: tuple | None = None
         self.values = ValueVotes()
         self.stamp_memory: dict[tuple[int, int, str], int] = {}
@@ -647,14 +661,24 @@ class ViewReader:
         pick = rng.choice(len(rows), size=min(60, len(rows)), replace=False)
         cells = [(int(rows[i]), int(cols[i])) for i in pick]
         rings = self._ring_colors(img, view.grid, cells)
-        ok = premium_seen = premium_ok = 0
+        shown = []
+        premium_seen = premium_ok = 0
         for (r, c), ring in zip(cells, rings, strict=True):
-            d = float(np.linalg.norm(ring - self.expected[r, c]))
-            ok += d < RING_OK
+            ok = float(np.linalg.norm(ring - self.expected[r, c])) < RING_OK
+            if ok:
+                shown.append((r, c))
             if self.profile.premium_at(r, c) is not None:
                 premium_seen += 1
-                premium_ok += d < RING_OK
-        return ok >= 0.45 * len(pick) and (premium_seen < 3 or premium_ok >= 0.6 * premium_seen)
+                premium_ok += ok
+        if len(shown) < 0.45 * len(pick) or (premium_seen >= 3 and premium_ok < 0.6 * premium_seen):
+            return False
+        # a small movement leaves most squares their color, but moves the lines in all of them
+        now = {square: self._rings[square][0] for square in shown}
+        same = [_same_lines(self._anchors[sq], now[sq]) for sq in shown if sq in self._anchors]
+        if 2 * sum(same) < len(same):
+            return False
+        self._anchors = now | self._anchors
+        return True
 
     def _refresh_extent(self, img: np.ndarray) -> None:
         """The board grows as words near its edge: measure its edges again now and then."""
@@ -676,15 +700,16 @@ class ViewReader:
             self._refresh_extent(img)
             return self.view
         before = self.view
-        hint = replace(self.hint, grid=before.grid if before is not None else None)
-        view = locate_board(img, self.profile, hint=hint)
+        view = locate_board(img, self.profile, hint=replace(self.hint, grid=self._place))
         if before is not None and view.stayed:  # a window hid too much of it
             measured = view.extent, view.span, view.canvas
             view = replace(view, extent=before.extent, seen=before.seen)
             view = with_extent(view, measured, self.profile)
-        self.view = view
+        self.view, self._place = view, view.grid
         self._extent_at = time.monotonic()
         self._size = (img.shape[1], img.shape[0])
+        self._anchors = {}
+        self._still_aligned(img, view)  # keeps what the squares show now
         self.locates += 1
         return self.view
 
@@ -889,7 +914,7 @@ class ViewReader:
                 cell.letter and not cell.uncertain for row in reading.cells for cell in row
             ):
                 # the tiles of another game put the view one period off: find the board again
-                self.hint, self.view = BoardHint(), None
+                self.hint, self.view, self._place = BoardHint(), None, None
             return
         if any(reading.cells[r][c].letter or reading.cells[r][c].state for r, c in seen):
             return
@@ -1250,8 +1275,17 @@ class ViewReader:
                 del self.stamp_memory[tile]
         self._cache = {}
 
+    def shift(self, down: int, across: int) -> None:
+        """The view before was placed wrongly: corrections and numbers move to their squares."""
+        by = down, across, self.profile.height, self.profile.width
+        self.board_fixes = move_squares(self.board_fixes, *by)
+        self.stamp_memory = move_squares(self.stamp_memory, *by)
+        self.unconfirmed = set(move_squares(dict.fromkeys(self.unconfirmed), *by))
+        self._cache = {}
+
     def new_game(self) -> None:
-        """Corrections and numbers tied to squares belong to one game."""
+        """Corrections and numbers tied to squares belong to one game. A play that was taken back
+        looks like another game, so the board still is where it was."""
         self.board_fixes.clear()
         self.stamp_memory.clear()
         self.unconfirmed.clear()

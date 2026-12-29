@@ -24,6 +24,7 @@ from typing import NamedTuple
 
 from tilelens.rules.board import Board
 from tilelens.rules.profile import BLANK
+from tilelens.vision.grid import move_squares
 from tilelens.vision.recognizer import COMMITTED, RECENT, UNSEEN, Reading
 
 
@@ -61,6 +62,15 @@ class BoardMemory:
         self.open = False
         self.tiles: dict[tuple[int, int], KnownTile] = {}
         self.unclear: dict[tuple[int, int], set[str]] = {}  # square: what its tile can be
+
+    def shift(self, down: int, across: int, rows: int, cols: int) -> None:
+        """The view before was placed wrongly: its tiles move to their squares. Which other
+        squares it showed does not count."""
+        tiles, unclear = (
+            move_squares(known, down, across, rows, cols) for known in (self.tiles, self.unclear)
+        )
+        self.forget()
+        self.tiles, self.unclear = tiles, unclear
 
     def remember(self, row: int, col: int, tile: tuple[str, bool] | None, size: float) -> None:
         """Keep a tile the player named, as if it had been read there. None: there is no tile."""
