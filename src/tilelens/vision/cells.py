@@ -591,6 +591,43 @@ def find_tile_blobs(
     return blobs
 
 
+def tiles_in_part(
+    img: np.ndarray,
+    tile_lab: np.ndarray,
+    radius: float,
+    places: list[tuple[float, float]],
+    side: float,
+) -> int:
+    """How many of these places (left, top) hold a tile that something hides in part: two or more
+    of its corners are in view, with the color of a tile inside and none beyond both edges."""
+    margin = round(0.2 * side)
+    x0, y0 = (max(0, round(min(at)) - margin) for at in zip(*places, strict=True))
+    x1, y1 = (round(max(at) + side) + margin for at in zip(*places, strict=True))
+    near, _ = _near_mask(img[y0:y1, x0:x1], tile_lab, radius, None)
+
+    def filled(x, y, right, below) -> float:
+        """How much of the color is between two distances from one side and from top or bottom."""
+        (a, b), (c, d) = (
+            sorted(at + side - f * side if far else at + f * side for f in part)
+            for at, far, part in ((x - x0, *right), (y - y0, *below))
+        )
+        area = near[max(0, round(c)) : round(d), max(0, round(a)) : round(b)]
+        return float(area.mean()) if area.size else 1.0
+
+    inside, beyond = (0.08, 0.26), (-0.1, -0.03)
+    found = 0
+    for x, y in places:
+        corners = sum(
+            filled(x, y, (right, inside), (low, inside)) > 0.5
+            and filled(x, y, (right, beyond), (low, inside)) < 0.2
+            and filled(x, y, (right, inside), (low, beyond)) < 0.2
+            for right in (False, True)
+            for low in (False, True)
+        )
+        found += corners >= 2
+    return found
+
+
 def corner_mark_ink(crop_bgr: np.ndarray, background_lab: np.ndarray) -> np.ndarray | None:
     """Color of a point-value mark in either right-hand corner, if there is one."""
     size = crop_bgr.shape[0]

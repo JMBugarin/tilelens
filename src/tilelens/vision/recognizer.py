@@ -554,16 +554,17 @@ class Reading:
         rack = tuple(sorted(("?" if t.uncertain else t.letter or "", t.blank) for t in self.rack))
         # a shuffle changes nothing, unless it moves a tile that the panel asks about
         unclear = tuple(i for i, t in enumerate(self.rack) if t.uncertain)
-        return (cells, rack, unclear, self.rack_covered, self.bounds)
+        return (cells, rack, unclear, self.bounds)
 
     def guesses(self) -> tuple:
-        """What the unclear tiles look like, and the warnings, which can come from a guess."""
+        """What the unclear tiles look like, how many tiles of the rack are covered, and the
+        warnings, which can come from a guess."""
         unclear = [c for row in self.cells for c in row if c.uncertain]
         unclear += [t for t in self.rack if t.uncertain]
         looks = [
             (t.letter, t.blank, t.candidates, getattr(t, "blank_unsure", False)) for t in unclear
         ]
-        return (*looks, *self.warnings)
+        return (*looks, self.rack_covered, *self.warnings)
 
 
 _PRIORS: tuple[list[str], np.ndarray] | None = None
