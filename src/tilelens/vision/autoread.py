@@ -1020,11 +1020,11 @@ class ViewReader:
             return CellRead()
         lab = to_lab(crop_)
         if _corner_covered(crop_, feat, lab):
-            return CellRead(state=UNSEEN)
+            return CellRead(state=UNSEEN, under=True)
         glyph = self._outline(r, c, feat, crop_, lab)
         key = self.keys[r][c]
         if glyph is None or glyph.ink_fraction < NO_INK:
-            return CellRead() if ring_ok else CellRead(state=UNSEEN)
+            return CellRead() if ring_ok else CellRead(state=UNSEEN, under=True)
         letter, s1, s2, cands, same = self.rec.match(glyph, "board")
         for vec, fixed, blank in reversed(self.board_fixes.get((r, c), ())):
             like = float(vec @ glyph.vec)
@@ -1065,11 +1065,11 @@ class ViewReader:
         if label and ring_ok:
             return CellRead()
         if glyph.touches_edge:
-            return CellRead(state=UNSEEN)
+            return CellRead(state=UNSEEN, under=True)
         if not ring_ok and self._rack_look(feat) and float(glyph.ink[0]) > LIGHT_INK:
             # a rack tile's color with its light lettering is a rack tile or a button in the
             # game's interface (PASS TURN), never a tile that has been played on the board
-            return CellRead(state=UNSEEN, foreign=True)
+            return CellRead(state=UNSEEN, foreign=True, under=True)
         accepted = self.rec.surely(glyph.vec, "board", letter, s1, s2, same)
         blank, unsure, why = self._blank_decision(glyph, feat[:3])
         tile = CellRead(letter, blank, COMMITTED, True, "", s1, cands, blank_unsure=unsure)
@@ -1081,7 +1081,7 @@ class ViewReader:
                     self._new_colors.append((r, c, feat[:3].copy()))
                 tile.reason = NEW_COLOR
                 return tile
-            return CellRead(state=UNSEEN)
+            return CellRead(state=UNSEEN, under=True)
         if ring_ok and unmarked:
             tile.blank = tile.blank_unsure = True
             tile.reason = "square label or blank tile?"
@@ -1092,10 +1092,10 @@ class ViewReader:
         if contrast >= LETTER_CONTRAST:
             # a sign, and a tile can lie under it
             if ring_ok and not glyph.value_mark and not letter_like(glyph.vec, s1):
-                return CellRead(state=UNSEEN)
+                return CellRead(state=UNSEEN, under=True)
             tile.reason = "letter is unclear"
             return tile
-        return CellRead() if ring_ok else CellRead(state=UNSEEN)
+        return CellRead() if ring_ok else CellRead(state=UNSEEN, under=True)
 
     def _covered(self, cell: CellRead, r: int, c: int, feat: np.ndarray, over) -> CellRead:
         """A letter on something that lies over the board is no tile (a sign or an icon of the
