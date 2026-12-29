@@ -206,6 +206,10 @@ def test_a_rack_tile_can_be_named_a_blank():
     game.show(rack_screen())
     assert game.answer("rack", 2, "?") == []
     assert game.loop.snapshot.rack == Counter("AN?AIKW")
+    cal = Calibration.from_json(game.loop.recognizer.cal.to_json())
+    later = Game(ViewReader(cal, game.loop.recognizer.profile))
+    assert later.show(rack_screen()) == []
+    assert later.loop.snapshot.rack == Counter("AN?AIKW")
 
 
 @pytest.fixture

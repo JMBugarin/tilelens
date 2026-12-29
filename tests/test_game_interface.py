@@ -140,6 +140,28 @@ def test_the_bag_over_the_rack_hides_tiles_but_is_none(at):
             assert "*" not in tiles and all(ch in left for ch in tiles), (look, taken, tiles)
 
 
+def scanned(theme):
+    profile = with_appearance(demo_profile("demo_garden"), theme)
+    first = random_scene(1000, theme=theme, cell=40, tentative=False, min_turn=8)
+    img, labels = render_view(first, ViewSpec())
+    return ViewReader(calibrate_auto(img, profile, truth_rack(labels)), profile)
+
+
+def test_the_panel_says_that_a_rack_tile_is_covered():
+    """The bag hides the lower edge of the K, and a panel the upper edge of the Q."""
+    reader = new_reader()
+    reader.read(gameui.screen(bag_at=None))
+    asked, loop = watch(reader, [gameui.screen(bag_at=(1200, 1560))] * 12)
+    assert "K" not in rack_of(loop.last_reading) and asked == []
+    assert loop.snapshot.notice == "A rack tile is partly covered; plays leave it out."
+
+    scene = random_scene(5610, theme="apricot", cell=44, tentative=False, min_turn=6)
+    img, labels = render_view(scene, random_view(random.Random(5610), (1600, 1000)))
+    _, loop = watch(scanned("apricot"), [img] * 12)
+    assert "Q" in truth_rack(labels) and "Q" not in rack_of(loop.last_reading)
+    assert "A rack tile is partly covered" in loop.snapshot.notice
+
+
 @pytest.mark.parametrize("look", LOOKS)
 @pytest.mark.parametrize("view", VIEWS, ids=lambda v: f"zoom {v[0]}")
 def test_the_bag_over_the_board_is_no_tile(view, look):
@@ -263,6 +285,49 @@ def test_tiles_that_touch_do_not_lie_over_each_other():
                 assert lies_across(img, reading.grid.cell_rect(r, c)) is None
                 assert reading.cells[r][c].letter == labels["board"][r][c]["letter"]
     assert pairs >= 12
+
+
+@pytest.mark.parametrize(
+    "theme, seed, size, square",
+    [("apricot", 8002, (480, 340), (5, 0)), ("apricot", 8003, (480, 340), (10, 0)),
+     ("meadow", 8001, (700, 470), (1, 10)), ("meadow", 8002, (700, 470), (5, 1))],
+)  # fmt: skip
+def test_the_border_and_the_next_tile_do_not_lie_over_a_tile(theme, seed, size, square):
+    """White tiles beside the white border, and tiles where the squares are found a little beside
+    them: nothing hides them, so they are read or asked about."""
+    scene = random_scene(seed, theme=theme, cell=48, tentative=False, min_turn=10)
+    img, labels = render_view(scene, ViewSpec(size))
+    asked, loop = watch(scanned(theme), [img] * 12)
+    assert labels["view"]["visible"][square[0]][square[1]]
+    letter = labels["board"][square[0]][square[1]]["letter"]
+    known = loop.snapshot.board.cells[square[0]][square[1]]
+    assert ("cell", square) in [q[:2] for q in asked] or known == (letter, False)
+
+
+def test_a_calibration_by_hand_reads_the_tiles_at_the_border():
+    reader = Recognizer(calibrate_on("mosaic", [1100, 1101, 1102], 24), demo_profile("demo_garden"))
+    for seed in (8000, 8003):
+        img, labels = render(
+            random_scene(seed, theme="mosaic", cell=24, tentative=False, min_turn=10)
+        )
+        for row, truth in zip(reader.read(img).cells, labels["board"], strict=True):
+            for cell, tile in zip(row, truth, strict=True):
+                assert not tile or cell.uncertain or cell.letter == tile["letter"]
+
+
+def test_a_letter_that_looks_unlike_every_font_is_asked_about():
+    """Slanted, or with a corner of its label: it is on the color of a tile, or it has a value."""
+    for seed, square, blank in ((8001, (5, 12), False), (8002, (8, 9), True)):
+        scene = random_scene(seed, theme="ember", cell=48, tentative=False, min_turn=10)
+        img, labels = render_view(scene, ViewSpec((640, 440)))
+        tile = labels["board"][square[0]][square[1]]
+        assert (tile["letter"], tile["blank"]) == ("A", blank)
+        asked, _ = watch(scanned("ember"), [img] * 12)
+        assert ("cell", square) in [q[:2] for q in asked]
+    reader = Recognizer(calibrate_on("mosaic", [1100, 1101, 1102], 24), demo_profile("demo_garden"))
+    scene = random_scene(8001, theme="mosaic", cell=24, tentative=False, min_turn=10)
+    img, labels = render(scene)
+    assert labels["board"][3][9]["letter"] == "T" and reader.read(img).cells[3][9].uncertain
 
 
 def test_a_covered_tile_is_a_wall_and_a_known_one_stays_known():

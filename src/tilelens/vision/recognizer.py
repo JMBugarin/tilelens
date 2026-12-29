@@ -22,6 +22,7 @@ from tilelens.vision.cells import (
     board_features,
     extract_glyph,
     find_tile_blobs,
+    is_whole,
     lies_across,
     off_line,
     one_digit,
@@ -60,6 +61,7 @@ PRIOR_SKIP = 0.93  # a learned template this close already explains the glyph
 PRIOR_SCORE = 0.96  # stands in for the score of a prior-named letter; see Recognizer.match
 
 LETTER_MIN_STRICT = 0.95
+SAME_TILE = 0.98
 SAME_PICTURE = 0.92  # the player's answer that something is no tile holds for a shape this like it
 SAME_COLOR = 20.0
 NEAR = 0.75  # of a square: what stays there on the screen is still the same thing
@@ -204,6 +206,7 @@ class Calibration:
     # background colors of played tiles that differ from their square's own color
     tile_backgrounds: list[np.ndarray] = field(default_factory=list)
     no_tiles: list[NoTile] = field(default_factory=list)
+    blanks: list[np.ndarray] = field(default_factory=list)  # rack tiles that the player named so
     version: int = 1
 
     def add_tile_background(self, lab: np.ndarray, close: float = 10.0) -> bool:
@@ -249,6 +252,15 @@ class Calibration:
         self.no_tiles.append(look)
         del self.no_tiles[:-MAX_NO_TILES]
 
+    def name_rack_tile(self, vec: np.ndarray, letter: str) -> None:
+        """What the player said that a tile of this shape in the rack is."""
+        self.blanks = [v for v in self.blanks if float(v @ vec) <= SAME_TILE]
+        if letter == BLANK:
+            self.blanks.append(vec.astype(np.float32))
+            del self.blanks[:-MAX_TEMPLATES]
+        else:
+            self.add_template(letter, vec, rack=True)
+
     def add_template(self, letter: str, vec: np.ndarray, rack: bool = False) -> None:
         store = self.rack_templates if rack else self.templates
         bucket = store.setdefault(letter, [])
@@ -285,6 +297,7 @@ class Calibration:
             "label_ink": None if self.label_ink is None else self.label_ink.tolist(),
             "tile_backgrounds": [t.tolist() for t in self.tile_backgrounds],
             "no_tiles": [n.to_dict(enc) for n in self.no_tiles],
+            "blanks": [enc(v) for v in self.blanks],
             "blank_value_ink": (
                 None if self.blank_value_ink is None else self.blank_value_ink.tolist()
             ),
@@ -334,6 +347,7 @@ class Calibration:
                 if tile_like(np.array(t, np.float32))
             ],
             no_tiles=[NoTile.from_dict(n, dec) for n in d.get("no_tiles", [])],
+            blanks=[dec(s) for s in d.get("blanks", [])],
             label_ink=(
                 None if d.get("label_ink") is None else np.array(d["label_ink"], np.float32)
             ),
@@ -429,6 +443,7 @@ class Reading:
     bounds: tuple[int, int, int, int] | None = None  # first/last row and column of the board
     start_open: bool = False  # every visible start square is empty: no word has been played
     star_seen: bool = False
+    rack_covered: int = 0  # rack tiles that are not read, because something lies over a part
     features: np.ndarray | None = field(default=None, repr=False)
     crops: list | None = field(default=None, repr=False)
 
@@ -539,7 +554,7 @@ class Reading:
         rack = tuple(sorted(("?" if t.uncertain else t.letter or "", t.blank) for t in self.rack))
         # a shuffle changes nothing, unless it moves a tile that the panel asks about
         unclear = tuple(i for i, t in enumerate(self.rack) if t.uncertain)
-        return (cells, rack, unclear, self.bounds)
+        return (cells, rack, unclear, self.rack_covered, self.bounds)
 
     def guesses(self) -> tuple:
         """What the unclear tiles look like, and the warnings, which can come from a guess."""
@@ -611,6 +626,11 @@ def left_out(seen: NoTile, look: NoTile) -> CellRead:
     return CellRead(state=UNSEEN)
 
 
+def is_clear(cell: CellRead) -> bool:
+    """A letter with its value, both without a doubt."""
+    return bool(cell.letter) and not cell.uncertain and not cell.blank
+
+
 def least_across(cell: CellRead) -> float:
     return A_LITTLE if cell.uncertain and not cell.only_blank else ACROSS
 
@@ -621,7 +641,6 @@ class Recognizer:
     def __init__(self, calibration: Calibration, profile: Profile):
         self.cal = calibration
         self.profile = profile
-        self.blanks: list[np.ndarray] = []  # rack tiles that the player called blank
         self._keys = [
             [premium_key(profile, r, c) for c in range(profile.width)]
             for r in range(profile.height)
@@ -862,7 +881,8 @@ class Recognizer:
                 cell.letter, cell.letter_score, cell.candidates = letter, s1, cands
                 if not self.accept("board", letter, s1, s2, same):
                     # a part of something over the board, or the square's own label at another size
-                    if d_empty < MATCH and not rescaled and not letter_like(glyph.vec, s1):
+                    empty = d_empty < MATCH and not (glyph.value_mark and d_tile < d_empty)
+                    if empty and not rescaled and not letter_like(glyph.vec, s1):
                         row.append(CellRead(state=UNSEEN))
                         continue
                     cell.uncertain, cell.reason = True, "letter is unclear"
@@ -900,6 +920,9 @@ class Recognizer:
             (r, c): lies_across(img, grid.cell_rect(r, c), least_across(cells[r][c]))
             for r, c in found
         }
+        for r, c in found:
+            if over[r, c] is not None and cells[r][c].letter:
+                over[r, c] = None if is_whole(img, grid.cell_rect(r, c)) else over[r, c]
         clear = [over[r, c] for r, c in found if not cells[r][c].uncertain]
         joined = 2 * sum(o is not None for o in clear) > len(clear)  # no line between two tiles
         for r, c in found:
@@ -907,6 +930,8 @@ class Recognizer:
             if over[r, c] is None or (joined and not cell.uncertain):
                 continue
             color, hides = over[r, c]
+            if is_clear(cell) and not hides:
+                continue
             on_it = same_surface(color, feats[r, c])
             if on_it or hides or (cell.uncertain and not cell.only_blank):
                 cells[r][c] = CellRead(state=UNSEEN, covered=bool(cell.letter) and not on_it)
@@ -995,10 +1020,8 @@ class Recognizer:
                     self.cal.add_no_tile(self.rack_look(blobs[i], img))
                     continue
                 glyph = extract_glyph(blobs[i].crop, blobs[i].ring)
-                if glyph is not None and letter == BLANK:
-                    self.blanks.append(glyph.vec)
-                elif glyph is not None:
-                    self.cal.add_template(letter, glyph.vec, rack=True)
+                if glyph is not None:
+                    self.cal.name_rack_tile(glyph.vec, letter)
         self._rebuild_templates()
 
     def _rack_band(self, img, grid: Grid):
@@ -1031,7 +1054,7 @@ class Recognizer:
                 continue
             letter, s1, s2, _, same = self.match(glyph, "rack")
             unsure = not self.accept("rack", letter, s1, s2, same)
-            if unsure and any(float(v @ glyph.vec) >= SAME_PICTURE for v in self.blanks):
+            if unsure and any(float(v @ glyph.vec) >= SAME_PICTURE for v in self.cal.blanks):
                 out.append(RackRead(None, True, rect=b.rect))
                 continue
             out.append(

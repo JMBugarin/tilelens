@@ -25,12 +25,14 @@ from tilelens.vision.cells import (
     crop,
     extract_glyph,
     find_tile_blobs,
+    is_whole,
     lies_across,
     margin_of,
     median_over,
     off_line,
     one_digit,
     patch_features,
+    reach_of,
     same_surface,
     to_lab,
 )
@@ -52,6 +54,7 @@ from tilelens.vision.recognizer import (
     HOME,
     NO_INK,
     RECENT,
+    SAME_TILE,
     TENTATIVE,
     UNSEEN,
     Calibration,
@@ -62,6 +65,7 @@ from tilelens.vision.recognizer import (
     RackRead,
     Reading,
     Recognizer,
+    is_clear,
     least_across,
     left_out,
     letter_like,
@@ -85,7 +89,6 @@ TILE_BACKGROUND = 14.0
 CORNER_COVERED = 30.0
 EDGE_COVERED = 45.0
 FIX_MATCH = 0.9
-SAME_TILE = 0.98
 SAME_TILE_LEAD = 0.02
 UNMARKED_LETTER = 0.9
 LABEL_INK = 25.0
@@ -778,7 +781,7 @@ class ViewReader:
             return reading
         grid = view.grid
         rack = self._read_rack(img, view)
-        rack_glyphs = self.last_rack_glyphs
+        rack_glyphs, rack_covered = self.last_rack_glyphs, self.last_rack_covered
         board_img, board_grid = work_frame(img, grid)
         rows, cols = self.profile.height, self.profile.width
         covered = _covered_by(grid, rows, cols, [t.rect for t in rack if t.rect is not None])
@@ -815,7 +818,8 @@ class ViewReader:
             hit = self._cache.get(key)
             around = None
             if hit is not None and hit[4] is not None:
-                around = crop(board_img, (x - edge, y - edge, bw + 2 * edge, bh + 2 * edge))
+                m = (hit[4].shape[1] - bw) // 2
+                around = crop(board_img, (x - m, y - m, bw + 2 * m, bh + 2 * m))
             if (
                 hit is not None
                 and hit[0].shape == raw.shape
@@ -837,9 +841,12 @@ class ViewReader:
                 cell = self._read_cell(r, c, feat, crop_)
                 around = None
                 if cell.letter or (cell == CellRead() and self._off_color(r, c, feat)):
-                    around = crop(board_img, (x - edge, y - edge, bw + 2 * edge, bh + 2 * edge))
-                    around = around.copy()
-                    over = lies_across(board_img, (x, y, bw, bh), least_across(cell))
+                    rect, m = (x, y, bw, bh), edge
+                    over = lies_across(board_img, rect, least_across(cell))
+                    if over is not None and cell.letter:
+                        m = reach_of(bw)
+                        over = None if is_whole(board_img, rect) else over
+                    around = crop(board_img, (x - m, y - m, bw + 2 * m, bh + 2 * m)).copy()
                     cell = self._covered(cell, r, c, feat, over)
                 if (
                     cell.letter
@@ -879,6 +886,7 @@ class ViewReader:
         reading.crops = [NO_CROP if x is None else x for x in crops]
         reading.view = view
         reading.rack_glyphs = rack_glyphs
+        reading.rack_covered = rack_covered
         reading.base_values = self.known_values
         reading.bounds = view.extent
         self._remember_tiles(reading)
@@ -1070,7 +1078,7 @@ class ViewReader:
             return tile
         if contrast >= LETTER_CONTRAST:
             # a sign, and a tile can lie under it
-            if not glyph.value_mark and not letter_like(glyph.vec, s1):
+            if ring_ok and not glyph.value_mark and not letter_like(glyph.vec, s1):
                 return CellRead(state=UNSEEN)
             tile.reason = "letter is unclear"
             return tile
@@ -1078,10 +1086,13 @@ class ViewReader:
 
     def _covered(self, cell: CellRead, r: int, c: int, feat: np.ndarray, over) -> CellRead:
         """A letter on something that lies over the board is no tile (a sign or an icon of the
-        game). A tile whose letter is hidden in part, or unclear beside that thing, is not read."""
+        game), unless it is clear and has a value. A tile whose letter is hidden in part, or
+        unclear beside that thing, is not read."""
         if over is None:
             return cell
         color, hides = over
+        if is_clear(cell) and not hides:
+            return cell
         if same_surface(color, feat):
             cell = CellRead(state=UNSEEN, foreign=True)
         elif hides or (cell.uncertain and not cell.only_blank):
@@ -1133,7 +1144,7 @@ class ViewReader:
     def _read_rack(self, img: np.ndarray, view: BoardView | None = None) -> list[RackRead]:
         radius = max(18.0, self.cal.rack_proto.radius * 3)
         out = []
-        self.last_rack_glyphs = []
+        self.last_rack_glyphs, self.last_rack_covered = [], 0
         blobs = self._find_rack(img, view, radius)
         side = np.median([s for b in blobs for s in b.rect[2:]]) if blobs else 0
         for b in blobs:
@@ -1153,6 +1164,7 @@ class ViewReader:
                     continue
                 if min(b.rect[2:]) < CUT * side:  # something lies over a part of this tile
                     self.last_rack_glyphs.pop()
+                    self.last_rack_covered += 1
                     continue
             out.append(
                 RackRead(
@@ -1165,7 +1177,8 @@ class ViewReader:
         """The letter of a tile that looked like this when the player named it or when the rack
         was confirmed. An answer for one tile says nothing about a similar letter."""
         seen = {"": 0.0}
-        for v, ch in (*self.rack_fixes, *self.rack_memory):
+        blanks = ((v, BLANK) for v in self.cal.blanks)
+        for v, ch in (*self.rack_fixes, *self.rack_memory, *blanks):
             seen[ch] = max(seen.get(ch, 0.0), float(v @ vec))
         (known, score), *others = sorted(seen.items(), key=lambda kv: -kv[1])
         clear = not others or score > others[0][1] + SAME_TILE_LEAD
@@ -1204,9 +1217,9 @@ class ViewReader:
                 self.rack_memory = [
                     (v, ch) for v, ch in self.rack_memory if float(v @ vec) <= SAME_TILE
                 ]
-                self.rack_fixes.append((vec, letter))
                 if letter != BLANK:
-                    self.cal.add_template(letter, vec, rack=True)
+                    self.rack_fixes.append((vec, letter))
+                self.cal.name_rack_tile(vec, letter)
         self.rec._rebuild_templates()
 
     def _no_rack_tile(self, img, reading: Reading, i: int) -> None:

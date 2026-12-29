@@ -25,7 +25,7 @@ from tilelens.ui.design import Appearance  # noqa: E402
 from tilelens.ui.main_window import MainWindow  # noqa: E402
 from tilelens.ui.session import LiveSession  # noqa: E402
 from tilelens.ui.settings import Settings  # noqa: E402
-from tilelens.vision.recognizer import calibrate  # noqa: E402
+from tilelens.vision.recognizer import Calibration, calibrate  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -396,6 +396,20 @@ def test_learned_values_reach_the_reader_and_the_loop(qapp, calibration, tmp_pat
     assert learned == [{"A": 2}] and not session.controller.memory.tiles
     assert until(qapp, session).status == Status.READY and session.controller.memory.tiles
     session.stop()
+
+
+def test_a_tile_that_the_player_named_a_blank_is_saved(tmp_path, calibration):
+    cal, path = copy.deepcopy(calibration), tmp_path / "calibration.json"
+    session = SimpleNamespace(
+        _saved_mark=None, recognizer=SimpleNamespace(cal=cal), calibration_path=lambda: path
+    )
+    for named in (False, True):
+        if named:
+            cal.name_rack_tile(np.eye(1, 24 * 24, dtype=np.float32)[0], "?")
+        session._saved_at = float("-inf")
+        LiveSession._save_learning(session)
+        assert path.exists() == named
+    assert len(Calibration.load(path).blanks) == 1
 
 
 def test_confirmations_are_toasts_and_problems_stay_messages(
