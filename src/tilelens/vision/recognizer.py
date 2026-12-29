@@ -822,6 +822,7 @@ class Recognizer:
         grid = self.grid_for(img)
         feats, crops = board_features(img, grid)
         rows, cols = grid.rows, grid.cols
+        rescaled = abs(grid.pitch_x / self.cal.grid.pitch_x - 1) > SCALE_TOLERANCE
         cells: list[list[CellRead]] = []
         matched = 0
         for r in range(rows):
@@ -857,8 +858,9 @@ class Recognizer:
                 letter, s1, s2, cands, same = self.match(glyph, "board")
                 cell.letter, cell.letter_score, cell.candidates = letter, s1, cands
                 if not self.accept("board", letter, s1, s2, same):
-                    if d_empty < MATCH and not letter_like(glyph.vec, s1):
-                        row.append(CellRead(state=UNSEEN))  # a part of something over the board
+                    # a part of something over the board, or the square's own label at another size
+                    if d_empty < MATCH and not rescaled and not letter_like(glyph.vec, s1):
+                        row.append(CellRead(state=UNSEEN))
                         continue
                     cell.uncertain, cell.reason = True, "letter is unclear"
                 blank, unsure, why = self._blank_decision(glyph, v[:3])
@@ -878,8 +880,7 @@ class Recognizer:
         warnings = []
         if visible:
             warnings = self._sanity(cells, rack)
-            ratio = grid.pitch_x / self.cal.grid.pitch_x
-            if abs(ratio - 1) > SCALE_TOLERANCE:
+            if rescaled:
                 warnings.append(SCALE_CHANGED)
         reading = Reading(cells, rack, grid, visible, time.perf_counter() - t0, warnings)
         reading.features = feats
