@@ -619,6 +619,7 @@ class ViewReader:
         self.hint = BoardHint()
         self.starts = {tuple(sq) for sq in profile.start_squares}
         self._signs: dict[tuple[int, int], np.ndarray] = {}
+        self._seen_signs: dict[tuple[int, int], np.ndarray] = {}  # in the last look
         # with a repeating pattern, a view can be placed one period off: the star shows it
         down, across = profile.period or (profile.height, profile.width)
         self.star_squares = {
@@ -897,7 +898,8 @@ class ViewReader:
                         cells[r][c] = self._read_cell(r, c, feats[r, c], crops[r * cols + c])
         seen = {(r, c) for r, c in self.starts if view.visible[r, c] and not covered[r, c]}
         seen = {(r, c) for r, c in seen if self._own_color(r, c, feats[r, c])}
-        open_starts(cells, crops, seen, len(rack) == self.profile.rack_size, self._signs)
+        whole = len(rack) == self.profile.rack_size
+        self._seen_signs = open_starts(cells, crops, seen, whole, self._signs)
         reading = Reading(cells, rack, grid, True, time.perf_counter() - t0, [])
         self._mark_start(reading, view, covered)
         reading.features = feats
@@ -1291,6 +1293,7 @@ class ViewReader:
     def forget_no_tiles(self) -> None:
         """The player takes back what was called no tile, and the rack is looked for afresh."""
         self.rec.forget_no_tiles()
+        self._signs.clear()
         self._rack_band = self._rack_side = None
         self.answers += 1
 
@@ -1319,6 +1322,7 @@ class ViewReader:
         def empty(r, c):
             return reading.cells[r][c].letter is None and reading.cells[r][c].state is None
 
+        self._signs |= self._seen_signs
         if self.view is not None:
             self._confirmed_place = self.view.grid
         self.unconfirmed = {tile for tile in self.unconfirmed if not clear(*tile)}

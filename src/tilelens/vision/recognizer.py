@@ -49,8 +49,9 @@ MAX_TEMPLATES = 8
 MAX_NO_TILES = 40
 HOME = {"cell": "board", "rack": "rack"}
 NO_INK = 0.012  # less of a square than this is no letter
-SIGN = 12  # the size of the picture that tells the sign on a start square
-SAME_SIGN = 10.0, 40.0  # it differs by less than this on average, and at any point
+SIGN = 24  # the size of the picture that tells the sign on a start square
+SIGN_EDGE = 3  # of it: the grid can be off by this, and a tile beside it can reach so far
+SAME_SIGN = 16.0  # the sign is within 11 of itself at any zoom, and each tile is 24 or more off
 
 
 EMPTY_MATCH = 0.85
@@ -646,10 +647,12 @@ def is_clear(cell: CellRead) -> bool:
     return bool(cell.letter) and not cell.uncertain and not cell.blank
 
 
-def open_starts(cells: list[list[CellRead]], crops, starts, whole_rack: bool, signs: dict) -> None:
+def open_starts(cells: list[list[CellRead]], crops, starts, whole_rack: bool, signs: dict) -> dict:
     """A game can draw any sign on a start square. A first word also has a tile beside it, so with
-    none there, and with no tile missing from the rack, a start square shows only that sign. After
-    that its picture is known, also while the player lays the first tiles."""
+    none there, and with no tile missing from the rack, a start square shows only that sign. When
+    the loop confirms such a look, its picture is known, also while the player lays the first tiles.
+    For a moment the first tile of a word can be alone too. Returns the pictures of this look."""
+    alone = {}
     for r, c in starts:
         if cells[r][c].star or is_clear(cells[r][c]):
             continue
@@ -661,14 +664,18 @@ def open_starts(cells: list[list[CellRead]], crops, starts, whole_rack: bool, si
         ]
         beside = [x for x in beside if x is not cells[r][c]]
         if whole_rack and all(x == CellRead() for x in beside):
-            signs[r, c] = look
+            alone[r, c] = look
+            cells[r][c] = CellRead()
+            continue
         if (r, c) not in signs:
             continue
-        off = np.linalg.norm(look - signs[r, c], axis=2)
-        if off.mean() < SAME_SIGN[0] and off.max() < SAME_SIGN[1]:
+        middle = look[SIGN_EDGE:-SIGN_EDGE, SIGN_EDGE:-SIGN_EDGE]
+        off = cv2.matchTemplate(signs[r, c], middle, cv2.TM_SQDIFF).min() / middle[..., 0].size
+        if off < SAME_SIGN**2:
             cells[r][c] = CellRead()
         elif cells[r][c] == CellRead():  # neither the sign nor a tile
             cells[r][c] = CellRead(state=UNSEEN, under=True)
+    return alone
 
 
 def least_across(cell: CellRead) -> float:
@@ -687,6 +694,7 @@ class Recognizer:
         ]
         self._starts = {tuple(square) for square in profile.start_squares}
         self._signs: dict[tuple[int, int], np.ndarray] = {}
+        self._seen_signs: dict[tuple[int, int], np.ndarray] = {}  # in the last look
         self._rebuild_templates()
 
     def _rebuild_templates(self) -> None:
@@ -944,7 +952,7 @@ class Recognizer:
         rack = self._read_rack(img, grid)
         visible = matched >= 0.6 * rows * cols
         whole = visible and len(rack) == self.profile.rack_size
-        open_starts(cells, crops, self._starts, whole, self._signs)
+        self._seen_signs = open_starts(cells, crops, self._starts, whole, self._signs)
         warnings = []
         if visible:
             warnings = self._sanity(cells, rack)
@@ -1018,8 +1026,12 @@ class Recognizer:
             score = s1 if sure else None
         return self.cal.no_tile(look, score, spot_of(img, *b.rect[2:])) is not None
 
+    def board_confirmed(self, reading: Reading, guessed=()) -> None:
+        self._signs |= self._seen_signs
+
     def forget_no_tiles(self) -> None:
         self.cal.no_tiles.clear()
+        self._signs.clear()
 
     def learn_from_corrections(
         self,
