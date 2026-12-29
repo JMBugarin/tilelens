@@ -103,9 +103,15 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   squares did not move, the offset stays the same, unless the squares of the known tiles are
   empty now. A window over these tiles does not change the offset. If nothing else shows the
   offset, the one nearest to the last place counts, also in a new game or while the board was
-  hidden. If the star then lies one period away from
-  the start square and no tile is in view, TileLens forgets the remembered tiles and finds the
-  board again.
+  hidden. If the star then lies one period away from the start square and no tile is in view,
+  TileLens forgets the remembered tiles and finds the board again.
+
+  A board only grows, so its edges are never inside its layout. If a view as large as the layout
+  lies at a place where it would cut the layout, TileLens moves it by whole periods. It does not
+  do this if the board did not move, or if at least three known tiles are at that place. If an
+  edge of the board cuts the layout, TileLens moves the view in these cases too. A window in the
+  color of the background can look like such an edge. This matters only on a board that grew by a
+  whole period.
 - **The starting round.** Before the first word the start square shows a spinning purple star.
   A star on a square that still has its own color is read as an empty square (never as an
   unreadable tile, which used to leave the start square unknown and block every suggestion

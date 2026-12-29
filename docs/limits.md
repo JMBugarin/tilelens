@@ -42,12 +42,15 @@
   leave only a small part in view. TileLens cannot always tell which part of the board that is.
   Then it says that it cannot find the board. If a side of the view has few empty squares, the
   outer row or column can count as not seen.
-- **A board that jumps.** The pattern of the board repeats every 12 squares. If the board moves
-  far between two looks, all known tiles can be out of view. TileLens can then take the view for
-  the part 12 squares away. The same can happen if it moves while a window covers all known tiles,
-  or if the first view of a game shows only a part of the board. When known tiles come into view 12
-  squares off, TileLens moves what it knows to the right squares. If only some of them are off, it
-  forgets the tiles outside the view.
+- **A board that jumps.** The pattern of the board repeats every 12 squares. If only a part of
+  the board is in view and it moves far between two looks, all known tiles can be out of view.
+  TileLens can then take the view for the part 12 squares away. The same can happen if it moves
+  while a window covers all known tiles, or if the first view of a game shows only a part of the
+  board. When known tiles come into view 12 squares off, TileLens moves what it knows to the right
+  squares. If only some of them are off, it forgets the tiles outside the view. In rare cases the
+  view stays 12 squares off, and a part of the board can then be missing: if a play is taken back
+  while you drag a near view or hold a suggestion, or if a window covers one side of a board that
+  grew by about 12 squares.
 - **Letter League was tested live on one machine** (macOS 26.6, Apple silicon, Discord's
   windowed and maximized view). Discord's own fullscreen could not be driven from the test
   setup; the panel, overlay and dialogs were verified over a native fullscreen window of
