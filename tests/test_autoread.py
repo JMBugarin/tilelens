@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from tilelens.rules.profile import demo_profile
+from tilelens.synth.game import FakeGame
 from tilelens.synth.scenes import random_scene
 from tilelens.synth.views import ViewSpec, random_view, render_view, with_appearance
 from tilelens.vision.autoread import ViewReader, add_screen, calibrate_auto
@@ -123,6 +124,20 @@ def test_reading_partial_views_never_guesses(profile, calibration, seed):
     for t, got in zip([t for t in labels["rack"] if t], reading.rack, strict=False):
         if not got.uncertain:
             assert got.blank == t["blank"] and (t["blank"] or got.letter == t["letter"])
+
+
+def test_a_board_with_many_tiles_is_searched_for_once():
+    game = FakeGame(seed=1, theme="meadow", cell=36)
+    profile = with_appearance(game.profile, "meadow")
+    reader = ViewReader(calibrate_auto(game.frame(), profile, "".join(game.rack)), profile)
+    for _ in range(6):
+        for _ in (*game.place_best(), *game.submit(), *game.opponent_move()):
+            pass
+    bonus = [(r, c) for r in range(13) for c in range(13) if profile.premium_at(r, c)]
+    assert sum(game.board.occupied(*square) for square in bonus) > 0.4 * len(bonus)
+    for _ in range(4):
+        reader.read(game.frame())
+    assert reader.locates == 1
 
 
 @pytest.mark.parametrize("seed", range(1100, 1112))
