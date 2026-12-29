@@ -180,6 +180,10 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   a whole rack. Three tiles beside the squares that lie elsewhere show that the rack has a new
   place. If the window has another size, the places scale with it, and only tiles of exactly the
   new size count there. A first rack that can also be a word gives no place to remember.
+- **Played tiles beside the rack.** The rack, or the edge of the picture, can hide one side of a
+  played tile. Such a shape counts as a tile on the board if it would fill a square when it was
+  whole. A rack has no more places than it can hold tiles, so a played tile one step before the
+  first place is not in it.
 - **Which letters are offered.** `src/tilelens/vision/answers.py` puts every letter in order by
   its likeness to the stock-font shapes. A letter that this game has shown before would match
   its own shape almost exactly, so a lower match counts against it. A letter that makes no word

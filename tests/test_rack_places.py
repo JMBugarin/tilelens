@@ -1,5 +1,7 @@
 """The rack is known by the places of its tiles, also over the board and after the game moved."""
 
+import random
+
 import cv2
 import gameui
 import numpy as np
@@ -84,6 +86,38 @@ def test_a_cover_over_one_tile_takes_no_other_out_of_the_rack(view, slot, side):
     at = [tile.rect for tile in reader.read(img).rack]
     reading = reader.read(covered(img, at[slot], side, 0.18))
     assert len(reading.rack) >= 6 and len(reading.rack) + reading.rack_covered == 7
+
+
+@pytest.mark.parametrize(
+    "theme,seed,looks",
+    [
+        ("slate", 104, 3),  # a played tile beside the first place
+        ("slate", 118, 3),  # a word, and one tile in the rack
+        ("slate", 205, 7),  # a played row a little higher than the rack
+        ("slate", 307, 1),  # one that the edge of the picture cuts
+        ("slate", 622, 1),  # one in step with a rack that covers squares
+        ("slate", 634, 6),  # one that the rack itself hides in part
+        ("slate", 610, 8),
+        ("ember", 305, 1),  # a word that the rack zone cuts
+        ("ember", 504, 4),
+    ],
+)
+def test_played_tiles_beside_the_rack_stay_out_of_it(theme, seed, looks):
+    """The player zooms, pans and lays tiles while the rack stays at its place on the screen."""
+    rng = random.Random(seed)
+    scene = random_scene(seed, theme=theme, cell=48, tentative=False, min_turn=8)
+    size = rng.choice([(1100, 800), (900, 700), (1300, 900)])
+    reader, keep = scanned(theme), range(7)
+    for look in range(looks):
+        if look and rng.random() < 0.5:
+            keep = sorted(rng.sample(range(7), rng.choice([1, 2, 4, 6, 7])))
+        scene.rack = [letter if i in keep else None for i, letter in enumerate("SATIREN")]
+        zoom = rng.choice([1.2, 1.5, 1.5, 1.8])
+        center = rng.uniform(0.3, 0.7), rng.uniform(0.3, 0.7)
+        reading = reader.read(render_view(scene, ViewSpec(size, zoom=zoom, center=center))[0])
+        # ember needs more pictures to be sure about each letter
+        assert len(reading.rack) == len(keep) and not reading.rack_covered
+        assert theme == "ember" or rack_of(reading) == "".join("SATIREN"[i] for i in keep)
 
 
 @pytest.mark.parametrize(
