@@ -504,7 +504,7 @@ class Game:
                     self.numbers[t.id, t.value] = self.epoch
             elif not view.clear(sq, t):
                 self.lost += 1
-            elif (sq in self.old and self.alike(view, self.old[sq], t)) or (
+            elif (sq in self.old and (self.alike(view, self.old[sq], t) or self.in_hand(t))) or (
                 sq in asks and self.disputed(view, sq, t)
             ):
                 continue
@@ -731,11 +731,13 @@ class Game:
         """The tile in the player's hand lies exactly over a played one."""
         self.recall()
         settled, view = self.settled(), self.view()
+        board = self.ctrl.snapshot.board or Board.empty_like(PROFILE)
         there = [sq for sq in self.old if view.sees(sq) and self.board.get(sq) == self.old[sq].tile]
-        clear = [sq for sq in there if view.clear(sq, self.board[sq])]
+        there = [sq for sq in there if board.get(*sq) == face(self.board[sq])]
+        clear = [sq for sq in there if view.clear(sq, self.board[sq]) and not self.old[sq].far]
         letters = [t for t in self.rack if t.letter != "?"]
-        if not settled or not letters or not clear or len(there) < 4:
-            return
+        if not settled or not letters or len(there) < 4 or len(clear) < 3:
+            return  # from afar, too few tiles would look as they did
         self.hand = self.rng.choice(letters)
         self.rack.remove(self.hand)
         self.top, self.over = self.hand, (self.rng.choice(clear),)
@@ -920,7 +922,9 @@ class Game:
             was = old.get(sq)
             stamp, printed = board.stamp(*sq), (tile.id, tile.value)
             number, passing = was and was.number, self.printed.get(sq, tile)
-            open_to_doubt = was and (view.doubt(tile) == "letter" or self.alike(view, was, tile))
+            open_to_doubt = was and (
+                view.doubt(tile) == "letter" or self.alike(view, was, tile) or self.in_hand(tile)
+            )
             if sq in asks:
                 self.lost += self.answered.get(tile.id) == self.epoch
                 if doubt := self.disputed(view, sq, tile):
@@ -951,12 +955,16 @@ class Game:
                 continue
             # from afar it can be one misread tile, or the tile in the player's hand lies there
             similar = view.far != was.far and LOOKS[t.letter] == was.tile.letter
-            if not self.alike(view, was, t) and not (similar and out):
+            if not self.alike(view, was, t) and not (out and (similar or self.in_hand(t))):
                 return True
             near = self.follows and not view.far and view.clear(sq, t)
             if near and was.number and t.value != was.number:
                 return True
         return False
+
+    def in_hand(self, tile):
+        """The tile in the player's hand can look like this one, and lie over a known tile."""
+        return self.hand is not None and self.hand.letter in ("?", tile.letter)
 
     def alike(self, view, was, tile):
         """It can be the known tile. A blank can look like a normal tile of the same letter from
@@ -986,7 +994,8 @@ class Game:
         all that is new on the board can be those tiles."""
         if got["phase"][1] != WAITING or self.base is None or not self.unsubmitted(view):
             return False
-        if all(self.base[0].get(*sq) for sq, *_ in view.tiles if view.sees(sq)):
+        label = self.new_label(view) and len(view.rack) < self.size()
+        if not label and all(self.base[0].get(*sq) for sq, *_ in view.tiles if view.sees(sq)):
             return False  # nothing is new
         return got["plays"] is None or (got["board"], got["rack"]) == self.base
 
@@ -994,13 +1003,32 @@ class Game:
         """All that is new on the board can be the tiles that are out of the rack, one of them in
         the player's hand over these squares."""
         board, rack = self.base
+        hidden = {*hand, *self.lone(view)}
         out = rack - Counter(t.letter for t in view.rack if not self.unclear(view, t))
         now = {sq: face(t) for sq, t, _ in view.tiles if view.sees(sq)}
-        new = {sq: t for sq, t in now.items() if board.get(*sq) is None and sq not in hand}
+        new = {sq: t for sq, t in now.items() if board.get(*sq) is None and sq not in hidden}
         letters = Counter("?" if t[1] else t[0] for t in new.values())
         odd = sum((letters - out).values()) > out["?"] + self.doubts(view)
         gone = any(view.sees((t.row, t.col)) and (t.row, t.col) not in now for t in board.tiles())
         return not gone and not odd and len(new) + bool(hand) <= self.size() - len(view.rack)
+
+    def lone(self, view):
+        """Unclear tiles that had no other one beside them in the confirmed look, and that are
+        still unclear. The loop takes them for labels."""
+        there = {sq: t for sq, t, _ in self.seen.tiles}
+        return {
+            sq
+            for sq, t in there.items()
+            if self.seen.doubt(t) == view.doubt(t) == "letter"
+            and self.unclear(view, t)
+            and not there.keys() & {*beside(sq)}
+        }
+
+    def new_label(self, view):
+        """A label is in view that the confirmed look did not show. It can be a tile that was put
+        down."""
+        known = self.seen.label == view.label and view.label and self.seen.sees(view.label)
+        return bool(view.label and view.sees(view.label) and not known)
 
     def unclear(self, view, tile):
         return view.doubt(tile) and tile.id not in self.reader.taught
