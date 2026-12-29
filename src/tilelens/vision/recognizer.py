@@ -869,7 +869,8 @@ class Recognizer:
                 cell.letter, cell.letter_score, cell.candidates = letter, s1, cands
                 if not self.accept("board", letter, s1, s2, same):
                     # a part of something over the board, or the square's own label at another size
-                    if d_empty < MATCH and not rescaled and not letter_like(glyph.vec, s1):
+                    empty = d_empty < MATCH and not (glyph.value_mark and d_tile < d_empty)
+                    if empty and not rescaled and not letter_like(glyph.vec, s1):
                         row.append(CellRead(state=UNSEEN))
                         continue
                     cell.uncertain, cell.reason = True, "letter is unclear"

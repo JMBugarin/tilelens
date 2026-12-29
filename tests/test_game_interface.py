@@ -315,6 +315,21 @@ def test_a_calibration_by_hand_reads_the_tiles_at_the_border():
                 assert not tile or cell.uncertain or cell.letter == tile["letter"]
 
 
+def test_a_letter_that_looks_unlike_every_font_is_asked_about():
+    """Slanted, or with a corner of its label: it is on the color of a tile, or it has a value."""
+    for seed, square, blank in ((8001, (5, 12), False), (8002, (8, 9), True)):
+        scene = random_scene(seed, theme="ember", cell=48, tentative=False, min_turn=10)
+        img, labels = render_view(scene, ViewSpec((640, 440)))
+        tile = labels["board"][square[0]][square[1]]
+        assert (tile["letter"], tile["blank"]) == ("A", blank)
+        asked, _ = watch(scanned("ember"), [img] * 12)
+        assert ("cell", square) in [q[:2] for q in asked]
+    reader = Recognizer(calibrate_on("mosaic", [1100, 1101, 1102], 24), demo_profile("demo_garden"))
+    scene = random_scene(8001, theme="mosaic", cell=24, tentative=False, min_turn=10)
+    img, labels = render(scene)
+    assert labels["board"][3][9]["letter"] == "T" and reader.read(img).cells[3][9].uncertain
+
+
 def test_a_covered_tile_is_a_wall_and_a_known_one_stays_known():
     """The bag comes to lie over a tile: the tile was read before, so nothing is asked."""
     clear, covered = gameui.screen(bag_at=None), gameui.screen(bag_at=(900, 560))
