@@ -17,7 +17,7 @@ import cv2
 import numpy as np
 import pytest
 from conftest import TINY_RAW, make_profile
-from test_start_round import with_star
+from test_start_round import VIOLET, with_star
 
 from tilelens.capture.source import CallableSource
 from tilelens.rules.board import WALL_CELL, Board, Tile
@@ -708,6 +708,20 @@ def test_the_star_of_a_new_game_places_the_board(grown_profile, new_board, view)
     assert not reader.hint.tiles  # the next view is not placed by the old tiles
 
 
+@pytest.mark.parametrize("view", VIEWS[1:4])
+def test_a_wrong_place_ends_also_with_a_panel_beside_the_star(grown_profile, new_board, view):
+    """The search does not see the star then, so the last place would count each time."""
+    before, empty = new_board
+    reader, now = new_reader(grown_profile), empty.copy()
+    row, col = grown_profile.start_squares[0]
+    x, y, w, h = reader.read(before).grid.cell_rect(row, col + 1)
+    now[y : y + 2 * h, x : x + 2 * w] = VIOLET
+    now = zoomed(now, *view)
+    assert not reader.read(now).start_open
+    reader.read(now)
+    assert reader.read(now).start_open
+
+
 def test_a_new_game_is_not_placed_by_the_tiles_of_the_old_one(grown_profile, new_board):
     reader = new_reader(grown_profile)
     reader.read(new_board[0])
@@ -844,7 +858,20 @@ def test_what_the_reader_knows_about_a_square_moves_with_it(grown_profile):
     assert reader.stamp_memory == {(17, 6, "A"): 3} and reader.unconfirmed == {(17, 6, "A")}
 
 
-@pytest.mark.parametrize("right,down", [(6, 0), (14, 0), (22, 0), (0, 10), (0, -14)])
+def test_an_answer_counts_on_its_new_square_in_the_same_picture(grown_profile, grown):
+    """The look that shows the right place is read before the answers move."""
+    first, reader = new_reader(grown_profile), new_reader(grown_profile)
+    square, img = (23, 28), grown[1]
+    first.learn(img, first.read(img), {square: ("X", False)})
+    reader.board_fixes = {(11, 28): first.board_fixes[square]}
+    assert reader.read(img).cells[23][28].letter == "U"
+    reader.shift(12, 0)
+    assert reader.read(img).cells[23][28].letter == "X"
+
+
+@pytest.mark.parametrize(
+    "right,down", [(6, 0), (14, 0), (22, 0), (0, 4), (0, -6), (0, 10), (0, -14)]
+)
 def test_a_small_movement_along_one_side_is_seen(grown_profile, grown, right, down):
     """Most squares keep their color then. The word that is played after it counts."""
     grid, img = grown
@@ -858,9 +885,20 @@ def test_a_small_movement_along_one_side_is_seen(grown_profile, grown, right, do
     assert board_of_the_plays(ctrl, there) == WORDS | LAST_WORD
 
 
-@pytest.mark.parametrize("over", ["the picture", "a window"])
+def test_a_slow_movement_is_seen(grown_profile, grown):
+    """Each look is nearly the same as the one before."""
+    grid, img = grown
+    reader = new_reader(grown_profile)
+    for right in range(31):
+        reader.read(zoomed(img, 1.0, 0.15 * right, 0))
+    squares = [(r, c) for r in range(15, 30) for c in range(14, 40)]
+    there = moved_grid(grid, 1.0, 0.15 * 30, 0)
+    assert same_squares(reader.view, there, squares, within=0.06)
+
+
+@pytest.mark.parametrize("over", ["the picture", "a window", "the light"])
 def test_what_changes_in_each_look_is_not_a_movement(grown_profile, grown, over):
-    """The noise of a stream, or a video in a window over a part of the board."""
+    """The noise of a stream, a video in a window over a part of the board, or its brightness."""
     rng, img = np.random.default_rng(4), grown[1]
     reader = new_reader(grown_profile)
     reader.read(img)
@@ -869,6 +907,8 @@ def test_what_changes_in_each_look_is_not_a_movement(grown_profile, grown, over)
         if over == "a window":
             video = rng.integers(0, 256, (20, 12, 3), np.uint8)
             look[200:1000, 900:1500] = cv2.resize(video, (600, 800))
+        elif over == "the light":
+            look = np.clip(img + rng.uniform(-14, 14), 0, 255).astype(np.uint8)
         else:
             look = np.clip(img + rng.normal(0, 4, img.shape), 0, 255).astype(np.uint8)
         assert reader.read(look).visible

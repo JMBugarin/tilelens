@@ -12,7 +12,14 @@ from tilelens.solver.movegen import MoveGenerator
 from tilelens.state.controller import HELD, WAITING, LiveController, Status
 from tilelens.state.worker import InlineSolver
 from tilelens.vision.grid import Grid
-from tilelens.vision.recognizer import COMMITTED, TENTATIVE, CellRead, RackRead, Reading
+from tilelens.vision.recognizer import (
+    COMMITTED,
+    RECENT,
+    TENTATIVE,
+    CellRead,
+    RackRead,
+    Reading,
+)
 
 PROFILE = demo_profile("demo_garden")
 LEX = Lexicon.from_words(["CAT", "ACT", "TAC", "AT", "TA", "CATS", "SCAT", "CAST", "COT", "TO"])
@@ -199,6 +206,16 @@ def test_a_new_clear_tile_ends_the_old_plays_although_another_is_unclear(before)
     tick(2)
     snap = ctrl.snapshot
     assert snap.status == Status.READY and snap.unsure and snap.rack == Counter("CATX")
+
+
+def test_a_changed_tile_ends_the_old_plays_at_the_first_look():
+    rec, ctrl, tick = make("CATSO")
+    rec.current = reading("CATSO", {(6, 5): "C", (6, 6): "A", (6, 7): "T"})
+    tick(12)
+    assert ctrl.snapshot.result.moves
+    rec.current = reading("CATSO", {(6, 5): "C", (6, 6): "O", (6, 7): "T"})
+    tick()
+    assert ctrl.snapshot.result is None
 
 
 @pytest.mark.parametrize("moved", [False, True])
@@ -569,6 +586,19 @@ def test_an_unclear_tile_beside_a_placed_one_is_no_label():
     assert ctrl.hold is None
 
 
+@pytest.mark.parametrize("letter, stays", [("K", True), ("Z", False)])
+def test_an_unclear_tile_of_the_held_rack_becomes_clear(letter, stays):
+    rec, ctrl, tick = make("CATSO")
+    rec.current = reading("CATSX", uncertain_rack=(4,), maybe=("X", "K"))
+    tick(12)
+    assert ctrl.hold_move(0)
+    rec.current = reading("CATS" + letter)
+    tick(40)
+    assert ctrl.hold is not None
+    tick(40)
+    assert (ctrl.hold is not None) == stays
+
+
 @pytest.mark.parametrize("seen, stays", [(("O", "Q"), True), (("X", "K"), False)])
 def test_an_unclear_rack_tile_ends_a_hold_only_if_it_is_another_letter(seen, stays):
     rec, ctrl, tick = make("CATSO")
@@ -704,6 +734,16 @@ def test_a_label_does_not_submit_a_placed_tile():
     rec.current = with_labels("CATO", 1, {(6, 8): "S"})
     tick(70)
     assert ctrl.snapshot.detail == WAITING and ctrl.snapshot.board.get(6, 8) is None
+
+
+def test_a_lone_unclear_tile_from_the_rack_waits_for_the_submit():
+    """The player can put down the last letter of a word first."""
+    rec, ctrl, tick = make("CATSO")
+    rec.current = with_labels("CATSO", 0)
+    tick(12)
+    rec.current = with_labels("CATS", 1)
+    tick(70)
+    assert ctrl.snapshot.detail == WAITING and ctrl.snapshot.rack == Counter("CATSO")
 
 
 def test_a_lone_letter_is_a_tile_as_soon_as_another_one_joins_it():
@@ -1124,6 +1164,20 @@ def test_an_unclear_tile_can_tell_two_games_apart(rack, was, now, first, asked_a
     assert (ctrl.snapshot.board.get(6, 6) != ("A", True)) == asked_again
 
 
+@pytest.mark.parametrize("now, asked_again", [(CellRead(), True), (X_OR_K, False)])
+def test_a_shape_that_went_is_a_sign_beside_another_one(now, asked_again):
+    """The A and the T are as before. The C looks like another tile."""
+    rec, ctrl, tick = game_with_an_answered_blank(6)
+    rec.current = copy.deepcopy(rec.current)
+    rec.current.cells[7][6] = X_OR_K
+    tick(12)
+    rec.current = copy.deepcopy(rec.current)
+    rec.current.cells[6][5], rec.current.cells[6][8] = X_OR_K, OUT_OF_VIEW
+    rec.current.cells[7][6] = now
+    tick(70)
+    assert (ctrl.snapshot.board.get(6, 6) != ("A", True)) == asked_again
+
+
 @pytest.mark.parametrize("seconds", [0.5, 1.5, 7])
 def test_what_passes_over_empty_squares_does_not_show_another_game(seconds):
     """A badge or an animation can look like some unclear letters."""
@@ -1282,6 +1336,29 @@ def test_a_tile_from_a_new_rack_can_be_in_the_hand(square, under, away):
     assert ctrl.snapshot.board.get(6, 6) == ("A", True)
 
 
+def test_a_tile_in_the_hand_does_not_cover_two_tiles():
+    """The unclear tile in the rack is a new one, so both the C and the O left the rack."""
+    rec, ctrl, tick = game_with_an_answered_blank(6)
+    board = {(6, 5): "O", (6, 6): "C", (6, 7): "T", (6, 8): "S"}
+    rec.current = reading("XATS", board, uncertain_rack=(0,), maybe=("X", "K"))
+    tick(70)
+    assert ctrl.snapshot.board.letter(6, 5) == "O" and ctrl.snapshot.board.letter(6, 6) == "C"
+
+
+def test_a_tile_that_was_played_is_not_in_the_hand():
+    """The bag is empty, so the rack stays short. The next game has an O in place of the T."""
+    rec, ctrl, tick = game_with_an_answered_blank(6)
+    rec.current = copy.deepcopy(rec.current)
+    rec.current.rack = reading("CATS").rack
+    rec.current.cells[7][7] = CellRead("O", state=RECENT, letter_score=0.99)
+    tick(70)
+    assert ctrl.snapshot.board.get(7, 7) and ctrl.snapshot.rack == Counter("CATS")
+    rec.current = copy.deepcopy(rec.current)
+    rec.current.cells[6][7] = played("O")
+    tick(12)
+    assert ctrl.snapshot.board.letter(6, 7) == "O"
+
+
 def test_the_tiles_of_another_game_are_known_after_a_doubt():
     rec, ctrl, tick = game_with_an_answered_blank(6, 20)
     rec.current = from_afar((5, 8), CLEAR_O)
@@ -1400,6 +1477,26 @@ def test_tiles_that_turn_up_a_period_off_are_the_known_ones(
     tiles = {square: tile.letter for square, tile in ctrl.memory.tiles.items()}
     assert tiles == {square: known[square] for square in known if not asked or square != (8, 5)}
     assert not moves or asked or ctrl.snapshot.board.get(8, 5) == ("A", True)
+
+
+@pytest.mark.parametrize(
+    "first, then",
+    [
+        ({(6, 8): "T", (7, 8): "O"}, {(12, 8): "T", (12, 9): "E"}),
+        (
+            {(2, 4): "S", (2, 5): "T", (2, 6): "O", (2, 7): "P"},
+            {(8, 4): "S", (8, 5): "T", (8, 6): "E", (8, 7): "M"},
+        ),
+    ],
+)
+def test_a_few_equal_letters_a_period_off_are_chance(first, then):
+    rec, ctrl, tick = make("CATSO")
+    ctrl.profile = replace(PROFILE, period=(6, 6))
+    rec.current = rows_in_view("CATSO", first, range(8))
+    tick(12)
+    rec.current = rows_in_view("CATSO", then, range(8, 13))
+    tick(12)
+    assert {square: tile.letter for square, tile in ctrl.memory.tiles.items()} == first | then
 
 
 def test_a_hold_ends_when_its_view_was_placed_wrongly():
