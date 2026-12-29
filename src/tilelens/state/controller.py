@@ -726,7 +726,7 @@ class LiveController:
             return True
         if self.last_confirmed is not None:
             known = self.last_confirmed[0]
-            squares = [s for s in squares if s not in self._read_as and not known.is_unknown(*s)]
+            squares = [square for square in squares if not known.is_unknown(*square)]
         own = sum(reading.cells[r][c].state == TENTATIVE for r, c in squares)
         return 0 < own <= self.profile.rack_size - len(reading.rack)
 
