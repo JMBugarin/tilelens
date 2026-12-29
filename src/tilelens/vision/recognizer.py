@@ -424,6 +424,8 @@ class Reading:
     elapsed: float
     warnings: list[str] = field(default_factory=list)
     base_values: dict = field(default_factory=dict, repr=False, compare=False)
+    # what the look showed on squares where the position has something else
+    read_as: dict = field(default_factory=dict, repr=False, compare=False)
     bounds: tuple[int, int, int, int] | None = None  # first/last row and column of the board
     start_open: bool = False  # every visible start square is empty: no word has been played
     star_seen: bool = False
@@ -466,7 +468,8 @@ class Reading:
 
     def renumbered(self, cell: CellRead, stamp: int) -> bool:
         """The tile shows another number than this one."""
-        return cell.own_value or self.stamp(cell) not in (None, stamp)
+        number = self.base_values.get(cell.letter) if cell.own_value else self.stamp(cell)
+        return number not in (None, stamp)
 
     def placed(self, states=(COMMITTED, RECENT)) -> Board:
         rows = len(self.cells)

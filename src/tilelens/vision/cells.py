@@ -111,6 +111,8 @@ def lies_across(
         line = int(np.flatnonzero(flat)[flat.sum() // 2])
         seed = (top + line, left + m) if along else (top + m, left + line)
         color = img[seed].copy()
+        if _outlines(img, rect, m, color):
+            continue
         if share >= most:
             found, most = color, share
         inside |= _reaches_middle(img, rect, m, seed, color)
@@ -125,6 +127,21 @@ def lies_across(
         if near.mean() > 0.5:
             return None
     return found, inside
+
+
+def _outlines(img: np.ndarray, rect, m: int, color: np.ndarray) -> bool:
+    """The color runs along all four sides and not over the middle: it is the tile's own outline.
+    Two tiles with an outline can touch."""
+    x, y, w, h = rect
+    x0, y0, a, b = x - m, y - m, round(0.2 * w), round(0.2 * h)
+    if x0 < 0 or y0 < 0:
+        return False
+    part = img[y0 : y + h + m, x0 : x + w + m]
+    near = cv2.absdiff(part, np.full_like(part, color)).max(axis=2) <= 2 * FLAT
+    rows, cols = near[m + b : -m - b], near[:, m + a : -m - a]
+    sides = cols[: 2 * m].any(axis=0), cols[-2 * m :].any(axis=0)
+    sides += rows[:, : 2 * m].any(axis=1), rows[:, -2 * m :].any(axis=1)
+    return all(side.mean() > 0.9 for side in sides) and rows[:, m + a : -m - a].mean() < 0.2
 
 
 def _open(img: np.ndarray, at: tuple[int, int], color: np.ndarray) -> bool:

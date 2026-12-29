@@ -144,7 +144,7 @@ Tested:
 
 - The overlay window's sharing type is set to none in a real Cocoa window.
 - In two 40-event runs with real screen capture on macOS 26.6 (December 28, 2026), the overlay
-  drew ghost tiles over the fake game window and never showed up in 284 sampled captures.
+  drew ghost tiles over the fake game window and never showed up in 280 sampled captures.
 - An overlay that leaks into a capture is never read as played tiles. Its squares come back
   uncertain or in an unknown tile color, so a leak can only cause Check tiles, never a wrong
   position.

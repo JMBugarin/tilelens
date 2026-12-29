@@ -7,6 +7,7 @@ import random
 
 import cv2
 import gameui
+import numpy as np
 import pytest
 
 from tilelens.capture.source import CallableSource
@@ -89,6 +90,42 @@ def test_the_bag_beside_the_board_is_not_in_the_rack(taken):
     left = "".join(ch for i, ch in enumerate("ANJAIKW") if i not in taken)
     assert rack_of(loop.last_reading) == left
     assert asked == []
+
+
+@pytest.mark.parametrize("taken", [(0, 1, 2, 3, 4), (0, 1, 2, 3, 4, 5), range(7)])
+def test_the_last_tiles_are_found_when_the_game_changes_its_size(taken):
+    """The game gets smaller in a capture of the same size, or the player zooms: the bag is still
+    no tile."""
+    whole = gameui.screen()
+    h, w = whole.shape[:2]
+    left = "".join(ch for i, ch in enumerate("ANJAIKW") if i not in taken)
+    for change in (0.85, 0.7, "zoom"):
+        reader = new_reader()
+        assert rack_of(reader.read(whole)) == "ANJAIKW"
+        assert rack_of(reader.read(gameui.screen(taken=taken))) == left
+        if change == "zoom":
+            screen = gameui.screen(*VIEWS[2], taken=taken)
+        else:
+            small = cv2.resize(gameui.screen(taken=taken), None, fx=change, fy=change)
+            screen = np.zeros_like(whole)
+            y, x = (h - small.shape[0]) // 2, (w - small.shape[1]) // 2
+            screen[y : y + small.shape[0], x : x + small.shape[1]] = small
+        for _ in range(3):
+            assert rack_of(reader.read(screen)) == left, change
+
+
+@pytest.mark.parametrize("taken", [(0, 1, 2, 3, 4), (0, 1, 2, 3, 4, 5)])
+def test_a_tile_is_larger_under_the_pointer(taken):
+    reader = new_reader()
+    reader.read(gameui.screen())
+    screen = gameui.screen(taken=taken)
+    x, y = gameui.RACK_AT[0] + 24 + round(6 * 112.8), gameui.RACK_AT[1] + 14
+    tile = cv2.resize(screen[y : y + 112, x - 3 : x + 104], None, fx=1.15, fy=1.15)
+    h, w = tile.shape[:2]
+    top, side = y + 56 - h // 2, x + 50 - w // 2
+    screen[top : top + h, side : side + w] = tile
+    left = "".join(ch for i, ch in enumerate("ANJAIKW") if i not in taken)
+    assert rack_of(reader.read(screen)) == left
 
 
 @pytest.mark.parametrize("at", [(1000, 1500), (860, 1420), (1200, 1560), (1500, 1470)])
@@ -205,13 +242,15 @@ def test_small_rack_tiles_with_round_corners_are_tiles(theme):
 
 
 def test_tiles_that_touch_do_not_lie_over_each_other():
-    """Tiles that were just placed are larger than their squares, so they touch."""
+    """Tiles that were just placed are larger than their squares, so they touch. Some themes draw
+    an outline around them."""
     pairs = 0
-    for theme in ("mosaic", "apricot"):
+    sizes = {"mosaic": 36, "apricot": 36, "candy": 48, "ember": 52, "harbor": 44, "meadow": 44}
+    for theme, size in sizes.items():
+        reader = Recognizer(calibrate_on(theme, [1000, 1001], size), demo_profile("demo_garden"))
         for seed in (1, 2, 3):
-            scene = random_scene(seed, theme=theme, cell=36, tentative=True)
+            scene = random_scene(seed, theme=theme, cell=size, tentative=True)
             img, labels = render(scene)
-            reader = Recognizer(calibrate_on(theme, [1000, 1001], 36), demo_profile("demo_garden"))
             reading = reader.read(img)
             placed = {
                 (r, c)
@@ -223,7 +262,7 @@ def test_tiles_that_touch_do_not_lie_over_each_other():
             for r, c in placed:
                 assert lies_across(img, reading.grid.cell_rect(r, c)) is None
                 assert reading.cells[r][c].letter == labels["board"][r][c]["letter"]
-    assert pairs >= 4
+    assert pairs >= 12
 
 
 def test_a_covered_tile_is_a_wall_and_a_known_one_stays_known():

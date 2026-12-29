@@ -52,10 +52,19 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   leads the next letter by 0.07. A learned shape that a stock shape agrees with is trusted
   at a lower score than one it contradicts. Every confirmed tile then becomes a learned
   template, saved with the calibration, so the stock shapes matter less each game.
+- **Round letters.** C, D, G, O and Q differ only by a small stroke, and a small picture can lose
+  it. A G can then look more like a known O than like a G of another size. For that reason a round
+  letter needs more proof, unless its shape is nearly the same as a learned one (0.98). It must
+  lead the next letter by 0.05. Its stock shape must also lead each other round letter by 0.12,
+  or be at most 0.08 behind if TileLens knows both letters. If not, the tile is asked about.
 - **Point values.** The digits printed on rack tiles are read with the digit shapes and
   voted per letter; a value seen three times with 80% agreement replaces the profile's value
   (kept in `<profile>.learned.json`, never in the profile itself). Board tiles are not used for
   this: they print the points the tile scored, with premiums applied.
+- **A number must be certain.** A wrong number changes every score with that tile, and a still
+  picture gives the same wrong number three times. So TileLens needs more proof, on the rack
+  and on the board. Two slightly different cuts of the tile must give the same number, and no
+  other number may be possible. The digits must be at least 8 screen pixels tall.
 - **Stamped values on the board.** Letter League counts the number printed on a played tile
   whenever the tile is used again (an N from a triple-word play counts 3, not 1). TileLens
   reads that number off every played tile at full resolution, accepts it only if it is the
@@ -65,28 +74,45 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   fails, or if two numbers would fit, the number is not read. A tile whose number cannot be read
   counts at the letter's own value. Checked against a real game: this model reproduces the
   game's score (90 after three turns, and 11 for a play the plain values scored 8).
+- **The whole number or no number.** A thin stroke is fainter than the rest of a digit, so a
+  digit can lose a part or fall apart. Then 32 could read as 3. For that reason TileLens does
+  not read a number if more of its ink lies beside the digits that it found. That is another
+  shape there, or more than 20% of the digits' own ink. A 1 and a 7 must match better than the
+  other digits: a narrow 3, 4 or 8 can look like a 1, and a slanted 1 like a 7.
 - **A board that grows.** Letter League adds columns and rows as words near an edge (a 27x19
   board became 30x19, and later grew taller). With `board.expand` and `board.period` in the
   profile, the layout repeats into room around the board. The board's edges are measured on
-  the squares themselves, every 0.7 s while tracking, without finding the board again:
-  - only squares that show an empty square's own color count (plain squares must match the
-    plain color closely, because the background around the board is almost the same);
-  - the board is the dense stretch of such squares; a few stray squares elsewhere (a panel's
-    corner) do not stretch it, and a line that is covered only a little still belongs to it;
-  - a side is the board's edge only when the line just beyond it is the plain background; a
-    line that is covered, off screen or of another color leaves that side open (unknown),
-    so a panel over the board's top rows never cuts the board short;
-  - only squares in the measured stretch are read, so nothing outside the board is taken for
-    a tile or used to check alignment; a change in the edges counts as a change in the
+  the squares themselves, every 0.7 s while tracking, without finding the board again. A board
+  that cannot grow always has the edges of its layout.
+  - Only squares that show an empty square's own color count. Plain squares must match the
+    plain color closely, because the background around the board is almost the same.
+  - The board is the dense stretch of such squares. A few stray squares elsewhere (a panel's
+    corner) do not stretch it, and a line that is covered only a little still belongs to it.
+  - A side is the board's edge only when the line just beyond it shows the plain background, and
+    when no squares show further out. The background has one flat color. So a row of tiles, or a
+    window over the board, is not an edge, and that side stays open (unknown).
+  - In one view, the board does not get smaller. An edge stays until squares show beyond it, and
+    a line that showed squares before cannot become an edge. After a new game starts, the edges
+    are measured from the beginning.
+  - Only squares in the measured stretch are read, so nothing outside the board is taken for
+    a tile or used to check alignment. A change in the edges counts as a change in the
     position, so the search runs again for the larger board.
-  A repeating pattern fits at offsets one period apart; the offset is chosen from the star on
-  the start square, from where tiles were last seen, or from a tile on the start square.
+
+  A repeating pattern fits at offsets one period apart. The star on the start square, a tile
+  on that square, or the place where tiles were last seen shows which one is right. If the
+  squares did not move, the offset stays the same, unless the squares of the known tiles are
+  empty now. A window over these tiles does not change the offset. If nothing else shows the
+  offset, the one nearest to the last place counts, also in a new game or while the board was
+  hidden. If the star then lies one period away from
+  the start square and no tile is in view, TileLens forgets the remembered tiles and finds the
+  board again.
 - **The starting round.** Before the first word the start square shows a spinning purple star.
   A star on a square that still has its own color is read as an empty square (never as an
   unreadable tile, which used to leave the start square unknown and block every suggestion
   until the animation stopped), and it means no word has been played: tile-like shapes
   elsewhere are treated as tiles being placed, not as played ones. Once a tile covers the
-  square the star is gone and the board is read as usual.
+  square the star is gone and the board is read as usual. The star stays inside its square.
+  Purple that comes in from a side is a popup over the square, and then the square is not read.
 - **Squares only inside the game's canvas.** Squares must lie inside the area where board
   colors are common, so the sidebar, the letterbox bars and video tiles that surround an
   activity are never read as tiles.
@@ -94,20 +120,36 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
 - **Finding the board.** Pixels are classified against the square colors. The cell pitch is
   the period whose grid lines (light lines between squares, or edges when there are none) give
   the strongest on-line versus between-line contrast, tried over a fine log-spaced range and at
-  twice each peak. For each candidate lattice, the visible premium squares are registered
-  against the profile layout. The best registration must agree on at least 60% of the visible
-  premium squares and beat the runner-up offset clearly. Colors that cannot be told apart (a
-  start square drawn like a double word) count as one class. Blocks of one premium color wider
-  than a square are treated as interface panels.
-- **Tracking.** While a sample of visible squares still shows the expected colors, the last
-  position is reused. A zoom, pan or resize triggers a new search.
+  twice each peak. The size from the last look is also tried. For each candidate lattice, the
+  visible premium squares are registered against the profile layout. The best registration must
+  agree on at least 60% of the visible premium squares and beat the runner-up offset clearly.
+  Three of four squares often fit by chance. So at least five squares must agree, or all of them,
+  unless the board is where it was in the last look. In a small view, squares that are a few
+  percent too small or too large can fit the pattern as well. Among sizes within 12%, the one
+  whose grid lines fit best counts. Colors that cannot be told apart (a start square drawn like a
+  double word) count as one class. Blocks of one premium color wider than a square are treated as
+  interface panels.
+- **Tracking.** While a sample of visible squares still shows the expected colors, and the lines
+  in them are where they were, the last position is reused. A zoom, pan or resize triggers a new
+  search. A small movement leaves most squares their color, also if it is along one side only, but
+  it moves the lines in all of them. So the lines in at least half of the squares must be in place.
+  Noise and another brightness move no lines.
 - **What is read.** Only squares fully on screen are read. A square that is covered by a
   panel, a popup or the floating rack, or whose glyph runs off the square, is marked unseen
   rather than empty. The search treats unseen squares as unavailable, so suggestions are the
   best among the visible squares.
+- **Panels and other windows.** Where dark or foreign colors show again and again, TileLens
+  keeps the place on the screen for some looks. A square there is read only if its picture is
+  the same as at the look before. So a video, or the board that moves under a panel, is not
+  read as tiles. A square beside a panel, or one that a closed window uncovered, is read at
+  the second look. A panel can have nearly the color of an empty square, but it hides the grid
+  lines too. So TileLens does not read a square that is a little off its color and has no grid
+  line on one side. This rule applies only if the other squares show their right colors.
 - **Corrections stick.** What you enter in the correction grid is kept with the glyph it was
   entered for, per square and per rack tile, so the next frames read it the same way even when
-  the match is not strong enough on its own. A square whose tile is remembered from an earlier
+  the match is not strong enough on its own. An answer never names a tile that is nearer to
+  another letter. In the rack the next tile can be a similar letter, so there the answer counts
+  only for a tile that looks the same. A square whose tile is remembered from an earlier
   confirmed reading keeps that letter (played tiles never change). An unclear square's guess
   is not part of the position's signature, so a guess that changes from frame to frame does
   not restart the reading.
@@ -142,19 +184,7 @@ is one per letter (plus an optional blank), refuses a chart whose tiles repeat a
 learns every letter in the game's own font. The alphabet order is the profile's letters
 sorted.
 
-### Measured accuracy on the look-alike theme
-
-Synthetic zoomed, panned and covered views (`apricot` and `mosaic` themes, 80 views each), after
-one typed rack and the tile chart, with the player answering Check tiles as they come up:
-
-| Views | Board tiles read | Flagged | Wrong |
-| --- | --- | --- | --- |
-| first 20 | 89–90% | 10% | 0 |
-| next 20 | 95–96% | 4–5% | 0 |
-| last 40 | 96–98% | 2–4% | 0 |
-
-Before the chart, with only the typed rack, about 21% of board tiles were read and the rest
-flagged. What raised accuracy without wrong reads:
+## Rules that keep wrong letters out
 
 - Matching board glyphs against rack or chart shapes needs a score of 0.92 and a lead of 0.04;
   board shapes kept from confirmed positions are then matched like for like.
@@ -189,18 +219,19 @@ For each square, color and glyph evidence are combined:
   the line between the tile's color and the color of normal values or of the letter. A mark well
   off that line is a blank, also when its letter looks like every other letter. If the cues
   disagree, a mark is only a little off, or a blank style was never seen, the square is flagged
-  rather than treated as a normal letter.
+  rather than treated as a normal letter. It is also flagged if the color of the mark goes on to
+  the tile's edge: then a window lies over the number.
 
 Anything uncertain goes to the correction grid: a tile in an unknown color, an unclear letter,
 a possible blank, a square that matches nothing, or more copies of a letter than the set
 contains. Corrections are learned immediately as new templates, colors or label shapes. If the
-board's size changes by more than 3% since calibration, every result is held until you
-recalibrate.
+board's size changes by more than 3% since calibration, no result shows until you recalibrate or
+the board has its old size again.
 
 ## Measured accuracy
 
 `uv run python benchmarks/bench_vision.py --scenes 60` on synthetic boards (Apple M5 Pro,
-December 28, 2026, `872e460`; raw JSON in `benchmarks/results/vision.json`). Each theme is
+December 28, 2026, `929ae90`; raw JSON in `benchmarks/results/vision.json`). Each theme is
 calibrated on three of its own screens and read on 60 others at the same size. `ember` is the
 held-out theme: no threshold or rule was tuned while looking at its results.
 
@@ -215,22 +246,23 @@ held-out theme: no threshold or rule was tuned while looking at its results.
 | apricot | 99.95% | 0.05% | 0 | 97.6% | 2.4% | 80.0% |
 | **ember (held out)** | **100%** | **0%** | **0** | **95.7%** | **4.3%** | **75.0%** |
 
-With eight calibration screens instead of three, rack flags fall to 0% for meadow, slate, candy
-and harbor, 1.9% for apricot, 2.4% for mosaic and ember, and 4.1% for paper, still with no silent
-errors.
+With eight calibration screens instead of three, the flagged rack tiles fall to 0% in meadow, slate,
+candy and harbor, 1.9% in apricot, 2.4% in mosaic and ember and 4.1% in paper. There are still no
+silent errors.
 
-Rack tiles are matched first against templates taken from the rack itself. A letter only seen
-on the board can still be accepted on the rack, but only with a score of at least 0.92 and a
-lead of 0.04 over the next letter. Each theme has 167 such rack tiles. The rule accepted 89 to
-100% of them in six themes, 74% in harbor and 43% in paper, and none wrongly. The others are
-flagged, and one answer teaches the letter.
+Rack tiles are matched first against templates taken from the rack itself. A letter only seen on the
+board can still be accepted on the rack, but only with a score of at least 0.92 and a lead of 0.04
+over the next letter. After three calibration screens, each theme has 167 such rack tiles. TileLens
+read 89 to 100% of them without a question in six themes, 74% in harbor and 43% in paper, and none
+wrong. The others are flagged, and one answer teaches the letter.
 
 - Each theme has 10,140 squares, and 60 positions with 416 rack tiles.
 - "Positions fully read" means the board and rack were read with nothing flagged. Every other
-  position had at least one flagged rack tile and no silent error.
+  position had at least one flagged tile and no silent error. In 15 of them the doubt was on the
+  board only: 12 in slate and 3 in apricot.
 - A second run per theme with tentative tiles on the board found no tentative tile read as
   played.
-- Reading a frame takes 16 to 23 ms (median), and calibrating takes under a second.
+- Reading a frame takes 17 to 23 ms (median), and calibrating takes under a second.
 
 Because there were no silent errors, no learned classifier was added.
 
@@ -250,14 +282,50 @@ and for the code before in `benchmarks/history/before-929ae90/keys.json`.
 
 Before, 36 of the questions were about played tiles that were taken for the rack. Now none is.
 
+### Zoomed and covered views
+
+The second part of the benchmark tests the automatic calibration. TileLens calibrates on up to six
+screens of a theme, with a typed rack for each. Then the live loop reads 60 other views. They are
+zoomed or moved, and panels lie over a part of the board. Nobody answers the questions. The reader
+marks the tiles that it doubts. The word list settles some of them, and the panel asks about the
+others. "Not read" counts the tiles in view that stay unknown without a question. In this part and
+in the next one, `ember` is not held out.
+
+| Theme | Views found | Tiles in view | Doubted by the reader | Asked about | Not read | Wrong letter | Shown as empty |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| meadow | 50 of 60 | 1,476 | 223 | 197 | 293 | 0 | 0 |
+| slate | 53 of 60 | 1,514 | 33 | 15 | 436 | 0 | 0 |
+| candy | not calibrated | | | | | | |
+| paper | not calibrated | | | | | | |
+| harbor | 53 of 60 | 1,482 | 6 | 4 | 1,425 | 0 | 1 |
+| mosaic | 56 of 60 | 1,564 | 56 | 23 | 182 | 1 | 0 |
+| apricot | 55 of 60 | 1,547 | 221 | 58 | 108 | 1 | 0 |
+| ember | 53 of 60 | 1,520 | 191 | 94 | 386 | 1 | 0 |
+| **all** | | **9,103** | **730** | **391** | **2,830** | **3** | **1** |
+
+No empty square was shown as a tile, and none of the 276 blanks as a normal tile. Four tiles were
+wrong without a question. In `mosaic` and in `apricot`, a panel covers a part of an N, and the rest
+reads as an I. In `ember`, the word list settled an unclear Y as a T. In `harbor`, a light panel
+covers an A, and the square was shown as empty.
+
+The calibration refuses `paper` and `candy`. Most played tiles of `harbor` stay unknown.
+[Limits](limits.md) gives the reasons.
+
+### Racks after one typed rack
+
+The third part types one rack and then reads the racks of 20 other views, for four first racks in
+each theme. It answers each question, as a player does. TileLens asked about 376 of 2,688 rack tiles
+and read none of the others wrong. `paper` and `candy` are not in these numbers, because the
+calibration refuses them.
+
 ### What these numbers do not show
 
 - The boards come from TileLens's own renderer. Real games add animations, shadows, textures
   and fonts this renderer does not draw. The few frames from a real game are in
   [performance](performance.md).
-- Calibration and test screens share a theme and cell size. When the board is resized
-  afterwards, roughly 3 to 20% of squares get flagged, plus a few silent O/G swaps at 0.85x.
-  For that reason a size change now holds results until you recalibrate.
-- Fully automatic grid detection, with no rectangle from you, misplaced the grid by one or two
-  cells in 11 of 180 synthetic screens. That is why calibration asks for a rough rectangle;
-  with one, all 180 screens were placed within 0.05 of a cell.
+- In the first table, calibration and test screens share a theme and cell size. If the board is
+  resized after a manual calibration, more squares are flagged and similar letters can be
+  swapped. For that reason no result shows after a size change until you recalibrate or the board
+  has its old size again.
+- Without a rectangle from you, a manual calibration could place the grid one or two cells off.
+  For that reason it asks for a rough rectangle.

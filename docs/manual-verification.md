@@ -25,11 +25,11 @@ On an Apple M5 Pro with macOS 26.6 and Python 3.13.16:
 - **Real screen capture.** With Screen Recording granted to the launching terminal, a capture
   of the fake game window matched the rendered frame to a mean pixel difference of 1.2.
 - **Overlay exclusion.** In two 40-event on-screen runs with the overlay drawing ghost tiles
-  (December 28, 2026, `872e460`), sampled captures of the ghost-tile squares matched the game's
-  own frame to within a mean difference of 5.2 over 284 checks. The overlay was not in the
+  (December 28, 2026, `929ae90`), sampled captures of the ghost-tile squares matched the game's
+  own frame to within a mean difference of 5.2 over 280 checks. The overlay was not in the
   capture.
-- **On-screen latency.** The slower of the two runs measured 255 ms median, 279 ms p95 and
-  383 ms worst over 20 position changes. The other measured 164, 255 and 274 ms over 23. No
+- **On-screen latency.** The slower of the two runs measured 252 ms median, 294 ms p95 and
+  388 ms worst over 20 position changes. The other measured 197, 288 and 302 ms over 23. No
   stale result was shown, and every change got its result.
 - **A bug found on screen.** An earlier on-screen run found a rack letter misread silently. It
   is fixed and covered by tests.
