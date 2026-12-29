@@ -273,6 +273,42 @@ def test_the_rack_is_found_when_the_game_moved(then):
                 assert (x + w / 2, y + h / 2) == pytest.approx(place, abs=4)
 
 
+def kept_on_a_desk():
+    """A reader that keeps the place of a rack, which lies over the board of a zoomed game."""
+    scene = random_scene(1, theme="meadow", cell=48, tentative=False, min_turn=8)
+    scene.rack = list("AEIRTSN")
+    profile = with_appearance(scene.profile, "meadow")
+    reader = ViewReader(calibrate_auto(on_a_desk(scene, 1.0)[0], profile, "AEIRTSN"), profile)
+
+    def rack(**game):
+        img, _ = on_a_desk(scene, **game)
+        return "".join(t.letter for t in reader.read(img).rack)
+
+    img, _ = on_a_desk(scene, 1.25, (0.5, 0.45))
+    reader.read(img)
+    reader.keep_rack(reader.read(img), (img.shape[1], img.shape[0]))
+    return scene, rack
+
+
+@pytest.mark.parametrize("by", [(4, 0), (8, 3), (10, 0), (0, 9), (-11, 6)])
+def test_the_rack_over_the_board_is_whole_after_the_window_moved_a_little(by):
+    _, rack = kept_on_a_desk()
+    for _ in range(2):
+        at = 150 + by[0], 260 + by[1]
+        assert rack(zoom=1.25, center=(0.5, 0.45), at=at) == "AEIRTSN"
+
+
+def test_a_new_rack_is_whole_after_the_window_and_the_board_moved():
+    """Each moved by its own way while no tile was in the rack."""
+    scene, rack = kept_on_a_desk()
+    letters, scene.rack = scene.rack, [None] * 7
+    for game in ({"zoom": 1.4}, {"at": (200, 120)}, {"at": (200, 120), "zoom": 1.0}):
+        assert rack(**game) == ""
+    scene.rack = letters
+    for _ in range(3):
+        assert rack(at=(200, 120), zoom=1.0) == "AEIRTSN"
+
+
 @pytest.mark.parametrize("kept", ["A....S.", "AE...S."])
 def test_a_tile_level_with_the_rack_but_past_its_end_is_on_the_board(kept):
     shown = Shown("meadow", 44, seed=5)

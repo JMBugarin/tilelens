@@ -116,6 +116,8 @@ EMPTY_COLOR = 12.0  # white letters are nearer to a pale square than to the tile
 SAME_PIXEL = 8  # two pictures of a square are the same if no channel differs by more
 RACK_LEVEL = 0.35  # of a tile: how far a tile in the rack lies from its row
 RACK_EXACT = 0.12  # and from its place
+RACK_NEAR = 0.2  # the rack has no new place in a game that seems to have moved by less
+SAME_PLACE = 0.05
 DEFAULT_RACK_ZONE = (0.0, 1.0, 0.35, 1.0)  # whole width: the game window can sit anywhere
 
 
@@ -634,9 +636,10 @@ class RackPlace:
         y = grid.y0 + (self.y - was.y0) * f
         return replace(self, grid=grid, xs=xs, y=y, side=self.side * f)
 
-    def near(self, other: RackPlace) -> bool:
-        off = max(abs(self.xs[0] - other.xs[0]), abs(self.y - other.y))
-        return off < 0.2 * self.side and abs(self.side - other.side) < 0.03 * self.side
+    def apart(self, other: RackPlace) -> float:
+        """How far one place lies from the other, in tiles."""
+        ends = ((min(at.xs), max(at.xs), at.y, at.side) for at in (self, other))
+        return max(abs(a - b) for a, b in zip(*ends, strict=True)) / self.side
 
     def off(self, b: Blob) -> tuple[float, float]:
         """From the nearest place of a tile to this shape."""
@@ -695,6 +698,7 @@ class ViewReader:
         self._cache: dict[int, tuple] = {}
         self._rack_band: tuple[int, int, int, int] | None = None
         self._rack_place: RackPlace | None = None
+        self._rack_empty = False  # at the last look for it there
         self._rack_count = 0
         self._rack_locates = -1
         self._rack_side: tuple[int, float] | None = None  # height of the frame, size of a tile
@@ -1008,6 +1012,7 @@ class ViewReader:
         of this size, or where that place is after the game moved. When few tiles are left in it,
         a row of tiles on the board could count as the rack, and a tile behind a gap could be left
         out."""
+        self._rack_empty = False
         if reading is None:
             self._rack_place = None
         elif reading.rack:
@@ -1278,7 +1283,9 @@ class ViewReader:
             no_tile=no_tile,
         )
         if self._rack_place is not None and self._rack_place.size == (W, H):
-            return self._find_kept_rack(find, view, no_tile)
+            blobs = self._find_kept_rack(find, view, no_tile)
+            self._rack_empty = not blobs
+            return blobs
         if self._rack_band is not None and self._rack_locates == self.locates:
             blobs = find(band=self._rack_band)
             if len(blobs) == self._rack_count:
@@ -1319,24 +1326,35 @@ class ViewReader:
             return find(view=None, band=band, known=place.side, no_tile=is_none)
 
         moved = kept if view is None else kept.beside(view.grid)
-        if moved.near(kept):
+        far = moved.apart(kept)
+        if far < SAME_PLACE:
             return search(kept)
         found = []
         for place in (replace(kept, grid=view.grid), moved):
             blobs = search(place)
-            sure = sum(place.holds(b) and _fits(b, place.side) for b in blobs)
-            found.append((sure, blobs, place))
-        sure, blobs, place = max(found, key=lambda one: one[0])
-        if sure:
+            held = [b for b in blobs if place.holds(b) and _fits(b, place.side)]
+            own = sum(_square_under(b, view) is None for b in held)
+            found.append(((own, len(held)), blobs, place))
+        (own, held), blobs, place = max(found, key=lambda one: one[0])
+        # what fills a square can be a played tile, and is one if the rack was empty before
+        if sure := own or (held and not self._rack_empty):
             self._rack_place = place.settled(blobs)
+        if sure or far < RACK_NEAR:
             return blobs
 
         def is_none(b: Blob, img: np.ndarray) -> bool:
             return _in_column(b, view.grid) or (no_tile is not None and no_tile(b, img))
 
-        blobs = find(view=None, known=moved.side, no_tile=is_none)  # the game has a new layout
-        if len(blobs) >= self.profile.rack_size:
-            self._rack_place = _place_of([b.rect for b in blobs], kept.size, view.grid)
+        def full(blobs: list[Blob]) -> RackPlace | None:
+            if len(blobs) == self.profile.rack_size:
+                return _place_of([b.rect for b in blobs], kept.size, view.grid)
+            return None
+
+        # the game has a new layout, or both moved, each by its own way
+        place = full(blobs := find(known=None))
+        if place is None or abs(place.step - view.grid.pitch_x) < 0.03 * place.step:
+            place = full(blobs := find(view=None, known=moved.side, no_tile=is_none))
+        self._rack_place = place or kept
         return blobs
 
     def _read_rack(self, img: np.ndarray, view: BoardView | None = None) -> list[RackRead]:
