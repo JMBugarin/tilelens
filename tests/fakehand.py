@@ -18,6 +18,7 @@ class FakeHand(Hand):
         self.log: list[tuple] = []
         self.asked = self.opened = 0
         self.watching = self.through = False
+        self.hovers = False  # the game also hears of a pointer without a button
 
     def allowed(self):
         return self.trusted
@@ -36,7 +37,7 @@ class FakeHand(Hand):
 
     def move(self, at):
         self.at = at
-        if self.down:
+        if self.down or self.hovers:
             self.game.carry(*at)
 
     def press(self, at):

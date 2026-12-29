@@ -1,0 +1,285 @@
+"""A click on a play in a game that moves like Letter League, read from its pictures alone.
+
+The app runs as a whole, on a clock of its own: each look at the game costs READ seconds, and the
+hand rests in that time, because both share one thread."""
+
+import time
+
+import pytest
+
+pytestmark = pytest.mark.gui
+pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
+
+from fakehand import FakeHand  # noqa: E402
+from PySide6.QtWidgets import QApplication  # noqa: E402
+from test_place_on_click import OnWindow, apart, wants  # noqa: E402
+
+from tilelens.capture.source import CallableSource  # noqa: E402
+from tilelens.rules.legality import ACROSS, DOWN  # noqa: E402
+from tilelens.state.controller import Status  # noqa: E402
+from tilelens.synth.views import with_appearance  # noqa: E402
+from tilelens.ui.fakegame import FakeGameWindow  # noqa: E402
+from tilelens.ui.session import PLACING_LOOK, LiveSession  # noqa: E402
+from tilelens.ui.settings import Settings  # noqa: E402
+from tilelens.vision.autoread import ViewReader, calibrate_auto  # noqa: E402
+from tilelens.vision.recognizer import UNSEEN  # noqa: E402
+
+READ = 0.04
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QApplication.instance() or QApplication([])
+
+
+class Round:
+    def __init__(self, tmp_path, theme="apricot", cell=44, seed=5, rack="AEIRT?S", start=1e3):
+        self.now = start
+        self.window = FakeGameWindow(seed=seed, theme=theme, cell=cell, script=False, lively=True)
+        self.game = self.window.game
+        self.game.clock = lambda: self.now
+        self.game._moved_at = self.now
+        self.game.rack = list(rack)
+        self.window.show()
+        self.hand = FakeHand(OnWindow(self.window))
+        self.hand.hovers = True
+        self.session = LiveSession(
+            Settings(calibration=str(tmp_path / "cal.json")),
+            source=CallableSource(self.window.current_frame),
+            region_provider=self.window.capture_region,
+            use_process=False,
+            hand=self.hand,
+        )
+        self.session.profile = with_appearance(self.session.profile, theme)
+        frame = self.window.current_frame()
+        self.session.set_calibration(calibrate_auto(frame, self.session.profile, rack))
+        assert isinstance(self.session.recognizer, ViewReader)
+        self.session.controller.clock = lambda: self.now
+        self.session._place_panel = lambda: None
+        self.session.panel.move_glass_to(5000, 0)  # on this small screen it lies over the board
+        self.look_at = self.now
+        self.each_step = lambda: None
+        self.ready()
+
+    def close(self):
+        self.session.stop()
+        self.window.close()
+
+    @property
+    def ctrl(self):
+        return self.session.controller
+
+    @property
+    def moves(self):
+        return self.session.snapshot.result.moves
+
+    @property
+    def note(self):
+        notice = self.session.panel.view.notice
+        return notice.text if notice else ""
+
+    def run(self, until, limit=60.0):
+        timer, end = self.session._hand_timer, self.now + limit
+        hand_at = self.now + timer.interval() / 1000
+        while not until():
+            assert self.now < end, (self.session.snapshot.status, self.note, self.ctrl.events[-5:])
+            if timer.isActive() and hand_at <= self.look_at:
+                self.now = max(self.now, hand_at)
+                timer.stop()
+                self.session._move_hand()
+                hand_at = self.now + timer.interval() / 1000
+                self.each_step()
+            else:
+                self.now = max(self.now, self.look_at)
+                self.session._tick()
+                self.now += READ
+                every = self.ctrl.interval()
+                if self.session.placing:
+                    every = min(every, PLACING_LOOK)
+                self.look_at = self.now + max(every - READ, READ / 2)
+
+    def wait(self, seconds):
+        end = self.now + seconds
+        self.run(lambda: self.now >= end)
+
+    def ready(self):
+        self.run(lambda: self.session.snapshot.status == Status.READY and self.moves)
+
+    def place(self, index):
+        """Returns the seconds from the click to the end."""
+        start = self.now
+        self.session.choose(index)
+        self.look_at = self.now
+        self.run(lambda: not self.session.placing)
+        return self.now - start
+
+    def in_view(self, move):
+        """A blank that the speech bubble can cover gets its letter from the player."""
+        cells, rows = self.ctrl.last_reading.cells, self.game.board.height
+        return all(
+            cells[t.row][t.col].state != UNSEEN
+            and not (t.blank and t.row >= rows - 2 and t.col < 5)
+            for t in move.tiles
+        )
+
+    def some(self, *wishes):
+        """For each wish, the best play in view that has it."""
+        plays = [move for move in self.moves if self.in_view(move)]
+        found = [next((move for move in plays if wish(move)), None) for wish in wishes]
+        return list({id(move): move for move in found if move is not None}.values())
+
+
+@pytest.fixture
+def begin(qapp, tmp_path):
+    made = []
+
+    def make(**kw):
+        made.append(Round(tmp_path, **kw))
+        return made[-1]
+
+    yield make
+    for each in made:
+        each.close()
+
+
+# for each board a rack with a play of all seven tiles; board 8 has one on a triple word instead
+RACKS = {2: "TORNADO", 5: "WHISTLE", 7: "RAINBOW", 8: "AEINRST", 9: "MACHINE", 11: "OCTOPUS"}
+
+
+def across(move):
+    return move.direction == ACROSS and len(move.tiles) > 2
+
+
+def down(move):
+    return move.direction == DOWN and len(move.tiles) > 2
+
+
+def blank(move):
+    return any(t.blank for t in move.tiles)
+
+
+def whole_rack(move):
+    return len(move.tiles) == 7
+
+
+def premium(profile, name):
+    def has(move):
+        kinds = [profile.premium_at(t.row, t.col) for t in move.tiles]
+        return any((p.name if p else None) == name for p in kinds)
+
+    return has
+
+
+def check(p, move, times=None):
+    """Place this play and see that its tiles lie there and nothing else happened."""
+    p.run(lambda: any(wants(m) == wants(move) for m in p.moves))
+    index = next(i for i, m in enumerate(p.moves) if wants(m) == wants(move))
+    presses = len(p.hand.log)
+    took = p.place(index)
+    assert p.game.tentative == wants(move), (move.word, p.note, p.ctrl.events[-3:])
+    assert not p.game.pressed and p.game.naming is None
+    assert not p.hand.through and not p.hand.watching
+    log = p.hand.log[presses:]
+    drags = [kind for kind, _ in log if kind == "press"]
+    keys = [letter for kind, letter in log if kind == "type"]
+    assert len(drags) == len(move.tiles), log
+    assert sorted(keys) == sorted(t.letter for t in move.tiles if t.blank)
+    assert p.ctrl.hold is not None and p.ctrl.hold.index == index
+    if times is not None:
+        times.append((took, len(move.tiles)))
+    return took
+
+
+THEMES = pytest.mark.parametrize("theme", ["apricot", "meadow"])
+
+
+@pytest.mark.parametrize(
+    ("theme", "cell", "seed"), [("apricot", 44, 5), ("meadow", 44, 5), ("meadow", 36, 9)]
+)
+def test_a_play_of_the_whole_rack_is_held_from_the_click_to_the_next_turn(begin, theme, cell, seed):
+    p = begin(theme=theme, cell=cell, seed=seed, rack=RACKS[seed])
+    board = p.game.board
+    (move,) = p.some(whole_rack)
+    check(p, move)
+    assert p.game.rack == [None] * 7
+    p.wait(3)
+    assert p.ctrl.hold is not None and p.game.board is board, "the turn is the player's to submit"
+    for _ in p.game.submit():
+        pass
+    p.run(lambda: p.ctrl.hold is None)
+
+
+@THEMES
+def test_a_play_with_a_blank_is_placed_and_the_tiles_beside_a_gap_stay_known(begin, theme):
+    p = begin(theme=theme, cell=36, seed=11)
+    check(p, p.some(blank)[0])
+
+
+def test_a_play_is_placed_in_real_time(begin, qapp):
+    p = begin(rack="STONEAR")
+    late = p.now - time.monotonic()
+    p.game.clock = p.ctrl.clock = lambda: time.monotonic() + late
+    (move,) = p.some(down)
+    end = time.monotonic() + 20
+    p.session.choose(p.moves.index(move))
+    p.session.wake()
+    while p.session.placing:
+        assert time.monotonic() < end, p.note
+        qapp.processEvents()
+        time.sleep(0.001)
+    assert p.game.tentative == wants(move) and not p.game.pressed, p.note
+
+
+def test_a_second_play_is_not_laid_beside_the_first(begin):
+    p = begin(rack="STONEAR")
+    p.run(lambda: len(p.moves) > 20)
+    first, second = (p.moves[i] for i in apart(p))
+    check(p, first)
+    presses = len(p.hand.log)
+    p.place(p.moves.index(second))
+    assert p.game.tentative == wants(first) and len(p.hand.log) == presses
+    assert "back" in p.note
+
+
+@THEMES
+@pytest.mark.parametrize("ago", [0.3, 8])
+def test_a_tile_that_the_player_laid_is_named(begin, theme, ago):
+    p = begin(theme=theme, rack="STONEAR")
+    square = next(
+        (r, c)
+        for r, c in ((5, 9), (4, 9), (3, 9), (5, 10), (4, 10))
+        if not p.game.board.occupied(r, c)
+    )
+    p.game.rack[p.game.rack.index("O")] = None
+    p.game.tentative[square] = ("O", False)
+    p.wait(ago)
+    p.run(lambda: p.session.snapshot.status == Status.READY and p.moves)
+    index = next(
+        i
+        for i, m in enumerate(p.moves)
+        if square not in wants(m) and "O" not in {t.letter for t in m.tiles} and p.in_view(m)
+    )
+    p.place(index)
+    assert p.game.tentative == {square: ("O", False)} and not p.hand.log
+    assert "back" in p.note
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("theme", "cell"), [("apricot", 36), ("apricot", 60), ("meadow", 36), ("meadow", 44)]
+)
+def test_each_kind_of_play_ends_with_exactly_its_tiles_on_the_board(begin, theme, cell):
+    kinds = ("triple_word", "double_word", "triple_letter", "double_letter", None)
+    if theme == "meadow":
+        kinds = kinds[1:]  # the reader does not see the upper corners of this board
+    met, plays = set(), 0
+    for seed, letters in RACKS.items():
+        for rack in ("AEIRT?S", letters):
+            wishes = {"across": across, "down": down, "blank": blank, "all seven": whole_rack}
+            first = begin(theme=theme, cell=cell, seed=seed, rack=rack)
+            wishes |= {kind: premium(first.game.profile, kind) for kind in kinds}
+            for move in first.some(*wishes.values()):
+                check(begin(theme=theme, cell=cell, seed=seed, rack=rack), move)
+                met |= {name for name, wish in wishes.items() if wish(move)}
+                plays += 1
+    assert plays > 30 and met == wishes.keys()
