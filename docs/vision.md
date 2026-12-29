@@ -189,6 +189,7 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   whole. The outline of a new word makes its tiles look smaller, so a row of smaller shapes in the
   middle of squares is a word too. A shape that the search zone cuts does not count. A rack has no
   more places than it can hold tiles, so a played tile one step before the first place is not in it.
+  A tile on a square that is smaller than the rack tiles on both sides is not in it either.
 - **Which letters are offered.** `src/tilelens/vision/answers.py` puts every letter in order by
   its likeness to the stock-font shapes. A letter that this game has shown before would match
   its own shape almost exactly, so a lower match counts against it. A letter that makes no word

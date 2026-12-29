@@ -122,6 +122,18 @@ def test_played_tiles_beside_the_rack_stay_out_of_it(theme, seed, looks):
         assert theme == "ember" or rack_of(reading) == "".join("SATIREN"[i] for i in keep)
 
 
+@pytest.mark.parametrize("seed,size", [(261, (1100, 800)), (98, (1600, 1000))])
+@pytest.mark.parametrize("side", ["left", "right", "top", "bottom"])
+def test_a_smaller_played_tile_beside_the_rack_is_not_in_it(seed, size, side):
+    """It lies level with the rack, and something covers a rack tile at the first look."""
+    scene = random_scene(seed, theme="meadow", cell=48, tentative=False, min_turn=8)
+    scene.rack = [letter if i in (1, 2, 5) else None for i, letter in enumerate("AEIRTSN")]
+    img, labels = render_view(scene, ViewSpec(size))
+    slot = [round(v) for v in labels["view"]["rack_slots"][2]]
+    reading = scanned("meadow").read(covered(img, slot, side, 0.15))
+    assert len(reading.rack) + reading.rack_covered == 3
+
+
 @pytest.mark.parametrize(
     "theme,seed",
     [

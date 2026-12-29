@@ -125,6 +125,7 @@ RACK_SIZE = 0.03  # of a tile: two that differ by less in size are tiles of one 
 RACK_STEP = 1.2  # sides of a tile from one place to the next, if only one place is known
 RACK_LEAST = 0.2  # of a square: smaller shapes are parts of letters
 WHOLE = 0.95  # of a tile's side: less is in view if something lies over it
+PLAYED = 0.88  # of a rack tile's side: one on a square with less on both sides was played
 OUTLINED = 0.35  # of a square: the outline of a new word takes less than this
 RACK_NEAR = 0.2  # the rack has no new place in a game that seems to have moved by less
 SAME_PLACE = 0.05
@@ -383,8 +384,10 @@ def _is_word(row: list[Blob], view: BoardView | None) -> bool:
 
 
 def _without_played(rack: list[Blob], view: BoardView | None, most: int) -> list[Blob]:
-    """A played tile can lie level with the rack: it fills a square, and it is out of step."""
+    """A played tile can lie level with the rack: it fills a square, and it is out of step or of
+    another size."""
     side = np.median([s for b in rack for s in b.rect[2:]])
+    rack = [b for b in rack if max(b.rect[2:]) > PLAYED * side or not _on_board(b, view)]
     whole = [b for b in rack if not _on_board(b, view) and min(b.rect[2:]) > WHOLE * side]
     if view is not None and RACK_ROW <= len(whole) < len(rack):
         place = _place_of([b.rect for b in whole], (0, 0), view.grid)
