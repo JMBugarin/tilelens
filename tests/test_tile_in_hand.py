@@ -9,9 +9,11 @@ from test_live import Harness
 from test_live import calibration as calibration
 
 from tilelens.state.controller import HAND_AFTER
+from tilelens.synth.game import FakeGame
 from tilelens.synth.views import with_appearance
 from tilelens.vision.autoread import ViewReader, calibrate_auto
-from tilelens.vision.recognizer import UNSEEN, CellRead
+from tilelens.vision.evaluate import calibrate_on
+from tilelens.vision.recognizer import UNSEEN, CellRead, Recognizer
 
 HELD = [
     ("meadow", 2, (6, 1), (0.65, 0.05)),
@@ -65,3 +67,23 @@ def test_a_tile_held_still_over_empty_squares_keeps_the_plays_for_a_while(marked
     assert loop.snapshot.result is plays and not loop.snapshot.notice
     tick(80)  # a sign of the game over a tile that was played with an empty bag
     assert loop.snapshot.result is not plays and loop.snapshot.rack == Counter("CATO")
+
+
+@pytest.mark.parametrize(
+    "theme,cell,seed,slot,square,part,beside",
+    [
+        ("candy", 44, 3, 6, (6, 6), (0.626, 0.494), (6, 7)),
+        ("candy", 32, 0, 2, (10, 5), (0.241, 0.574), (10, 4)),
+        ("candy", 32, 1, 1, (1, 7), (0.242, 0.873), (1, 6)),
+        ("harbor", 32, 9, 1, (4, 2), (0.968, 0.524), (4, 3)),
+    ],
+)
+def test_the_edge_of_a_held_tile_is_no_letter(theme, cell, seed, slot, square, part, beside):
+    """In the next square it looks like an I."""
+    game = FakeGame(seed=seed, theme=theme, cell=cell)
+    reader = Recognizer(calibrate_on(theme, [1000, 1001, 1002], cell), game.profile)
+    x, y, w, h = game.geometry.cell_rect(*square)
+    game.drag = x + part[0] * w, y + part[1] * h, game.rack[slot]
+    game.rack[slot] = None
+    seen = reader.read(game.frame()).cells[beside[0]][beside[1]]
+    assert seen.letter is None or seen.uncertain

@@ -922,8 +922,7 @@ class Recognizer:
                 letter, s1, s2, cands, same = self.match(glyph, "board")
                 cell.letter, cell.letter_score, cell.candidates = letter, s1, cands
                 # the edge of a tile in the player's hand looks like an I at the side of a square
-                cut = cell.state == UNKNOWN and glyph.touches_edge
-                if cut or not self.accept("board", letter, s1, s2, same):
+                if glyph.touches_edge or not self.accept("board", letter, s1, s2, same):
                     # a part of something over the board, or the square's own label at another size
                     empty = d_empty < MATCH and not (glyph.value_mark and d_tile < d_empty)
                     if empty and not rescaled and not letter_like(glyph.vec, s1):
