@@ -48,6 +48,10 @@ class Hand:
         """The window that a click there goes to. None if it is one of TileLens's own."""
         raise NotImplementedError
 
+    def frame_of(self, window: int) -> tuple[float, float, float, float] | None:
+        """Left, top, width and height of this window. None if the system does not tell."""
+        return None
+
     def in_front(self, window: int) -> bool:
         """The app of this window has the keyboard."""
         raise NotImplementedError

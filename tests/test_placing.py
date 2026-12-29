@@ -486,12 +486,14 @@ def test_a_tile_in_the_air_goes_back_to_the_rack(way):
 
 
 @pytest.mark.parametrize("now", [False, True])
+@pytest.mark.parametrize("known", [False, True])
 @pytest.mark.parametrize("rack", ["CATSEE?", "S", "SE"])
 @pytest.mark.parametrize("moves", ["window", "board", "size"])
-def test_a_tile_in_the_air_goes_back_to_a_rack_that_moved(moves, rack, now):
+def test_a_tile_in_the_air_goes_back_to_a_rack_that_moved(moves, rack, known, now):
     table = Table(rack=[*rack, *[None] * (7 - len(rack))])
     over, game, put = drags(table), table.game, table.game._put_down
     was, let_go = game.geometry, []
+    table.hand.frame = (0, 0, *was.size) if known else None
 
     def drop(x, y):
         slots = game.geometry.rack_slots
@@ -510,6 +512,8 @@ def test_a_tile_in_the_air_goes_back_to_a_rack_that_moved(moves, rack, now):
                 now_at.rack_slots[slot] = (x + 30, y + down, w, h)
             now_at.origin = (now_at.origin[0] + 30, now_at.origin[1] + down)
             game.geometry = now_at
+            if known and moves != "board":
+                table.hand.frame = (30, down, *now_at.size)
             if now:
                 table.placer.look(table.see())
                 table.placer.stop("Stopped", now=True)
@@ -518,7 +522,35 @@ def test_a_tile_in_the_air_goes_back_to_a_rack_that_moved(moves, rack, now):
     why = table.run(*SEATS[: len(rack)])
     assert why == ("Stopped" if now else "The board moved")
     assert "".join(filter(None, game.rack)) == rack and not game.tentative
-    assert let_go == [moves != "board" or len(rack) > 1], "in the rack, or beside the board"
+    # of the last tile, only the frame of the window tells that the rack stayed
+    assert let_go == [known or moves != "board" or len(rack) > 1], "in the rack, or beside it"
+
+
+@pytest.mark.parametrize("now", [False, True])
+def test_the_last_tile_goes_back_to_a_rack_that_lies_over_the_board(now):
+    """The window moves up by 90, and squares of the board lie where the tile must go."""
+    table = Table(rack=["S", *[None] * 6])
+    game, hand, put, let_go = table.game, table.hand, table.game._put_down, []
+    was = game.geometry
+    up = 6 * was.pitch
+    was.rack_slots[:] = [(x, round(y - up), w, h) for x, y, w, h in was.rack_slots]
+    hand.frame = (0, 100, *was.size)
+    game._put_down = lambda x, y: (let_go.append((x, y)), put(3, 3))
+
+    def move():
+        if hand.down and math.dist(hand.at, hand.log[-1][1]) > 60 and game.geometry is was:
+            now_at = was.scaled(1.0)
+            now_at.origin = (was.origin[0], was.origin[1] - 90)
+            now_at.rack_slots[:] = [(x, y - 90, w, h) for x, y, w, h in was.rack_slots]
+            game.geometry, hand.frame = now_at, (0, 10, *was.size)
+            if now:
+                table.placer.look(table.see())
+                table.placer.stop("Stopped", now=True)
+
+    table.each_step = move
+    assert table.run((2, 4, "S")) == ("Stopped" if now else "The board moved")
+    x, y, w, h = game.geometry.rack_slots[0]
+    assert let_go == [(x + w / 2, y + h / 2)]
 
 
 def test_the_hand_goes_back_to_the_rack_although_the_player_goes_on_moving():
@@ -621,6 +653,19 @@ def test_wrong_placing_keys_are_named(placing, why):
 def test_placing_is_not_available_on_other_systems(platform):
     hand = get_hand(platform)
     assert type(hand) is Hand and not hand.available and not hand.allowed()
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="Quartz windows")
+def test_the_mac_hand_tells_the_frame_of_a_window(monkeypatch):
+    from tilelens.placing import macos
+
+    bounds = {"X": 10, "Y": 20, "Width": 300, "Height": 200}
+    windows = {7: [{"kCGWindowOwnerPID": 1, "kCGWindowBounds": bounds}]}
+    monkeypatch.setattr(
+        macos.Quartz, "CGWindowListCopyWindowInfo", lambda how, window: windows.get(window, ())
+    )
+    hand = get_hand("darwin")
+    assert hand.frame_of(7) == (10, 20, 300, 200) and hand.frame_of(8) is None
 
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="Quartz events")

@@ -15,6 +15,7 @@ class FakeHand(Hand):
         self.front = True
         self.player = ""  # what the player pressed
         self.covers = lambda at: 1
+        self.frame = None  # of the window
         self.log: list[tuple] = []
         self.asked = self.opened = 0
         self.watching = self.through = False
@@ -59,6 +60,9 @@ class FakeHand(Hand):
 
     def window_at(self, at):
         return self.covers(at)
+
+    def frame_of(self, window):
+        return self.frame
 
     def in_front(self, window):
         return self.front

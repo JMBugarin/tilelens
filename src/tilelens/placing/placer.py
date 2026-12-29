@@ -129,12 +129,16 @@ class Placer:
 
     def _back(self) -> Point:
         """Where the tile in the hand has its place in the rack now. The rack can move with the
-        board or stay: the other rack tiles tell which it was."""
+        board or stay: the other rack tiles tell which it was, or else the window."""
         then, now, (x, y) = self._seen, self._view or self._before, self._from
+        was, frame = self._frame, self.hand.frame_of(self._window)
+        stays = x, y
+        if sure := None not in (was, frame) and was[2:] == frame[2:]:
+            stays = x + frame[0] - was[0], y + frame[1] - was[1]
         if now is None or not _apart(now, then):
-            return self._from
-        beside = self._from
-        if common := now.squares.keys() & then.squares.keys():
+            return stays
+        beside = stays
+        if not sure and (common := now.squares.keys() & then.squares.keys()):
             square = min(common, key=lambda sq: math.dist(then.squares[sq], self._from))
             (a, b), (c, d), f = now.squares[square], then.squares[square], now.pitch / then.pitch
             beside = a + (x - c) * f, b + (y - d) * f
@@ -148,14 +152,14 @@ class Placer:
 
             def votes(at: Point) -> tuple[int, float]:
                 same = sum(math.dist(at, other) < 0.3 * now.pitch for other in places)
-                return same, -min(math.dist(at, self._from), math.dist(at, beside))
+                return same, -min(math.dist(at, stays), math.dist(at, beside))
 
             return max(places, key=votes)
         on_board = any(
             max(abs(beside[0] - a), abs(beside[1] - b)) <= now.pitch / 2
             for a, b in now.squares.values()
         )
-        return self._from if on_board else beside
+        return stays if on_board else beside
 
     # what can end it
 
@@ -357,6 +361,7 @@ class Placer:
     def _press(self, at: Point) -> Iterator[float]:
         yield REST
         self._down, self._from = True, at
+        self._frame = self.hand.frame_of(self._window)
         self._put(self.hand.press, at)
 
     def _release(self, at: Point) -> None:

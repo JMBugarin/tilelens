@@ -112,9 +112,18 @@ class MacHand(Hand):
         return None if own and window not in self._games else int(window)
 
     @staticmethod
-    def _owner(window: int) -> int | None:
+    def _about(window: int) -> dict | None:
         info = Quartz.CGWindowListCopyWindowInfo(Quartz.kCGWindowListOptionIncludingWindow, window)
-        return int(info[0]["kCGWindowOwnerPID"]) if info else None
+        return info[0] if info else None
+
+    def _owner(self, window: int) -> int | None:
+        about = self._about(window)
+        return about and int(about["kCGWindowOwnerPID"])
+
+    def frame_of(self, window: int) -> tuple[float, float, float, float] | None:
+        about = self._about(window)
+        sides = ("X", "Y", "Width", "Height")
+        return about and tuple(float(about["kCGWindowBounds"][side]) for side in sides)
 
     def in_front(self, window: int) -> bool:
         app = AppKit.NSWorkspace.sharedWorkspace().frontmostApplication()
