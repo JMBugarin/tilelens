@@ -1041,7 +1041,8 @@ class ViewReader:
             tile.uncertain, tile.only_blank, tile.reason = unsure, unsure, why
             return tile
         if contrast >= LETTER_CONTRAST:
-            if not letter_like(glyph.vec, s1):  # a sign, and a tile can lie under it
+            # a sign, and a tile can lie under it
+            if not glyph.value_mark and not letter_like(glyph.vec, s1):
                 return CellRead(state=UNSEEN)
             tile.reason = "letter is unclear"
             return tile
