@@ -572,8 +572,8 @@ class LiveController:
         if self._off is not None:
             return 0.0  # the play was held at a wrong place
         if hold.short:
-            taken, new = self._moved(reading) or (0, (None,))
-            return HAND_AFTER if len(new) > taken else None
+            moved = self._moved(reading)
+            return None if moved is not None and self._by_hand(reading, *moved) else HAND_AFTER
         news = self._news(reading, hand=False)
         if news is None or self._fresh_letters(reading) > (not hold.seen_short):
             return 0.0
@@ -583,6 +583,18 @@ class LiveController:
         if news.clear - own:
             return 0.0
         return HAND_AFTER if news.unclear - own or not self._same_rack(reading) else None
+
+    def _by_hand(self, reading: Reading, taken: int, new: set[tuple[int, int]]) -> bool:
+        """All that is new on the board can be the tiles that left the rack: each one lies on a
+        square, but one can be in the hand and make up to 2 x 2 squares unclear. An unclear shape
+        with no tile beside it is a label."""
+        unclear = {(r, c) for r, c in new if reading.cells[r][c].uncertain}
+        labels = {square for square in unclear if not self._touches_tile(reading, *square)}
+        unclear -= labels
+        corners = {(r - i, c - j) for r, c in unclear for i in (0, 1) for j in (0, 1)}
+        blocks = [{(r, c), (r, c + 1), (r + 1, c), (r + 1, c + 1)} for r, c in corners]
+        in_hand = max((len(block & unclear) for block in blocks), default=1)
+        return len(new - labels) - in_hand + 1 <= taken
 
     def _same_rack(self, reading: Reading) -> bool:
         """The rack can still be the confirmed one, if each unclear tile is one that it can be."""

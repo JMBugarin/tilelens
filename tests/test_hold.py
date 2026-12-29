@@ -565,15 +565,55 @@ def with_labels(rack, count, new=()):
     return view
 
 
+@pytest.mark.parametrize("rack", ["CATSO", "CATS"])
 @pytest.mark.parametrize("before, after", [(1, 1), (2, 2), (0, 2)])
-def test_a_label_does_not_end_a_held_play(before, after):
+def test_a_label_does_not_end_a_held_play(before, after, rack):
     rec, ctrl, tick = make("CATSO")
     rec.current = with_labels("CATSO", before)
     tick(12)
     assert ctrl.hold_move(0)
-    rec.current = with_labels("CATSO", after)
+    rec.current = with_labels(rack, after)
     tick(70)
     assert ctrl.hold is not None
+
+
+def test_a_label_does_not_end_the_hold_of_a_first_play():
+    """The tiles of the first word look like those that are not submitted, and so does a label."""
+    rack = "CATSOTE"[: PROFILE.rack_size]
+    rec, ctrl, tick = make(rack)
+    tick(12)
+    assert ctrl.hold_move(0)
+    rec.current = reading(rack[3:], {(6, 5): "C", (6, 6): "A", (6, 7): "T"})
+    rec.current.cells[12][12] = replace(X_OR_K, state=TENTATIVE)
+    for c in (5, 6, 7):
+        rec.current.cells[6][c].state = TENTATIVE
+    tick(70)
+    assert ctrl.hold is not None
+
+
+FOUR = (8, 8), (8, 9), (9, 8), (9, 9)
+
+
+@pytest.mark.parametrize(
+    "rack, unclear, stays",
+    [
+        ("CATS", FOUR, True),
+        ("CATS", FOUR[1:], True),
+        ("CAT", (*FOUR, (6, 8)), True),  # one tile in the hand, and one after C A T
+        ("CATS", (*FOUR[:3], (6, 8)), False),  # one tile cannot be at both places
+        ("CATS", ((7, 5), (8, 5), (9, 5)), False),  # a word that somebody else played
+    ],
+)
+def test_a_tile_in_the_hand_over_empty_squares_does_not_end_a_held_play(rack, unclear, stays):
+    rec, ctrl, tick = make("CATSO")
+    rec.current = with_labels("CATSO", 0)
+    tick(12)
+    assert ctrl.hold_move(0)
+    rec.current = with_labels(rack, 0)
+    for r, c in unclear:
+        rec.current.cells[r][c] = X_OR_K
+    tick(70)
+    assert (ctrl.hold is not None) == stays
 
 
 @pytest.mark.parametrize("labels", [1, 2])
