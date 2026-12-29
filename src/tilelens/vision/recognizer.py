@@ -409,6 +409,7 @@ class CellRead:
     only_blank: bool = False  # uncertain only because it may be a blank: its letter is certain
     own_value: bool = False  # the number was read, and it is the letter's own value
     covered: bool = False  # not read, because something lies over a part of the tile here
+    under: bool = False  # not read, because something lies over a part of the square
     no_tile: bool = False  # the player said that what lies here is no tile
     answers: tuple[str, ...] = ()  # what to offer the player, the likeliest first
 
@@ -896,7 +897,7 @@ class Recognizer:
                     # a part of something over the board, or the square's own label at another size
                     empty = d_empty < MATCH and not (glyph.value_mark and d_tile < d_empty)
                     if empty and not rescaled and not letter_like(glyph.vec, s1):
-                        row.append(CellRead(state=UNSEEN))
+                        row.append(CellRead(state=UNSEEN, under=True))
                         continue
                     cell.uncertain, cell.reason = True, "letter is unclear"
                 blank, unsure, why = self._blank_decision(glyph, v[:3])
@@ -947,7 +948,8 @@ class Recognizer:
                 continue
             on_it = same_surface(color, feats[r, c])
             if on_it or hides or (cell.uncertain and not cell.only_blank):
-                cells[r][c] = CellRead(state=UNSEEN, covered=bool(cell.letter) and not on_it)
+                tile = bool(cell.letter) and not on_it
+                cells[r][c] = CellRead(state=UNSEEN, covered=tile, under=True)
 
     def _look(self, r: int, c: int, img, grid: Grid, feats, crops) -> NoTile:
         v, ep = feats[r, c], self.cal.empty.get(self._keys[r][c])

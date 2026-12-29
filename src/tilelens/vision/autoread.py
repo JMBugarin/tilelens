@@ -1107,11 +1107,11 @@ class ViewReader:
         if is_clear(cell) and not hides:
             return cell
         if same_surface(color, feat):
-            cell = CellRead(state=UNSEEN, foreign=True)
+            cell = CellRead(state=UNSEEN, foreign=True, under=True)
         elif hides or (cell.uncertain and not cell.only_blank):
             # a letter without a value in the color of its square is more likely no tile at all
             tile = not (self._own_color(r, c, feat) and cell.blank_unsure)
-            cell = CellRead(state=UNSEEN, covered=tile)
+            cell = CellRead(state=UNSEEN, covered=tile, under=True)
         else:
             return cell
         self._new_colors = [new for new in self._new_colors if new[:2] != (r, c)]

@@ -253,7 +253,8 @@ class LiveController:
         self._disputed = False  # too little in view tells a known tile from another game's
         self._under_hand = False  # a known tile changed, and the player's hand can explain it
         self._covered: set[tuple[int, int]] = set()  # known tiles that are under it for sure
-        # where a letter is unclear before known tiles settle it, now and in the confirmed look
+        # where a letter is unclear before known tiles settle it, or where something lies over the
+        # square, now and in the confirmed look
         self._unclear: set[tuple[int, int]] = set()
         self._unclear_then: set[tuple[int, int]] = set()
         self._off: tuple[int, int] | None = None  # rows and columns that a view was placed off
@@ -393,7 +394,9 @@ class LiveController:
     def _read_frame(self, frame) -> Reading:
         reading = self.recognizer.read(frame)
         rows = enumerate(reading.cells)
-        self._unclear = {(r, c) for r, row in rows for c, x in enumerate(row) if x.unclear_letter}
+        self._unclear = {
+            (r, c) for r, row in rows for c, x in enumerate(row) if x.unclear_letter or x.under
+        }
         return reading
 
     def _unfinished(self, now: float) -> bool:
@@ -686,7 +689,9 @@ class LiveController:
         taken, new = self._moved(reading) or (0, ())
         # a tile that lies over a played one is still in the player's hand
         over = self._under_hand or any(self.last_confirmed[0].get(*sq) for sq in new)
-        placed = 0 < self._fewest(reading, new) <= taken and not over
+        fewest = self._fewest(reading, new)
+        placed = 0 < fewest <= taken and not over
+        placed = placed or (fewest < taken - reading.rack_covered and self._hand_over(reading))
         if placed or (taken and now - self._candidate_since < HAND_AFTER):
             if not placed:
                 self._stable_sig = None  # in the player's hand: look again until it is put down
@@ -755,6 +760,11 @@ class LiveController:
             confirmed(reading, doubtful)
         self._confirm(reading.placed(), rack, order, now, doubted)
         self._keep_look(reading, sig)
+
+    def _hand_over(self, reading: Reading) -> bool:
+        """Something new lies over up to 2 x 2 squares, like a tile in the player's hand."""
+        under = {(r, c) for r, c in self._vague if reading.cells[r][c].under}
+        return any(under <= hand for hand in _hands(under, under))
 
     def _beside_hand(self, reading: Reading) -> set[tuple[int, int]]:
         """New letters that can be a part of the tile in the player's hand. It lies over the same
