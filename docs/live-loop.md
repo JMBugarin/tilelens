@@ -141,6 +141,9 @@ Every start and release is written, with its reason, to `events.log` in the data
      is the tile in your hand if it is new, if it lies over 2 x 2 squares at most, and if the rack
      misses a tile that is not on the board. The loop then waits for up to 15 seconds. After that,
      it is more likely a sign of the game over a played tile.
+   - The rack can still show the tile that you hold. If what lies over an empty square has the color
+     and the size of a rack tile, and nothing else changed, the loop also waits for up to 15
+     seconds.
    - When the bag is empty, the rack stays short after a submit. The position then moves on if
      the new tiles, and no others, have the highlight of the last move.
    - Anything uncertain is worked around as described above; only what cannot be goes to

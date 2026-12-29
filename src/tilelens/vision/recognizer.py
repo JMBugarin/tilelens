@@ -414,6 +414,7 @@ class CellRead:
     own_value: bool = False  # the number was read, and it is the letter's own value
     covered: bool = False  # not read, because something lies over a part of the tile here
     under: bool = False  # not read, because something lies over a part of the square
+    own_look: bool = False  # and that looks like a tile in the rack
     no_tile: bool = False  # the player said that what lies here is no tile
     answers: tuple[str, ...] = ()  # what to offer the player, the likeliest first
 

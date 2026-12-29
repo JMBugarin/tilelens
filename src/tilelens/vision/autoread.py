@@ -26,6 +26,7 @@ from tilelens.vision.cells import (
     extract_glyph,
     find_tile_blobs,
     is_whole,
+    lab_distance,
     lies_across,
     margin_of,
     median_over,
@@ -34,6 +35,7 @@ from tilelens.vision.cells import (
     patch_features,
     reach_of,
     same_surface,
+    shape_on,
     tiles_in_part,
     to_lab,
 )
@@ -89,6 +91,11 @@ _COLOR_ONLY = np.array([0, 1, 1], np.float32)
 NEW_COLOR_SUPPORT = 3
 NEW_COLOR = "tile color not seen yet"
 TILE_BACKGROUND = 14.0
+OWN_COLOR = 25.0  # from the color of the rack; a game can draw a laid tile a little lighter
+EMPTY_COLOR = 10.0
+IN_HAND = 0.4, 0.8  # of a square: the sides of a tile in the hand, which is drawn smaller
+BESIDE = 0.1  # of the square, which still shows beside that tile
+ONE_TILE = 1.2
 CORNER_COVERED = 30.0
 EDGE_COVERED = 45.0
 FIX_MATCH = 0.9
@@ -870,6 +877,9 @@ class ViewReader:
                     if over is not None and cell.letter:
                         m = reach_of(bw)
                         over = None if is_whole(board_img, rect) else over
+                    if cell.letter and self._in_hand(board_img, rect, self.expected[r, c]):
+                        m = reach_of(bw)
+                        cell, over = CellRead(state=UNSEEN, under=True), None
                     around = crop(board_img, (x - m, y - m, bw + 2 * m, bh + 2 * m)).copy()
                     cell = self._covered(cell, r, c, feat, over)
                 if (
@@ -898,6 +908,7 @@ class ViewReader:
             self.unconfirmed.clear()
             self._cache = {}
         self._mark_panels(cells, feats, fresh)
+        self._mark_own(cells, board_img, board_grid)
         if self._learn_new_colors():
             # read again the squares whose tile color was not known
             for r in range(rows):
@@ -931,6 +942,26 @@ class ViewReader:
         for r, c in np.argwhere(odd).tolist():
             if cells[r][c] == CellRead() and _without_line(pictures[r * off.shape[1] + c][0]):
                 cells[r][c] = CellRead(state=UNSEEN)
+
+    @staticmethod
+    def _in_hand(img: np.ndarray, rect: tuple[int, int, int, int], empty: np.ndarray) -> bool:
+        """The tile is smaller than the square, and the empty square shows beside it. A laid tile
+        can have a wide border, which fills the square."""
+        shape = shape_on(img, rect)
+        if shape is None or min(shape[1]) < IN_HAND[0] or max(shape[1]) >= IN_HAND[1]:
+            return False
+        return bool((lab_distance(to_lab(crop(img, rect)), empty) < EMPTY_COLOR).mean() > BESIDE)
+
+    def _mark_own(self, cells, img: np.ndarray, grid: Grid) -> None:
+        """What lies over a square can look like a tile of the rack. The game's buttons have that
+        color too, but another size."""
+        for r, row in enumerate(cells):
+            for c, cell in enumerate(row):
+                shape = shape_on(img, grid.cell_rect(r, c)) if cell.under else None
+                if shape is not None:
+                    off = float(np.linalg.norm(shape[0] - self.rack_lab[:3]))
+                    empty = float(np.linalg.norm(shape[0] - self.expected[r, c]))
+                    cell.own_look = off < min(OWN_COLOR, empty) and max(shape[1]) < ONE_TILE
 
     def _remember_tiles(self, reading: Reading) -> None:
         """Where tiles were last seen, so a later view of a repeating board lines up with them."""

@@ -2,18 +2,22 @@
 
 from collections import Counter
 
+import cv2
 import pytest
 from livegame import Game
 from test_hold import make, reading
 from test_live import Harness
 from test_live import calibration as calibration
 
+from tilelens.capture.source import CallableSource
 from tilelens.state.controller import HAND_AFTER
 from tilelens.synth.game import FakeGame
+from tilelens.synth.render import draw_tile
+from tilelens.synth.themes import THEMES
 from tilelens.synth.views import with_appearance
 from tilelens.vision.autoread import ViewReader, calibrate_auto
 from tilelens.vision.evaluate import calibrate_on
-from tilelens.vision.recognizer import UNSEEN, CellRead, Recognizer
+from tilelens.vision.recognizer import COMMITTED, UNSEEN, CellRead, Recognizer
 
 HELD = [
     ("meadow", 2, (6, 1), (0.65, 0.05)),
@@ -87,3 +91,61 @@ def test_the_edge_of_a_held_tile_is_no_letter(theme, cell, seed, slot, square, p
     game.rack[slot] = None
     seen = reader.read(game.frame()).cells[beside[0]][beside[1]]
     assert seen.letter is None or seen.uncertain
+
+
+def _found(calibration, **scene):
+    """A board that the app found itself, in a game that draws the tile in the hand smaller than
+    a square. Its place in the rack still shows that tile."""
+    h = Harness(calibration, soft=True, **scene)
+    game, theme = h.game, h.game.theme
+    profile = with_appearance(game.profile, theme)
+    reader = ViewReader(calibrate_auto(game.frame(), profile, "".join(game.rack)), profile)
+    held = []
+
+    def frame():
+        img = game.frame()
+        for (r, c), letter in held:
+            x, y, w, tall = game.geometry.cell_rect(r, c)
+            cv2.rectangle(img, (x + 1, y + 1), (x + w - 2, y + tall - 2), (220, 60, 120), 2)
+            box = x + round(0.18 * w), y + round(0.2 * w), round(0.7 * w), round(0.7 * w)
+            look = letter, False, COMMITTED, THEMES[theme], game.profile, 0.85
+            draw_tile(img, box, *look, letter_color=THEMES[theme].rack_letter)
+        return img
+
+    h.ctrl.recognizer, h.ctrl.source = reader, CallableSource(frame)
+    game.recent = ()
+    h.tick(20)
+    return h, held
+
+
+HELD_STILL = [
+    ("meadow", 36, (10, 2), "X", False),
+    ("meadow", 44, (9, 6), "X", False),
+    ("meadow", 60, (7, 6), "I", False),
+    ("apricot", 44, (7, 2), "D", True),
+]
+
+
+@pytest.mark.parametrize("theme,cell,square,letter,own_move", HELD_STILL)
+def test_a_small_tile_held_still_and_then_laid_keeps_the_plays(
+    calibration, theme, cell, square, letter, own_move
+):
+    h, held = _found(calibration, seed=7 if own_move else 5, theme=theme, cell=cell)
+    game = h.game
+    if own_move:
+        h.run(game.place_best(1))
+        h.run(game.submit())
+        game.recent = ()
+        h.tick(20)
+    plays = h.ctrl.snapshot.result
+    assert plays.moves and not game.board.occupied(*square)
+    held.append((square, letter))
+    for _ in range(20):
+        h.tick()
+        assert h.ctrl.snapshot.result is plays
+    held.clear()
+    game.rack[game.rack.index(letter)] = None
+    game.tentative[square] = letter, False
+    for _ in range(40):
+        h.tick()
+        assert h.ctrl.snapshot.result is plays

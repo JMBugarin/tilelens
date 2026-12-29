@@ -178,6 +178,8 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   hides in part is not read, and suggestions avoid that square until it is clear. The border of
   the board or a tile beside it can have that color too. So this rule does not apply to a clear
   letter with its value, or to a tile that shows its whole outline.
+  A letter on a shape that is smaller than 0.8 of a square, with the empty square around it, is on
+  a tile in your hand. It is not read either.
 - **Which letters are offered.** `src/tilelens/vision/answers.py` puts every letter in order by
   its likeness to the stock-font shapes. A letter that this game has shown before would match
   its own shape almost exactly, so a lower match counts against it. A letter that makes no word

@@ -687,7 +687,14 @@ class LiveController:
         self._check_reading = None
         self._read = None
         rack = reading.rack_counter()
-        taken, new = self._moved(reading) or (0, ())
+        moved = self._moved(reading)
+        taken, new = moved or (0, set())
+        own = self._own_over(reading) if moved else set()
+        for_long = now - self._candidate_since >= HAND_LONG
+        if own and not (taken or new or for_long) and self._showing():
+            self._stable_sig = None  # in the player's hand, and its place in the rack shows it too
+            self._wait_for_submit()
+            return
         # a tile that lies over a played one is still in the player's hand
         over = self._under_hand or any(self.last_confirmed[0].get(*sq) for sq in new)
         fewest = self._fewest(reading, new)
@@ -763,6 +770,13 @@ class LiveController:
             confirmed(reading, doubtful)
         self._confirm(reading.placed(), rack, order, now, doubted)
         self._keep_look(reading, sig)
+
+    def _own_over(self, reading: Reading) -> set[tuple[int, int]]:
+        """The squares that were empty, and where something lies now that looks like a tile of the
+        rack."""
+        before = self.last_confirmed[0].cells
+        over = {(r, c) for r, c in self._vague if reading.cells[r][c].own_look}
+        return {(r, c) for r, c in over if before[r][c] is None}
 
     def _hand_over(self, reading: Reading) -> bool:
         """Something new lies over up to 2 x 2 squares, like a tile in the player's hand."""

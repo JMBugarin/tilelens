@@ -136,14 +136,16 @@ def reach_of(size: int) -> int:
     return round(0.3 * size)
 
 
-def is_whole(img: np.ndarray, rect: tuple[int, int, int, int]) -> bool:
-    """A tile lies on this square, and nothing hides a part of it: its color ends on all sides, and
-    no corner is missing. The square can be found a little beside the tile."""
+def _shapes(img: np.ndarray, rect: tuple[int, int, int, int]):
+    """The shape of one color on this square, for some limits of that color, if it ends on all
+    sides: its color, its pixels, its width and height in squares, and how far it lies beside the
+    square."""
     x, y, w, h = rect
     mx, my, a, b = reach_of(w), reach_of(h), w // 5, h // 5
     lab = to_lab(crop(img, (x - mx, y - my, w + 2 * mx, h + 2 * my)))
     inner = slice(my + b, my + h - b), slice(mx + a, mx + w - a)
-    dist = lab_distance(lab, median_over(lab[inner].reshape(-1, 3)))
+    color = median_over(lab[inner].reshape(-1, 3))
+    dist = lab_distance(lab, color)
     H, W = dist.shape
     for limit in (8.0, 5.0, 3.0):  # the border of the board can have nearly the tile's color
         near = (dist < limit).astype(np.uint8)
@@ -153,15 +155,26 @@ def is_whole(img: np.ndarray, rect: tuple[int, int, int, int]) -> bool:
         if not (left and top and left + width < W and top + height < H):
             continue
         beside = abs(left + width / 2 - W / 2) / w, abs(top + height / 2 - H / 2) / h
-        if (
-            min(width / w, height / h) >= 0.8
-            and abs(width - height) <= max(1, 0.05 * w)
-            and max(beside) < 0.22
-        ):
-            box = labels[top : top + height, left : left + width] == inside.argmax()
-            if fill_of(box.astype(np.uint8)) >= WHOLE:
-                return True
-    return False
+        box = labels[top : top + height, left : left + width] == inside.argmax()
+        yield color, box.astype(np.uint8), (width / w, height / h), max(beside)
+
+
+def is_whole(img: np.ndarray, rect: tuple[int, int, int, int]) -> bool:
+    """A tile lies on this square, and nothing hides a part of it: its color ends on all sides, and
+    no corner is missing. The square can be found a little beside the tile."""
+    return any(
+        min(sides) >= 0.8
+        and abs(box.shape[1] - box.shape[0]) <= max(1, 0.05 * rect[2])
+        and beside < 0.22
+        and fill_of(box) >= WHOLE
+        for _, box, sides, beside in _shapes(img, rect)
+    )
+
+
+def shape_on(img: np.ndarray, rect: tuple[int, int, int, int]):
+    """The color, and the width and height in squares, of what lies on this square. None if it goes
+    on far beyond it."""
+    return next(((color, sides) for color, _, sides, _ in _shapes(img, rect)), None)
 
 
 def _outlines(img: np.ndarray, rect, m: int, color: np.ndarray) -> bool:
