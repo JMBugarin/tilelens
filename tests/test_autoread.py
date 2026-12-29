@@ -1,4 +1,5 @@
 import random
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -7,6 +8,7 @@ from tilelens.capture.source import CallableSource
 from tilelens.rules.profile import demo_profile
 from tilelens.state.controller import LiveController
 from tilelens.synth.game import FakeGame
+from tilelens.synth.render import RECENT
 from tilelens.synth.scenes import demo_engine, random_scene
 from tilelens.synth.views import ViewSpec, random_view, render_view, with_appearance
 from tilelens.vision.autoread import ViewReader, add_screen, calibrate_auto
@@ -114,6 +116,23 @@ def test_the_label_of_a_square_is_no_letter_with_a_value(theme, seed, width):
         loop.tick()
     board = loop.snapshot.board
     assert not [sq for sq in empty if board.get(*sq) and not board.is_unknown(*sq)]
+
+
+@pytest.mark.parametrize("width", [360, 520])
+def test_a_blank_on_a_green_tile_is_not_a_normal_tile(profile, width):
+    """The purple 0 of a blank mixes with the green to a gray, like the value of a normal tile."""
+    blanks = 0
+    for seed in range(8):
+        scene = random_scene(seed, theme=THEME, cell=40, tentative=False, min_turn=8)
+        laid = {at: (ch, True, how) for at, (ch, _, how) in scene.tiles.items() if how == RECENT}
+        scene = replace(scene, tiles=scene.tiles | laid)
+        img, labels = render_view(scene, ViewSpec((width, round(1.1 * width))))
+        reading = ViewReader(calibrate_auto(img, profile, rack_text(labels)), profile).read(img)
+        for r, c in laid:
+            cell = reading.cells[r][c]
+            assert cell.blank or cell.uncertain or cell.state == UNSEEN, (seed, r, c, cell)
+            blanks += cell.blank
+    assert blanks >= 10
 
 
 def test_no_board_in_view(profile):

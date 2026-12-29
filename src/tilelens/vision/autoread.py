@@ -82,6 +82,7 @@ PANEL_COLOR = 4.0  # an empty square that is further from its color may be a pan
 UNIFORM = 9.0
 BLANK_MARK = 18.0
 BLANK_LETTER = 30.0
+BLANK_GRAY = 8.0  # a purple 0 on green comes to 10 from gray, a clear gray value to 2
 _BLACK = np.zeros(3, np.float32)
 _WHITE = np.array([100, 0, 0], np.float32)
 _COLOR_ONLY = np.array([0, 1, 1], np.float32)
@@ -776,12 +777,14 @@ class ViewReader:
             # blank mark color only confirms, since the background tints it.
             mark = glyph.value_ink
             gray = off_line(mark * _COLOR_ONLY, _BLACK, background * _COLOR_ONLY)
-            off = min(gray, off_line(mark, glyph.ink, background))
-            if off <= BLANK_OFF_LINE:
+            off = off_line(mark, glyph.ink, background)
+            digit = one_digit(glyph.value_mask)
+            if off <= BLANK_OFF_LINE or gray <= (BLANK_GRAY if digit else BLANK_OFF_LINE):
                 return False, False, ""
+            off = min(gray, off)
             known = self.cal.blank_value_ink
             sure = known is not None and float(np.linalg.norm(mark - known)) < BLANK_MARK
-            sure = sure or (off >= BLANK_COLOR and one_digit(glyph.value_mask))
+            sure = sure or (off >= BLANK_COLOR and digit)
             if sure and not glyph.value_covered:
                 return True, False, ""
             return True, True, "possible blank"

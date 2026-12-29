@@ -206,7 +206,9 @@ sorted.
 - Matching board glyphs against rack or chart shapes needs a score of 0.92 and a lead of 0.04;
   board shapes kept from confirmed positions are then matched like for like.
 - A blank is told apart by its value mark: a normal value is gray or drawn in the letter's
-  color, so its pixels lie between that and the tile's color; a blank's mark does not.
+  color, so its pixels lie between that and the tile's color; a blank's mark does not. The
+  purple 0 of a blank and a green tile mix to nearly gray. So a digit that is a little off gray,
+  and far from the color of the letter, is asked about.
 - Tile background colors are learned. Played tiles can be white, take their square's color,
   or be highlighted (the last word played). A background shared in one frame by three or more
   squares that each show a point value and a clearly matching letter is learned on the spot;
