@@ -27,8 +27,8 @@
   used again, so TileLens reads it per tile. A number it cannot read falls back to the letter's
   own value, which scores such a play too low. No number is read on squares smaller than 44
   screen pixels: enlarge the game's window then. On the labelled board it reads all 14 numbers that
-  differ from the letter's value, from 100% to 150%. In a few fonts with thin or unusual digits, a
-  number can still be read as another one.
+  differ from the letter's value at 100%, 125% and 150%. At some sizes between them it misses one.
+  In a few fonts with thin or unusual digits, a number can still be read as another one.
 - **Similar letters.** C, D, G, O and Q look nearly the same in a small picture. TileLens asks
   about them more often than about other letters, until it has seen each of them. If a panel hides
   a part of a tile, the rest can look like another letter, for example an N like an I.

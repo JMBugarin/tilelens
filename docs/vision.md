@@ -139,7 +139,8 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   in them are where they were, the last position is reused. A zoom, pan or resize triggers a new
   search. A small movement leaves most squares their color, also if it is along one side only, but
   it moves the lines in all of them. So the lines in at least half of the squares must be in place.
-  Noise and another brightness move no lines.
+  Weak noise and another brightness move no lines. Strong noise, or a picture that was scaled
+  once more, can start a search on each look.
 - **What is read.** Only squares fully on screen are read. A square that is covered by a
   panel, a popup or the floating rack, or whose glyph runs off the square, is marked unseen
   rather than empty. The search treats unseen squares as unavailable, so suggestions are the
