@@ -1218,6 +1218,21 @@ def test_a_new_tile_in_a_short_rack_shows_that_none_is_in_the_hand():
     assert ctrl.snapshot.board.get(6, 6) != ("A", True)
 
 
+@pytest.mark.parametrize("square, under, away", [((6, 7), "T", (5, 8)), ((6, 9), "E", (5, 7, 8))])
+def test_a_tile_from_a_new_rack_can_be_in_the_hand(square, under, away):
+    """The full new rack was in view for less than three looks. The tile lies over one on the
+    board."""
+    rec, ctrl, tick = game_with_an_answered_blank(6)
+    for rack, shows in ("XEKS", X_OR_K), ("XEKSO", played(under)):
+        rec.current = copy.deepcopy(rec.current)
+        rec.current.rack = reading(rack).rack
+        for col in away:
+            rec.current.cells[6][col] = OUT_OF_VIEW
+        rec.current.cells[square[0]][square[1]] = shows
+        tick(12)
+    assert ctrl.snapshot.board.get(6, 6) == ("A", True)
+
+
 def test_the_tiles_of_another_game_are_known_after_a_doubt():
     rec, ctrl, tick = game_with_an_answered_blank(6, 20)
     rec.current = from_afar((5, 8), CLEAR_O)

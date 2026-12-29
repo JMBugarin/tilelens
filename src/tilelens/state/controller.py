@@ -745,7 +745,7 @@ class LiveController:
     def _unclear_tiles(self, reading: Reading) -> dict[tuple[int, int], set[str]]:
         """The letters that each unclear tile can be. With a tile out of the rack, an unclear square
         can be the player's hand."""
-        if self._in_hand(reading):
+        if len(reading.rack) < self._own_tiles:
             return {}
         cells = {(r, c): reading.cells[r][c] for r, c in (*reading.uncertain_cells, *self._guessed)}
         return {
@@ -954,14 +954,14 @@ class LiveController:
         moved = changed and not covered and (self._moved(reading) or (0,))[0]
         if changed and not covered and not moved:
             return True
-        if odd >= max(1, same) and not self._in_hand(reading):
+        if odd >= max(1, same) and len(reading.rack) >= self._own_tiles:
             return True
         self._disputed = misread > 0 and odd + misread >= same
         self._under_hand = bool(changed) and not covered
         self._covered = changed if covered else set()
         return False
 
-    def _in_hand(self, reading: Reading, over: Collection[tuple[int, int]] = ()) -> int:
+    def _in_hand(self, reading: Reading, over: Collection[tuple[int, int]]) -> int:
         """How many tiles left the rack and are not on the board. None if the rack, or what lies
         over these squares, is not all from the tiles that the player had."""
         shown = [_shows(reading.cells[r][c]) for r, c in over]
