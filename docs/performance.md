@@ -38,6 +38,50 @@ the standard anchor, cross-check and left-part pruning. The mid-game median went
 1.9 ms. The slowest dense boards got slower: with two blanks, p95 went from 95 to 113 ms.
 The search has its own process, so a slow one doesn't hold up the capture loop.
 
+## Later plays
+
+The panel shows three plays, and its arrows lead to the plays up to number 30. There were two ways
+to find them:
+
+- **A second search right after the first one.** The worker sends the best three plays and then
+  searches again for the best 30.
+- **A search when the player asks.** The player then waits for that search after the click.
+
+Both are fast enough for the median. TileLens uses the second search, because the later plays are
+then ready before a click, also on a slow board. One search for 30 plays in place of both would
+make the first three slower: 3.6 ms in place of 2.1 ms for the mid-game median.
+
+| Scenario | Search when asked: median | p95 | Worst | Second search, list ready: median | p95 | Worst |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Opening, 7 tiles | 2.7 ms | 4.8 ms | 8.4 ms | 4.7 ms | 7.1 ms | 8.6 ms |
+| Mid-game, 7 tiles | 3.6 ms | 9.5 ms | 12.2 ms | 5.7 ms | 13.6 ms | 16.6 ms |
+| Dense, 5 tiles + 2 blanks | 20.4 ms | 142.9 ms | 188.5 ms | 49.1 ms | 167.0 ms | 197.5 ms |
+| Dense, 6 tiles + 1 blank | 9.1 ms | 39.1 ms | 48.3 ms | 16.4 ms | 46.0 ms | 57.1 ms |
+| Late game, 2 to 4 tiles | 0.5 ms | 1.4 ms | 1.9 ms | 1.3 ms | 2.3 ms | 2.4 ms |
+
+The left columns are the search alone (`bench_solver.py --games 12 --racks 8 --top 30`). The right
+columns are the time from a new position to the whole list, through the worker process
+(`bench_pages.py --games 6`). The panel takes the list at its next look, at most 0.1 s later while
+the game is active.
+
+The first three plays, through the worker process, before and after this change:
+
+| Scenario | Before: median | p95 | After: median | p95 | After, second search interrupted: median | p95 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Opening, 7 tiles | 1.4 ms | 2.6 ms | 1.6 ms | 2.7 ms | 3.7 ms | 4.9 ms |
+| Mid-game, 7 tiles | 2.3 ms | 6.1 ms | 2.5 ms | 6.0 ms | 3.0 ms | 6.6 ms |
+| Dense, 5 tiles + 2 blanks | 22.2 ms | 73.8 ms | 23.1 ms | 77.8 ms | 25.1 ms | 77.6 ms |
+| Dense, 6 tiles + 1 blank | 7.1 ms | 18.5 ms | 7.5 ms | 22.5 ms | 8.1 ms | 19.8 ms |
+| Late game, 2 to 4 tiles | 0.6 ms | 0.8 ms | 0.8 ms | 1.0 ms | 0.9 ms | 1.4 ms |
+
+The search for three plays itself did not change: 2.07 ms median before and after. The worker needs
+up to 1 ms more to send them, and up to 2.3 ms more when a new position has to stop a second search.
+The time from the board to the panel does not change: two in-process runs with seed 3 gave medians of
+233 and 246 ms before, and 254 and 229 ms after.
+
+Measured on December 28, 2026 at `6576d11`, on AC power. The raw JSON is in
+`benchmarks/results/pages.json`, `pages-before.json` and `solver-30-plays.json`.
+
 ## Correctness checks
 
 - `tests/test_search.py` compares the complete set of legal placements and their scores
@@ -45,6 +89,8 @@ The search has its own process, so a slow one doesn't hold up the capture loop.
   segment, word and blank assignment and asks the rules module about each one. The check
   runs on 400 seeded random positions in the normal test run, and on 5,000 more with
   `pytest -m slow`. A one-off run of 20,000 slow cases also passed.
+- The same positions check the order: the best three and the best 30 are the first plays of the
+  brute-force list, also with equal scores, and the 30 start with the same three.
 - One dense self-play board with a two-blank rack, checked against the full 204k list, also
   matched exactly: 12,372 placements, found in 80 ms by the search and in 7.3 s by brute
   force.
