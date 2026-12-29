@@ -496,6 +496,8 @@ class LiveSession(QObject):
         if self.controller is None:
             return
         started = time.monotonic()
+        if self.placing and self.controller.hold is not None:
+            self.controller.hold.other_frames = 0  # the hand checks the position itself
         self.controller.tick()
         if self._hand_works:
             self.placer.look(self._game_view())
@@ -635,6 +637,7 @@ class LiveSession(QObject):
         if snap.held is None:
             self.stop_placing("The position changed")
             self._done_play = None
+            self._keep_rack(None)
             self._say("")
         self.refresh_overlay(snap)
         self.updated.emit(snap)
@@ -788,10 +791,15 @@ class LiveSession(QObject):
             clock=self.controller.clock,
             covered=self._panel_covers,
         )
+        self._keep_rack(self.controller.last_reading)
         self.hand.let_through(int(self.panel.winId()), True)
         self.placer.start(play, snap.board, snap.rack, unread)
         self._hand_timer.start(0)
         self.wake()
+
+    def _keep_rack(self, reading) -> None:
+        if (keep := getattr(self.recognizer, "keep_rack", None)) is not None:
+            keep(reading, self.controller.last_frame_size)
 
     def _strays(self, play) -> list[tuple[int, int]]:
         """Tiles that the player laid so long ago that they count as gone from the rack."""

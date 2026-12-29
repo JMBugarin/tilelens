@@ -86,17 +86,10 @@ def view_of(
     rack = []
     for tile in reading.rack:
         x, y, w, h = tile.rect
-        if any(_inside(reading.grid.cell_rect(*sq), tile.rect) for sq in laid if sq in tiles):
-            continue  # with an empty rack, a row of laid tiles looks like one
         letter = UNCLEAR if tile.uncertain else BLANK if tile.blank else tile.letter or UNCLEAR
         at = (region.x + (x + w / 2) * sx, region.y + (y + h / 2) * sy)
         rack.append(RackTile(letter, at, w * sx))
     return View(squares, reading.grid.pitch_x * sx, tiles, tuple(rack), guesses)
-
-
-def _inside(square: tuple[int, int, int, int], tile: tuple[int, int, int, int]) -> bool:
-    x, y, w, h = square
-    return x <= tile[0] + tile[2] / 2 < x + w and y <= tile[1] + tile[3] / 2 < y + h
 
 
 def plan(play: Move, board: Board, rack: Counter, view: View, unread: int = 0) -> list[Step]:

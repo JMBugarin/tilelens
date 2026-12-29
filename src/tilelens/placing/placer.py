@@ -17,6 +17,7 @@ from tilelens.state.names import square_name
 
 FRAME = 0.012  # between two events of one movement
 GLIDE = 0.15
+LONGEST_STEP = 0.25  # of a movement
 REST = 0.05  # the game needs a moment to notice a press or a release
 # in the game a tile trails behind the pointer, and it drops on the square under its own middle
 HOLD = 0.15
@@ -120,7 +121,7 @@ class Placer:
         while self.clock() < until:
             self._put(self.hand.move, self._from)
             yield LOOK
-        yield from self._release(self._from)
+        self._release(self._from)
 
     # what can end it
 
@@ -165,11 +166,15 @@ class Placer:
         tries: Counter = Counter()
         while steps:
             # from the bottom up: the game's button grows over the lowest rows
-            step = min(steps, key=lambda s: (s.blank, -s.end[1]))
+            step, *others = sorted(steps, key=lambda s: (s.blank, -s.end[1]))
             self._check_front()
             yield from self._carry(step)
             tries[step.square] += 1
-            view = yield from self._landed(step, len(view.rack), tries[step.square] < TRIES)
+            dropped = self._looks
+            if others:  # go there while the game shows where this tile landed
+                yield from self._glide(others[0].start)
+            again = tries[step.square] < TRIES
+            view = yield from self._landed(step, len(view.rack), again, dropped)
             if view is not None:
                 self._lies.add(step.square)
                 self.left = len(steps) - 1
@@ -203,9 +208,11 @@ class Placer:
         lying = dict.fromkeys(self._lies & hidden.keys(), UNCLEAR)
         return replace(view, squares=view.squares | hidden, tiles=view.tiles | lying)
 
-    def _settled(self) -> Iterator[float]:
-        """Wait for a look from now on that shows the same as the one before it."""
-        after, until = self._looks + 1, self.clock() + LANDS
+    def _settled(self, since: int | None = None) -> Iterator[float]:
+        """Wait for a look from now on that shows the same as the one before it. `since` is an
+        earlier number of looks to count from."""
+        after = (self._looks if since is None else since) + 1
+        until = self.clock() + LANDS
         while self.clock() < until:
             yield LOOK
             if self._looks > after and self._alike(self._view, self._before):
@@ -225,12 +232,12 @@ class Placer:
         shown = [(a.tiles.get(square), b.tiles.get(square)) for square in self._own]
         return rack and all(s == t or (UNCLEAR in (s, t) and None not in (s, t)) for s, t in shown)
 
-    def _landed(self, step: Step, held: int, again: bool) -> Iterator[float]:
+    def _landed(self, step: Step, held: int, again: bool, dropped: int) -> Iterator[float]:
         """Wait until the tile is out of the rack and on its square. None if the game put it back
         in the rack and it may be tried again."""
         start = self.clock()
         while self.clock() < start + LANDS:
-            view = yield from self._settled()
+            view = yield from self._settled(dropped)
             shown = view.tiles.get(step.square)
             if len(view.rack) < held:
                 hidden = step.square not in view.squares and self.clock() > start + STAYS
@@ -247,19 +254,20 @@ class Placer:
         name = f"square {square_name(*step.square)}"
         yield from self._glide(step.start)
         self._check_window(step.start, "your rack")
-        yield from self._press(step.start)
         if self.way.tiles == "click":
-            yield from self._release(step.start)
+            yield from self._click(step.start)
+        else:
+            yield from self._press(step.start)
         yield from self._glide(step.end)
         self._check_window(step.end, name)
         if self.way.tiles == "click":
             view = yield from self._settled()
             if step.square not in view.squares:
                 raise CannotPlace(f"The game covers {name}")
-            yield from self._press(step.end)
+            yield from self._click(step.end)
         else:
             yield from self._wait_for_tile(step.square)
-        yield from self._release(step.end)
+            self._release(step.end)
 
     def _wait_for_tile(self, square: Square) -> Iterator[float]:
         start, looks = self.clock(), self._looks
@@ -282,8 +290,7 @@ class Placer:
             at = ((min(xs) + max(xs)) / 2 + right * size, whole[0].at[1] + down * size)
             yield from self._glide(at)
             self._check_window(at, f"the letter {step.letter}")
-            yield from self._press(at)
-            yield from self._release(at)
+            yield from self._click(at)
         else:
             raise CannotPlace(_choose(step.letter))
         start = self.clock()
@@ -299,22 +306,27 @@ class Placer:
     # movements
 
     def _glide(self, to: Point) -> Iterator[float]:
-        x, y = self._trail[-1]
-        for i in range(1, round(GLIDE / FRAME) + 1):
-            t = i / round(GLIDE / FRAME)
-            t = t * t * (3 - 2 * t)
-            self._put(self.hand.move, (x + (to[0] - x) * t, y + (to[1] - y) * t))
+        (x, y), start, t = self._trail[-1], self.clock(), 0.0
+        while t < 1 and to != (x, y):
             yield FRAME
+            # a slow look at the game must not stretch the way, nor turn it into one jump
+            t = min(1.0, t + LONGEST_STEP, (self.clock() - start) / GLIDE)
+            part = t * t * (3 - 2 * t)
+            self._put(self.hand.move, (x + (to[0] - x) * part, y + (to[1] - y) * part))
 
     def _press(self, at: Point) -> Iterator[float]:
         yield REST
         self._down, self._from = True, at
         self._put(self.hand.press, at)
-        yield REST
 
-    def _release(self, at: Point) -> Iterator[float]:
+    def _release(self, at: Point) -> None:
         self._put(self.hand.release, at)
         self._down = False
+
+    def _click(self, at: Point) -> Iterator[float]:
+        yield from self._press(at)
+        yield REST
+        self._release(at)
         yield REST
 
     def _put(self, act: Callable[[Point], None], at: Point) -> None:
