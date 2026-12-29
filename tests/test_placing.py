@@ -1,3 +1,4 @@
+import itertools
 import math
 import sys
 from collections import Counter
@@ -527,8 +528,8 @@ def test_a_tile_in_the_air_goes_back_to_a_rack_that_moved(moves, rack, known, no
     why = table.run(*SEATS[: len(rack)])
     assert why == ("Stopped" if now else "The board moved")
     assert "".join(filter(None, game.rack)) == rack and not game.tentative
-    # of the last tile, only the frame of the window tells that the rack stayed
-    assert let_go == [known or moves != "board" or len(rack) > 1], "in the rack, or beside it"
+    # nothing tells for sure that the rack of the last tile stayed, so it goes beside the board
+    assert let_go == [moves != "board" or len(rack) > 1], "in the rack, or beside it"
 
 
 @pytest.mark.parametrize("now", [False, True])
@@ -575,7 +576,7 @@ def test_the_button_comes_up_when_the_window_cannot_be_asked():
     assert not table.hand.down and not table.hand.watching
 
 
-@pytest.mark.parametrize("hides", [False, True])
+@pytest.mark.parametrize("hides", ["nothing", "the tile", "a bubble"])
 @pytest.mark.parametrize("now", [False, True])
 def test_the_last_tile_goes_back_when_the_game_moves_in_its_window(now, hides):
     """Something opens above the game, and a free square lies where the tile was taken."""
@@ -583,14 +584,17 @@ def test_the_last_tile_goes_back_when_the_game_moves_in_its_window(now, hides):
 
     def see():
         view = truth(table.game)
-        if hides and table.hand.down:  # the tile in the hand hides the square under it
+        if hides == "the tile" and table.hand.down:  # it hides the square under it
             near = min(view.squares, key=lambda sq: math.dist(view.squares[sq], table.hand.at))
             del view.squares[near]
+        if hides == "a bubble":  # of the game, over the lower left corner, before and after
+            for square in itertools.product(range(was.rows - 2, was.rows), range(5)):
+                del view.squares[square]
         return view
 
-    table.see = see
     over, game = drags(table), table.game
     was, let_go = game.geometry, []
+    table.see = see
     table.hand.frame = (0, 0, 2000, 2000)
     x, y, w, h = was.rack_slots[0]
     down = round(y + h / 2 - (was.origin[1] + (was.rows - 0.5) * was.pitch))
