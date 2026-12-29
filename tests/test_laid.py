@@ -176,6 +176,14 @@ def test_effects_and_played_tiles_are_no_laid_tiles(theme, cell, points):
 
 
 @pytest.mark.parametrize(("theme", "cell", "points"), LOOKS)
+def test_the_speech_bubble_is_no_laid_tile(theme, cell, points):
+    shown = Shown(theme, cell, points)
+    for text in ("It's your turn!", "Invalid Placement", "Invalid Word"):
+        shown.game.says = text
+        assert not shown.laid(), text
+
+
+@pytest.mark.parametrize(("theme", "cell", "points"), LOOKS)
 def test_a_dark_ghost_tile_and_the_violet_line_are_no_laid_tiles(theme, cell, points):
     shown = Shown(theme, cell, points)
     img = shown.picture()
@@ -198,6 +206,23 @@ def test_a_blank_is_a_tile_without_a_letter_until_it_has_one(theme):
     assert shown.laid() == {square: BLANK}
     shown.game.tentative = {square: ("E", True)}
     assert shown.laid() == {square: "E"}
+
+
+def test_the_last_tiles_of_the_rack_are_not_mistaken_for_a_row_on_the_board():
+    shown = Shown("meadow", 44, seed=5)
+    game, reader = shown.game, shown.reader
+    img = shown.picture()
+    size = img.shape[1], img.shape[0]
+    reader.keep_rack(reader.read(img), size)
+    slots = [rect[0] + rect[2] / 2 for rect in game.geometry.rack_slots]
+    for left in ("AEIRTSN", "A..R..N", "A.....N", "...R...", "......."):
+        game.rack = [None if ch == "." else ch for ch in left]
+        rack = reader.read(shown.picture()).rack
+        assert "".join(t.letter for t in rack) == left.replace(".", "")
+        at = [x for x, ch in zip(slots, left, strict=True) if ch != "."]
+        assert [t.rect[0] + t.rect[2] / 2 for t in rack] == pytest.approx(at, abs=3)
+    reader.keep_rack(None)
+    assert len(reader.read(shown.picture()).rack) > 3  # a word on the board has the same color
 
 
 def test_reading_is_the_same_after_a_look_for_laid_tiles():

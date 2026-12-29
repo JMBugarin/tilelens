@@ -108,6 +108,7 @@ RACK_ROW = 3  # this many tiles side by side are the rack, in whatever size
 LAID_PART = 0.7  # of a square: a tile in the hand is this large
 LAID_LEAST = 0.2  # of that part; the letter and what flies over it have other colors
 LAID_RAISED = 0.07
+LAID_COLOR = 28.0  # a white bubble over a red square is nearer to a yellow tile than to red
 EMPTY_COLOR = 12.0  # white letters are nearer to a pale square than to the tile, but not near
 SAME_PIXEL = 8  # two pictures of a square are the same if no channel differs by more
 DEFAULT_RACK_ZONE = (0.0, 1.0, 0.35, 1.0)  # whole width: the game window can sit anywhere
@@ -600,6 +601,7 @@ class ViewReader:
         }
         self._cache: dict[int, tuple] = {}
         self._rack_band: tuple[int, int, int, int] | None = None
+        self._rack_place: tuple | None = None  # the size of the picture, the band, a tile's side
         self._rack_count = 0
         self._rack_locates = -1
         self._rack_side: tuple[int, float] | None = None  # height of the frame, size of a tile
@@ -872,7 +874,7 @@ class ViewReader:
             part = to_lab(cv2.resize(part, (PATCH, PATCH), interpolation=cv2.INTER_AREA))
             tile = lab_distance(part, self.rack_lab)
             empty = lab_distance(part, self.expected[r, c])
-            near = tile < 0.6 * empty
+            near = (tile < 0.6 * empty) & (tile < LAID_COLOR)
             open_ = (empty < 0.6 * tile) & (empty < EMPTY_COLOR)
             if near.mean() < LAID_LEAST or near.sum() <= open_.sum():
                 continue
@@ -888,6 +890,23 @@ class ViewReader:
             found[(r, c)] = letter if sure else ""
         return found
 
+    def keep_rack(self, reading: Reading | None, size: tuple[int, int] = (0, 0)) -> None:
+        """Until keep_rack(None), look for the rack only at the height of this reading of a
+        picture of this size. When few tiles are left in it, a row of tiles on the board could
+        count as the rack, and a tile behind a gap could be left out."""
+        if reading is None or not reading.rack:
+            self._rack_place = None
+            return
+        x, y, w, h = np.median([t.rect for t in reading.rack], axis=0)
+        wide = self.profile.rack_size * w
+        band = (
+            max(0, round(x - wide)),
+            max(0, round(y - h / 2)),
+            min(size[0], round(x + w + wide)),
+            min(size[1], round(y + 1.5 * h)),
+        )
+        self._rack_place = size, band, float(w)
+
     def strays(self, img: np.ndarray, reading: Reading) -> list[tuple[int, int]]:
         """Squares with a tile that the player laid in this turn. The game's buttons have the same
         color, but they do not end at the lines of the board."""
@@ -899,7 +918,7 @@ class ViewReader:
             cell = reading.cells[r][c]
             if cell.state == UNSEEN or cell.uncertain:
                 open_.append((r, c))
-        found = [sq for sq, letter in self.laid(img, reading, open_).items() if letter]
+        found = self.laid(img, reading, open_)
         if not found:
             return []
         radius = max(18.0, self.cal.rack_proto.radius * 3)
@@ -918,7 +937,9 @@ class ViewReader:
                 (top - grid.y0) / grid.pitch_y + LAID_RAISED,
                 (top + high - grid.y0) / grid.pitch_y + LAID_RAISED,
             )
-            return shape > 0 and all(abs(side - round(side)) < 0.15 for side in sides)
+            # a label of a button is no letter, and a button is wider than one square
+            tile = found[square] or max(wide / grid.pitch_x, high / grid.pitch_y) < 1.15
+            return shape > 0 and tile and all(abs(side - round(side)) < 0.15 for side in sides)
 
         return [square for square in found if fits(square)]
 
@@ -1145,6 +1166,9 @@ class ViewReader:
             known=known,
             no_tile=self.rec.no_rack_tile if self.cal.no_tiles else None,
         )
+        if self._rack_place is not None and self._rack_place[0] == (W, H):
+            _, band, side = self._rack_place
+            return find(band=band, known=side)
         if self._rack_band is not None and self._rack_locates == self.locates:
             blobs = find(band=self._rack_band)
             if len(blobs) == self._rack_count:
