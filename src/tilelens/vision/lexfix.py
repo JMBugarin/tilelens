@@ -193,9 +193,9 @@ def valid_word_cells(reading: Reading, lexicon: Lexicon) -> set[tuple[int, int]]
     return out
 
 
-def drop_isolated(reading: Reading) -> list[tuple[int, int]]:
-    """Remove a lone tile with nothing beside it on every side: tiles always join the others,
-    so a tile that does not belongs to the game's interface (an avatar, a label)."""
+def isolated(reading: Reading) -> list[tuple[int, int]]:
+    """Lone tiles, with nothing beside them on every side. Tiles always join the others, so one
+    that does not belongs to the game's interface (an avatar, a label)."""
     cells = reading.cells
     rows, cols = len(cells), len(cells[0]) if cells else 0
 
@@ -206,7 +206,7 @@ def drop_isolated(reading: Reading) -> list[tuple[int, int]]:
     tiles = [(r, c) for r in range(rows) for c in range(cols) if is_tile(r, c)]
     if len(tiles) < 3:
         return []
-    dropped = []
+    alone = []
     for r, c in tiles:
         around = [
             (r + dr, c + dc)
@@ -215,10 +215,15 @@ def drop_isolated(reading: Reading) -> list[tuple[int, int]]:
         ]
         if any(is_tile(rr, cc) or cells[rr][cc].state == UNSEEN for rr, cc in around):
             continue
-        dropped.append((r, c))
-    for r, c in dropped:
-        cells[r][c] = CellRead()
-    return dropped
+        alone.append((r, c))
+    return alone
 
 
-__all__ = ["LexResult", "drop_isolated", "settle", "valid_word_cells"]
+def drop_isolated(reading: Reading) -> list[tuple[int, int]]:
+    alone = isolated(reading)
+    for r, c in alone:
+        reading.cells[r][c] = CellRead()
+    return alone
+
+
+__all__ = ["LexResult", "drop_isolated", "isolated", "settle", "valid_word_cells"]

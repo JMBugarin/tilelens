@@ -530,6 +530,66 @@ def test_an_unclear_rack_tile_ends_a_hold_only_if_it_is_another_letter(seen, sta
     assert (ctrl.hold is not None) == stays
 
 
+def with_labels(rack, count, new=()):
+    """C A T, and labels of empty squares that look a little like a letter."""
+    view = reading(rack, {(6, 5): "C", (6, 6): "A", (6, 7): "T", **dict(new)})
+    for r, c in ((12, 12), (1, 2))[:count]:
+        view.cells[r][c] = X_OR_K
+    return view
+
+
+@pytest.mark.parametrize("before, after", [(1, 1), (2, 2), (0, 2)])
+def test_a_label_does_not_end_a_held_play(before, after):
+    rec, ctrl, tick = make("CATSO")
+    rec.current = with_labels("CATSO", before)
+    tick(12)
+    assert ctrl.hold_move(0)
+    rec.current = with_labels("CATSO", after)
+    tick(70)
+    assert ctrl.hold is not None
+
+
+@pytest.mark.parametrize("labels", [1, 2])
+@pytest.mark.parametrize("rack", ["CATS", "CAT"])
+def test_a_label_does_not_keep_a_short_rack_waiting(rack, labels):
+    rec, ctrl, tick = make("CATSO")
+    rec.current = with_labels("CATSO", labels)
+    tick(12)
+    rec.current = with_labels(rack, labels)
+    tick(60)
+    assert ctrl.snapshot.status == Status.READY and ctrl.snapshot.rack == Counter(rack)
+
+
+def test_a_label_does_not_submit_a_placed_tile():
+    rec, ctrl, tick = make("CATSO")
+    rec.current = with_labels("CATSO", 1)
+    tick(12)
+    rec.current = with_labels("CATO", 1, {(6, 8): "S"})
+    tick(70)
+    assert ctrl.snapshot.detail == WAITING and ctrl.snapshot.board.get(6, 8) is None
+
+
+@pytest.mark.parametrize("calibrated", [False, True])
+@pytest.mark.parametrize("letter, stays", [("S", True), ("O", False), ("O?", False)])
+def test_a_letter_that_the_word_list_corrected_does_not_end_a_held_play(letter, stays, calibrated):
+    """CST is no word, so the S is an A. The view shows an S all the time, or an O later."""
+    rec, ctrl, tick = make("CATSO")
+    rec.current = reading("CATSO", {(6, 5): "C", (6, 7): "T"})
+    rec.current.cells[6][6] = weak = played("S", letter_score=0.9, candidates=("S", "A"))
+    if calibrated:
+        ctrl.soft = False
+        rec.current.cells[7][5] = X_OR_K
+        tick(12)
+        rec.current.cells[7][5] = CellRead()
+        assert ctrl.apply_corrections({(7, 5): None})
+    tick(12)
+    assert ctrl.snapshot.board.letter(6, 6) == "A" and ctrl.hold_move(0)
+    rec.current = copy.deepcopy(rec.current)
+    rec.current.cells[6][6] = maybe_blank("O") if "?" in letter else replace(weak, letter=letter)
+    tick(70)
+    assert (ctrl.hold is not None) == stays
+
+
 def test_the_ghost_leaves_a_board_that_stays_hidden_and_still():
     rec, ctrl, tick = make("CATSO")
     picture = [0]

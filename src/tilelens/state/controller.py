@@ -18,7 +18,13 @@ from tilelens.state.memory import NAMED, BoardMemory, Coverage, KnownTile
 from tilelens.state.names import square_name
 from tilelens.state.position import position_id
 from tilelens.vision.grid import move_squares
-from tilelens.vision.lexfix import LexResult, drop_isolated, settle, valid_word_cells
+from tilelens.vision.lexfix import (
+    LexResult,
+    drop_isolated,
+    isolated,
+    settle,
+    valid_word_cells,
+)
 from tilelens.vision.recognizer import (
     COMMITTED,
     RECENT,
@@ -211,6 +217,8 @@ class LiveController:
         self._assumed: tuple[str, float] | None = None
         self._guessing = False  # the note is about a letter that the word list settles now
         self._guessed: set[tuple[int, int]] = set()
+        # what the confirmed look showed on squares where the position has something else
+        self._read_as: dict[tuple[int, int], tuple[str | None, bool]] = {}
         self.notice = ""
         self._walled: list = []
         self.unsure: tuple = ()
@@ -588,10 +596,11 @@ class LiveController:
             self._cancel_search()
             self._drop_plays(WAITING)  # more is new than the player's tiles
             return
-        if self.soft:
-            drop_isolated(reading)
+        looked = [[(cell.letter, cell.blank) for cell in row] for row in reading.cells]
+        alone = drop_isolated(reading) if self.soft else []
         fixed = self._settle(reading) if self.lexicon is not None else None
         self._guessed = {(r, c) for r, c, _, _ in fixed.changed} if fixed is not None else set()
+        reading.read_as = {(r, c): looked[r][c] for r, c in (*alone, *self._guessed)}
         unclear = self._unclear_tiles(reading)
         doubted = ()
         if not reading.confident:
@@ -641,6 +650,7 @@ class LiveController:
         if confirmed is not None:
             confirmed(reading, self._guessed)
         self._confirm(reading.placed(), rack, order, now, doubted)
+        self._read_as = reading.read_as
 
     def _settle(self, reading: Reading) -> LexResult:
         """Let the word list decide about unclear tiles. If it finds a disputed tile again, that
@@ -982,17 +992,21 @@ class LiveController:
 
     def _news(self, reading: Reading, hand: bool) -> BoardNews | None:
         """What is new on the board since the last confirmed position. None when a played tile
-        vanished, or changed without a hand over it."""
+        vanished, or changed without a hand over it. A square that looks as it did then is not
+        new, and with every tile in the rack a lone unclear shape is no tile."""
         before = self.last_confirmed[0]
         if (before.height, before.width) != (len(reading.cells), len(reading.cells[0])):
             return None
         news = BoardNews()
         stamps = before.stamps
+        alone = set(isolated(reading)) if self.soft and not hand else set()
         for r, row in enumerate(reading.cells):
             for c, cell in enumerate(row):
                 if cell.letter and cell.state == RECENT:
                     news.highlighted.add((r, c))
                 if cell.state == UNSEEN or before.is_unknown(r, c):
+                    continue
+                if (cell.uncertain and (r, c) in alone) or self._as_confirmed(cell, (r, c)):
                     continue
                 was = before.cells[r][c]
                 if cell.uncertain:
@@ -1013,6 +1027,16 @@ class LiveController:
                 # a played tile never changes: the hand is over it
                 (news.clear if was is None else news.unclear).add((r, c))
         return news
+
+    def _as_confirmed(self, cell: CellRead, square: tuple[int, int]) -> bool:
+        """The position has something else on this square, but the look that it is from showed
+        this too."""
+        if square not in self._read_as:
+            return False
+        letter, blank = self._read_as[square]
+        if cell.uncertain:
+            return not cell.is_other(letter)
+        return (cell.letter, cell.blank) == (letter, blank)
 
     def _moved(self, reading: Reading) -> tuple[int, set[tuple[int, int]]] | None:
         """What the player did since the last confirmed position and did not submit yet: how many
@@ -1296,6 +1320,7 @@ class LiveController:
             self._candidate_sig = self._stable_sig
         self.memory.keep(reading, self._guessed, {})
         self._confirm(board, rack_counter, letters, self.clock())
+        self._read_as = reading.read_as
         for (r, c), fix in fixes.items():
             self.memory.tiles.pop((r, c), None)
             if fix.letter and fix.played:

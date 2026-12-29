@@ -324,6 +324,8 @@ class Reading:
     elapsed: float
     warnings: list[str] = field(default_factory=list)
     base_values: dict = field(default_factory=dict, repr=False, compare=False)
+    # what the look showed on squares where the position has something else
+    read_as: dict = field(default_factory=dict, repr=False, compare=False)
     bounds: tuple[int, int, int, int] | None = None  # first/last row and column of the board
     start_open: bool = False  # every visible start square is empty: no word has been played
     star_seen: bool = False
