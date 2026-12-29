@@ -1,13 +1,17 @@
 """A rack tile that the player holds over the board covers squares, and the board stays the same."""
 
+from collections import Counter
+
 import pytest
 from livegame import Game
+from test_hold import make, reading
 from test_live import Harness
 from test_live import calibration as calibration
 
 from tilelens.state.controller import HAND_AFTER
 from tilelens.synth.views import with_appearance
 from tilelens.vision.autoread import ViewReader, calibrate_auto
+from tilelens.vision.recognizer import UNSEEN, CellRead
 
 HELD = [
     ("meadow", 2, (6, 1), (0.65, 0.05)),
@@ -45,3 +49,19 @@ def test_a_tile_in_the_hand_keeps_the_plays_in_random_games():
         if problems:
             wrong[seed] = game.log, problems
     assert not wrong
+
+
+@pytest.mark.parametrize("marked", [False, True])
+def test_a_tile_held_still_over_empty_squares_keeps_the_plays_for_a_while(marked):
+    """The game can mark its place in the rack, which then looks like a covered tile."""
+    rec, loop, tick = make("CATSO")
+    tick(12)
+    plays = loop.snapshot.result
+    rec.current = reading("CATO")
+    rec.current.rack_covered = int(marked)
+    for square in ((3, 3), (3, 4)):
+        rec.current.cells[square[0]][square[1]] = CellRead(state=UNSEEN, under=True)
+    tick(100)
+    assert loop.snapshot.result is plays and not loop.snapshot.notice
+    tick(80)  # a sign of the game over a tile that was played with an empty bag
+    assert loop.snapshot.result is not plays and loop.snapshot.rack == Counter("CATO")

@@ -4,7 +4,6 @@ import base64
 import json
 import time
 from collections import Counter
-from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -28,6 +27,7 @@ from tilelens.vision.cells import (
     off_line,
     one_digit,
     same_surface,
+    to_lab,
 )
 from tilelens.vision.grid import Grid, detect_grid
 
@@ -49,6 +49,8 @@ MAX_TEMPLATES = 8
 MAX_NO_TILES = 40
 HOME = {"cell": "board", "rack": "rack"}
 NO_INK = 0.012  # less of a square than this is no letter
+SIGN = 12  # the size of the picture that tells the sign on a start square
+SAME_SIGN = 10.0, 40.0  # it differs by less than this on average, and at any point
 
 
 EMPTY_MATCH = 0.85
@@ -644,15 +646,29 @@ def is_clear(cell: CellRead) -> bool:
     return bool(cell.letter) and not cell.uncertain and not cell.blank
 
 
-def open_starts(cells: list[list[CellRead]], starts, own: Callable, tile: Callable) -> None:
-    """The first word covers a start square. While no other square has a tile, a start square in
-    its own color is empty, whatever sign the game draws on it."""
-    rows = enumerate(cells)
-    if any(tile(x) for r, row in rows for c, x in enumerate(row) if (r, c) not in starts):
-        return
+def open_starts(cells: list[list[CellRead]], crops, starts, whole_rack: bool, signs: dict) -> None:
+    """A game can draw any sign on a start square. A first word also has a tile beside it, so with
+    none there, and with no tile missing from the rack, a start square shows only that sign. After
+    that its picture is known, also while the player lays the first tiles."""
     for r, c in starts:
-        if not (cells[r][c].star or is_clear(cells[r][c])) and own(r, c):
+        if cells[r][c].star or is_clear(cells[r][c]):
+            continue
+        look = crops[r * len(cells[r]) + c]
+        look = to_lab(cv2.resize(look, (SIGN, SIGN), interpolation=cv2.INTER_AREA))
+        beside = [
+            *(row[c] for row in cells[max(0, r - 1) : r + 2]),
+            *cells[r][max(0, c - 1) : c + 2],
+        ]
+        beside = [x for x in beside if x is not cells[r][c]]
+        if whole_rack and all(x == CellRead() for x in beside):
+            signs[r, c] = look
+        if (r, c) not in signs:
+            continue
+        off = np.linalg.norm(look - signs[r, c], axis=2)
+        if off.mean() < SAME_SIGN[0] and off.max() < SAME_SIGN[1]:
             cells[r][c] = CellRead()
+        elif cells[r][c] == CellRead():  # neither the sign nor a tile
+            cells[r][c] = CellRead(state=UNSEEN, under=True)
 
 
 def least_across(cell: CellRead) -> float:
@@ -670,6 +686,7 @@ class Recognizer:
             for r in range(profile.height)
         ]
         self._starts = {tuple(square) for square in profile.start_squares}
+        self._signs: dict[tuple[int, int], np.ndarray] = {}
         self._rebuild_templates()
 
     def _rebuild_templates(self) -> None:
@@ -925,13 +942,10 @@ class Recognizer:
         if self.cal.no_tiles:
             self._leave_out(cells, img, grid, feats, crops)
 
-        def own(r: int, c: int) -> bool:  # its color is not known: a word covered it before
-            return all(p.distance(feats[r, c]) >= MATCH for p in self.cal.tiles)
-
-        open_starts(cells, self._starts, own, lambda x: x.letter)
-
         rack = self._read_rack(img, grid)
         visible = matched >= 0.6 * rows * cols
+        whole = visible and len(rack) == self.profile.rack_size
+        open_starts(cells, crops, self._starts, whole, self._signs)
         warnings = []
         if visible:
             warnings = self._sanity(cells, rack)

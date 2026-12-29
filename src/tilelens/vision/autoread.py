@@ -705,6 +705,7 @@ class ViewReader:
         self._extent_at = 0.0
         self.hint = BoardHint()
         self.starts = {tuple(sq) for sq in profile.start_squares}
+        self._signs: dict[tuple[int, int], np.ndarray] = {}
         # with a repeating pattern, a view can be placed one period off: the star shows it
         down, across = profile.period or (profile.height, profile.width)
         self.star_squares = {
@@ -984,7 +985,8 @@ class ViewReader:
                     if cells[r][c].reason == NEW_COLOR:
                         cells[r][c] = self._read_cell(r, c, feats[r, c], crops[r * cols + c])
         seen = {(r, c) for r, c in self.starts if view.visible[r, c] and not covered[r, c]}
-        open_starts(cells, seen, lambda r, c: self._own_color(r, c, feats[r, c]), is_clear)
+        seen = {(r, c) for r, c in seen if self._own_color(r, c, feats[r, c])}
+        open_starts(cells, crops, seen, len(rack) == self.profile.rack_size, self._signs)
         reading = Reading(cells, rack, grid, True, time.perf_counter() - t0, [])
         self._mark_start(reading, view, covered)
         reading.features = feats

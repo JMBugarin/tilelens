@@ -52,6 +52,7 @@ SAME_SIZE = 0.03  # squares that differ less in size show a tile in the same way
 ASSUMED_SHOWN = 8.0
 SOFT_AFTER = 0.6
 HAND_AFTER = 5.0
+HAND_LONG = 15.0  # what lies over the board for longer is more likely a sign of the game
 HELD_UNSEEN = 4.0
 LAST_LOOK = 0.8  # after a change; the reader measures the board's edges every 0.7 s
 
@@ -692,8 +693,10 @@ class LiveController:
         over = self._under_hand or any(self.last_confirmed[0].get(*sq) for sq in new)
         fewest = self._fewest(reading, new)
         placed = 0 < fewest <= taken and not over
-        placed = placed or (fewest < taken - reading.rack_covered and self._hand_over(reading))
-        if placed or (taken and now - self._candidate_since < HAND_AFTER):
+        # the game can mark the place of the one tile in the hand, which then looks covered
+        out = fewest + 1 == taken or fewest < taken - reading.rack_covered
+        wait = HAND_LONG if out and self._hand_over(reading) else HAND_AFTER
+        if placed or (taken and now - self._candidate_since < wait):
             if not placed:
                 self._stable_sig = None  # in the player's hand: look again until it is put down
             self._wait_for_submit()
