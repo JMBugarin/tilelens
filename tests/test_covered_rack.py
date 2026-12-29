@@ -3,6 +3,7 @@
 import random
 
 import gameui
+import numpy as np
 import pytest
 from test_game_interface import covered, new_reader, rack_of, scanned, watch
 
@@ -31,6 +32,7 @@ def test_one_cover_over_two_tiles(slot, right):
     reader.read(clean)
     reading = reader.read(over_two(clean, at[slot], at[slot + 1], right))
     assert len(reading.rack) == 6 and reading.rack_covered == 1, rack_of(reading)
+    assert type(reading.rack_covered) is int  # a numpy number breaks the comparison of two looks
 
 
 def test_the_panel_counts_a_tile_beside_one_that_is_cut():
@@ -91,6 +93,20 @@ def test_a_played_tile_beside_the_rack_is_no_covered_rack_tile(theme, seed, size
     _, loop = watch(scanned(theme), [img] * 12)
     assert rack_of(loop.last_reading) == "EIS"
     assert not loop.last_reading.rack_covered and "covered" not in loop.snapshot.notice
+
+
+@pytest.mark.parametrize("right", [237, 241, -1082])
+def test_a_tile_beyond_the_display_is_no_covered_one(right):
+    clean, _ = places()
+    img = np.full_like(clean, 40)
+    if right > 0:
+        img[:, right:] = clean[:, :-right]
+    else:
+        img[:, :right] = clean[:, -right:]
+    reader = new_reader()
+    reader.read(clean)
+    reading = reader.read(img)
+    assert len(reading.rack) >= 5 and len(reading.rack) + reading.rack_covered <= 7
 
 
 @pytest.mark.parametrize(

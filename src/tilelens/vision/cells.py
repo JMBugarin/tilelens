@@ -646,7 +646,7 @@ def tiles_in_part(
             for low in (False, True)
         )
         inside_row = row[0] - side / 2 < x < row[1] + side / 2
-        found += corners >= 2 and (inside_row or exact(x, y))
+        found += bool(corners >= 2 and (inside_row or exact(x, y)))
     return found
 
 

@@ -1489,6 +1489,7 @@ class ViewReader:
             (x - left, top)
             for x in (first + k * step for k in range(1 - most, most))
             if max(x, last) - min(x, first) < (most - 0.5) * step
+            and -left < x < img.shape[1] + left
             and all(abs(x - other) > step / 2 for other in taken)
         ]
         if not places:
