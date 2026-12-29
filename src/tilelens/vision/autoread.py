@@ -242,8 +242,7 @@ def find_rack(
         # button label): the rack is the group of one size that covers the most area
         for group in _size_groups(row):
             side = float(np.mean([(b.rect[2] + b.rect[3]) / 2 for b in group]))
-            sides = [s for b in group for s in b.rect[2:]]
-            if known and len(group) < RACK_ROW and np.ptp([known, *sides]) > 0.12 * known:
+            if known and len(group) < RACK_ROW and not any(_fits(b, known) for b in group):
                 continue
             # played tiles in a row are larger than the rack on a zoomed board
             beside = 3 * sum(_square_under(b, view) is None for b in group) > len(group)
@@ -268,6 +267,11 @@ def _without_played(rack: list[Blob], view: BoardView | None) -> list[Blob]:
         else:
             break
     return rack
+
+
+def _fits(b: Blob, known: float) -> bool:
+    """A tile of this size. It is about 15% larger under the pointer."""
+    return all(0.88 * known <= side <= 1.2 * known for side in b.rect[2:])
 
 
 def _size_groups(row: list[Blob]) -> list[list[Blob]]:
@@ -1081,6 +1085,9 @@ class ViewReader:
             if len(blobs) == self._rack_count:
                 return blobs
         blobs = find()
+        if known and not blobs and self._rack_locates != self.locates:
+            blobs = find(known=None)  # the game can have another size now
+            self._rack_side = None if blobs else self._rack_side
         if blobs:
             side = max(b.rect[2] for b in blobs)
             if len(blobs) >= RACK_ROW:

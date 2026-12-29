@@ -7,6 +7,7 @@ import random
 
 import cv2
 import gameui
+import numpy as np
 import pytest
 
 from tilelens.capture.source import CallableSource
@@ -89,6 +90,42 @@ def test_the_bag_beside_the_board_is_not_in_the_rack(taken):
     left = "".join(ch for i, ch in enumerate("ANJAIKW") if i not in taken)
     assert rack_of(loop.last_reading) == left
     assert asked == []
+
+
+@pytest.mark.parametrize("taken", [(0, 1, 2, 3, 4), (0, 1, 2, 3, 4, 5), range(7)])
+def test_the_last_tiles_are_found_when_the_game_changes_its_size(taken):
+    """The game gets smaller in a capture of the same size, or the player zooms: the bag is still
+    no tile."""
+    whole = gameui.screen()
+    h, w = whole.shape[:2]
+    left = "".join(ch for i, ch in enumerate("ANJAIKW") if i not in taken)
+    for change in (0.85, 0.7, "zoom"):
+        reader = new_reader()
+        assert rack_of(reader.read(whole)) == "ANJAIKW"
+        assert rack_of(reader.read(gameui.screen(taken=taken))) == left
+        if change == "zoom":
+            screen = gameui.screen(*VIEWS[2], taken=taken)
+        else:
+            small = cv2.resize(gameui.screen(taken=taken), None, fx=change, fy=change)
+            screen = np.zeros_like(whole)
+            y, x = (h - small.shape[0]) // 2, (w - small.shape[1]) // 2
+            screen[y : y + small.shape[0], x : x + small.shape[1]] = small
+        for _ in range(3):
+            assert rack_of(reader.read(screen)) == left, change
+
+
+@pytest.mark.parametrize("taken", [(0, 1, 2, 3, 4), (0, 1, 2, 3, 4, 5)])
+def test_a_tile_is_larger_under_the_pointer(taken):
+    reader = new_reader()
+    reader.read(gameui.screen())
+    screen = gameui.screen(taken=taken)
+    x, y = gameui.RACK_AT[0] + 24 + round(6 * 112.8), gameui.RACK_AT[1] + 14
+    tile = cv2.resize(screen[y : y + 112, x - 3 : x + 104], None, fx=1.15, fy=1.15)
+    h, w = tile.shape[:2]
+    top, side = y + 56 - h // 2, x + 50 - w // 2
+    screen[top : top + h, side : side + w] = tile
+    left = "".join(ch for i, ch in enumerate("ANJAIKW") if i not in taken)
+    assert rack_of(reader.read(screen)) == left
 
 
 @pytest.mark.parametrize("at", [(1000, 1500), (860, 1420), (1200, 1560), (1500, 1470)])
