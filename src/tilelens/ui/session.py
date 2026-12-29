@@ -532,6 +532,7 @@ class LiveSession(QObject):
             sum(len(v) for v in cal.rack_templates.values()),
             len(cal.tile_backgrounds),
             sum(len(v) for v in cal.empty_glyphs.values()),
+            [n.spot for n in cal.no_tiles],
         )
         if mark != self._saved_mark:
             if self._saved_mark is not None:
@@ -663,7 +664,7 @@ class LiveSession(QObject):
 
     def rescan(self) -> None:
         if self.controller is not None:
-            self.controller.rescan()
+            self.controller.rescan(take_back=True)
             self.wake()
 
     def set_preview_hidden(self, hidden: bool) -> None:

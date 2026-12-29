@@ -54,11 +54,12 @@ class Status(StrEnum):
     NOT_VISIBLE = "Game not visible"
 
 
+NO_TILE = ""  # the answer that something is no tile
 WAITING = "Waiting for board"
 HELD = "Holding this suggestion"
 
 
-def _answers(cell: CellRead) -> tuple[str, tuple[str, ...]]:
+def tile_answers(cell: CellRead) -> tuple[str, tuple[str, ...]]:
     """The best guess for an unclear square, and all it can be. A small letter is a blank."""
     letters = dict.fromkeys(ch for ch in (cell.letter, *cell.candidates) if ch)
     if cell.blank_unsure:
@@ -259,7 +260,11 @@ class LiveController:
             self.paused = False
             self._set(Status.READING, "Reading")
 
-    def rescan(self) -> None:
+    def rescan(self, take_back: bool = False) -> None:
+        """Read again. take_back: also what the player called no tile."""
+        forget = getattr(self.recognizer, "forget_no_tiles", None)
+        if take_back and forget is not None:
+            forget()
         if self.hold is not None:
             self.event("hold released: rescan")
         self.hold = None
@@ -682,7 +687,7 @@ class LiveController:
             cell = reading.cells[r][c]
             # a tile that is not submitted yet is the player's own
             if cell.state != TENTATIVE and self._touches_tile(reading, r, c):
-                asked.append((r, c, *_answers(cell)))
+                asked.append((r, c, *tile_answers(cell)))
         self._walled = asked
         for r, c in reading.uncertain_cells:
             reading.cells[r][c] = CellRead(state=UNSEEN)
@@ -740,14 +745,18 @@ class LiveController:
                 self._publish(replace(self._snapshot, notice=""))
 
     def confirm_tile(self, kind: str, where, answer: str) -> bool:
-        """The player named an unclear tile (a small letter is a blank): learn it, read again."""
+        """The player named an unclear tile (a small letter is a blank), or said that it is no
+        tile: learn it, read again."""
         if self._asked is None:
             return False
         reading, frame = self._asked
         if kind == "rack":
             self.recognizer.learn_from_corrections(frame, reading, {}, {where: answer})
+            if answer == NO_TILE:  # the rack is shorter, but no tile is in the player's hand
+                self._confirmed_rack_size -= 1
+                self._most_tiles -= 1
         else:
-            tile = (answer.upper(), answer.islower())
+            tile = None if answer == NO_TILE else (answer.upper(), answer.islower())
             self.recognizer.learn_from_corrections(frame, reading, {where: tile})
             self.memory.remember(*where, tile, reading.grid.pitch_x)
         still = self.hold is None and self._candidate_sig == self._stable_sig is not None
@@ -831,6 +840,8 @@ class LiveController:
                 changed = True
             elif cell.state == UNSEEN or (cell.uncertain and cell.letter is None):
                 continue
+            elif cell.no_tile:
+                reading.cells[r][c] = CellRead(state=UNSEEN)  # something lies over the tile
             elif cell.letter is None:
                 return True
             elif cell.uncertain and not cell.is_other(known.letter):
@@ -1138,8 +1149,9 @@ class LiveController:
         rack_fixes: dict[int, str] | None = None,
         asked: Reading | None = None,
     ) -> bool:
-        """Apply the correction grid, which was filled in for the reading `asked`. Returns True
-        when the position could be confirmed. It cannot if the loop sees another one by now."""
+        """Apply the correction grid, which was filled in for the reading `asked`. In the typed
+        rack, "-" is a place without a tile. Returns True when the position could be confirmed. It
+        cannot if the loop sees another one by now."""
         reading = self._check_reading
         if reading is None or self._snapshot.status != Status.CHECK:
             return False
@@ -1148,7 +1160,7 @@ class LiveController:
         frame = self._stable_frame
         letters = [BLANK if t.blank else t.letter for t in reading.rack]
         if rack is not None:
-            typed = [ch.upper() for ch in rack if not ch.isspace()]
+            typed = [NO_TILE if ch == "-" else ch.upper() for ch in rack if not ch.isspace()]
             if len(typed) == len(letters):
                 rack_fixes = {
                     i: ch
@@ -1191,10 +1203,13 @@ class LiveController:
                     letters[i] = ch
             if any(t.uncertain for i, t in enumerate(reading.rack) if i not in (rack_fixes or {})):
                 return False
-        if any(not ch for ch in letters):
+        no_tiles = letters.count(NO_TILE)
+        letters = [ch for ch in letters if ch != NO_TILE]
+        if not all(letters):
             return False
         rack_counter = Counter(letters)
-        self._rack_tiles = len(reading.rack)
+        self._rack_tiles = len(reading.rack) - no_tiles
+        self._most_tiles = max(0, self._most_tiles - no_tiles)
         self._check_reading = self._read = None
         again = self.recognizer.read(frame)
         if again.confident and again.placed() == board and again.rack_counter() == rack_counter:
@@ -1218,4 +1233,12 @@ def snapshot_age(snap: Snapshot, now: float) -> float | None:
     return None if snap.published_at is None else now - snap.published_at
 
 
-__all__ = ["WAITING", "LiveController", "Snapshot", "Status", "snapshot_age"]
+__all__ = [
+    "NO_TILE",
+    "WAITING",
+    "LiveController",
+    "Snapshot",
+    "Status",
+    "snapshot_age",
+    "tile_answers",
+]
