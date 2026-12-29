@@ -127,8 +127,8 @@ board, if you must choose the letter of a blank, or if placing is off or not pos
 **A blank** needs its letter. TileLens gives it only after a look shows the blank on its square. By
 default it presses the key of the letter. A profile can name
 the game's list of letters instead, or leave the choice to you: see
-[`placing`](profile-format.md). If the letter does not show on the tile, the panel asks you to
-choose it in the game.
+[`placing`](profile-format.md). If the letter does not show on the tile, or the tile looks the same
+as before, the panel asks you to choose it in the game.
 
 **Permission.** macOS needs the Accessibility permission for this, for the app that launches
 TileLens. Without it a click only holds the play. The panel says so once and has a button that

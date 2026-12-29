@@ -238,6 +238,24 @@ def test_a_blank_that_stays_without_a_letter_is_left_to_the_player(way):
     assert len(table.game.tentative) == 6
 
 
+@pytest.mark.parametrize("guess", [None, "D"])
+@pytest.mark.parametrize("takes_key", [True, False])
+def test_a_sign_on_the_blank_is_no_letter(takes_key, guess):
+    table = Table()
+    if not takes_key:
+        table.game.name_blank = lambda letter: None
+
+    def signed():
+        shown = truth(table.game)
+        if shown.tiles.get((6, 9)) == BLANK:
+            shown.tiles[(6, 9)] = ""
+            shown.guesses.update({(6, 9): guess} if guess else {})
+        return shown
+
+    table.see = signed
+    assert table.run(*SEAT_BLANK) == ("" if takes_key else "Choose D for the blank in the game")
+
+
 def test_the_rest_of_a_play_is_placed_after_a_stop():
     table = Table()
 

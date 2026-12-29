@@ -316,6 +316,8 @@ class Placer:
         if step.square not in view.tiles:
             raise CannotPlace(_choose(step.letter))
         yield ASKS
+        before = self._view or view
+        was = before.tiles.get(step.square), before.guesses.get(step.square)
         if self.way.blank == "type":
             self._check_front()
             self.hand.type(step.letter)
@@ -332,7 +334,10 @@ class Placer:
         while self.clock() < start + LANDS:
             view = yield from self._settled()
             shown = view.tiles.get(step.square, BLANK)
-            letter = shown.upper() or view.guesses.get(step.square)
+            guess = view.guesses.get(step.square)
+            if shown == UNCLEAR and was == (shown, guess):
+                continue  # a sign that the game draws on a blank without a letter
+            letter = shown.upper() or guess
             # a letter that is hard to read is there at least
             if letter == step.letter or (letter is None and self.clock() > start + STAYS):
                 return view
