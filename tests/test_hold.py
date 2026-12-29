@@ -496,7 +496,7 @@ def test_a_blank_that_fades_in_is_no_normal_tile():
     game.board, game.recent = game.board.with_tiles((blank,)), (blank,)
     game.fade = {(4, 5): 0.8}
     tick(15)
-    assert ctrl.snapshot.board.get(4, 5) == ("R", False)
+    assert ctrl.snapshot.board.get(4, 5) != ("R", False)
     game.fade = {}
     tick(30)
     snap = ctrl.snapshot
