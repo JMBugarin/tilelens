@@ -1065,7 +1065,7 @@ class LiveController:
             return None
         news = BoardNews()
         stamps = before.stamps
-        alone = set(isolated(reading)) if self.soft and not hand else set()
+        alone = set(isolated(reading, least=1)) if self.soft and not hand else set()
         for r, row in enumerate(reading.cells):
             for c, cell in enumerate(row):
                 if cell.letter and cell.state == RECENT:

@@ -193,9 +193,10 @@ def valid_word_cells(reading: Reading, lexicon: Lexicon) -> set[tuple[int, int]]
     return out
 
 
-def isolated(reading: Reading) -> list[tuple[int, int]]:
+def isolated(reading: Reading, least: int = 3) -> list[tuple[int, int]]:
     """Lone tiles, with nothing beside them on every side. Tiles always join the others, so one
-    that does not belongs to the game's interface (an avatar, a label)."""
+    that does not belongs to the game's interface (an avatar, a label). None if fewer than the
+    least number of tiles are in view."""
     cells = reading.cells
     rows, cols = len(cells), len(cells[0]) if cells else 0
 
@@ -204,7 +205,7 @@ def isolated(reading: Reading) -> list[tuple[int, int]]:
         return bool(cell.letter) and cell.state in (COMMITTED, RECENT)
 
     tiles = [(r, c) for r in range(rows) for c in range(cols) if is_tile(r, c)]
-    if len(tiles) < 3:
+    if len(tiles) < least:
         return []
     alone = []
     for r, c in tiles:

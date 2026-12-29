@@ -661,6 +661,15 @@ def test_a_label_does_not_keep_a_short_rack_waiting(rack, labels):
     assert ctrl.snapshot.status == Status.READY and ctrl.snapshot.rack == Counter(rack)
 
 
+def test_a_label_on_an_empty_board_does_not_end_a_held_play():
+    rec, ctrl, tick = make("CATSO")
+    tick(12)
+    assert ctrl.hold_move(0)
+    rec.current.cells[12][12] = X_OR_K
+    tick(70)
+    assert ctrl.hold is not None
+
+
 def test_a_label_that_was_out_of_view_is_known():
     """The loop confirms a view without the label. Then a tile is lifted, and the label is back."""
     rec, ctrl, tick = make("CATSO")
