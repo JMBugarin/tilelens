@@ -1,5 +1,6 @@
 import dataclasses
 import os
+import string
 
 import pytest
 
@@ -8,11 +9,12 @@ pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PySide6.QtCore import QPoint  # noqa: E402
+from PySide6.QtCore import QPoint, QRect, Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from tilelens.solver.movegen import SearchResult  # noqa: E402
-from tilelens.state.controller import HELD, WAITING, Snapshot, Status  # noqa: E402
+from tilelens.state.controller import HELD, NO_TILE, WAITING, Snapshot, Status  # noqa: E402
 from tilelens.state.memory import Coverage  # noqa: E402
 from tilelens.ui.design import DARK, LIGHT, SHADOW_BLEED, Appearance, set_reduce_motion  # noqa: E402
 from tilelens.ui.glass_panel import GlassPanel, age_text, view_of  # noqa: E402
@@ -189,6 +191,88 @@ def test_letter_keys_offer_a_blank(qapp, plays):
     panel.chip_clicked.connect(lambda *a: got.append(a))
     keys[1].clicked.emit()
     assert got == [("cell", (2, 3), "c")]
+    panel.close()
+
+
+RACK = ("rack", 2, "O", ("O", "Q", "G"))
+CELL = ("cell", (7, 7), "C", ("C", "c", "G", "g"))
+NO_LETTERS = ("cell", (7, 7), "", ())
+
+
+def tap(key):
+    QTest.mouseClick(key, Qt.MouseButton.LeftButton)
+
+
+def answers(panel):
+    got = []
+    panel.chip_clicked.connect(lambda *a: got.append(a))
+    return got
+
+
+@pytest.mark.parametrize("question", [RACK, CELL, NO_LETTERS])
+@pytest.mark.parametrize("material", [LIGHT, DARK])
+@pytest.mark.parametrize("scale", [0.85, 1.0, 1.5])
+def test_every_answer_is_two_clicks_away(qapp, plays, question, material, scale):
+    panel = GlassPanel()
+    panel.set_material(material)
+    panel.set_scale(scale)
+    panel.show_snapshot(snap(plays, unsure=(question,)), 0, 0.1)
+    panel.show()
+    got, kind, where = answers(panel), *question[:2]
+    tap(panel.none_key)
+    assert got == [(kind, where, NO_TILE)]
+    letters = string.ascii_uppercase + ("?" if kind == "rack" else string.ascii_lowercase)
+    size = panel.size()
+    for i in range(len(letters)):
+        at = panel.all_key.mapTo(panel, QPoint(0, 0))
+        tap(panel.all_key)
+        key = panel.letter_board.keys[i]
+        box = QRect(key.mapTo(panel, QPoint(0, 0)), key.size())
+        assert panel.rect().contains(box) and key.isVisible() and key.width() >= key.height() * 0.8
+        assert panel.size() == size and panel.all_key.mapTo(panel, QPoint(0, 0)) == at
+        tap(key)
+        assert got[-1] == (kind, where, letters[i])
+        assert panel.letter_board.isHidden() and not panel.cards[0].isHidden()
+    assert len(got) == 1 + len(letters)
+    panel.close()
+
+
+def test_the_answer_keys_never_take_the_focus(qapp, plays):
+    panel = GlassPanel()
+    panel.show_snapshot(snap(plays, unsure=(CELL,)), 0, 0.1)
+    panel.show()
+    assert panel.windowFlags() & Qt.WindowType.WindowDoesNotAcceptFocus
+    board = panel.letter_board
+    for key in (*panel.chip_btns, panel.all_key, panel.none_key, *board.normal, *board.blank):
+        assert key.focusPolicy() == Qt.FocusPolicy.NoFocus
+        assert key.accessibleName()
+    panel.close()
+
+
+def test_all_letters_stay_open_until_the_question_is_gone(qapp, plays):
+    panel = GlassPanel()
+    question = snap(plays, unsure=(CELL, RACK))
+    panel.show_snapshot(question, 0, 0.1)
+    assert panel.more_label.text() == "2 to answer"
+    tap(panel.all_key)
+    assert not panel.letter_board.isHidden() and panel.cards[0].isHidden()
+    # a look that settles in between does not close it, and nothing shows beside it
+    panel.show_snapshot(Snapshot(Status.SOLVING, "Searching", unsure=(CELL, RACK)), 0)
+    assert not panel.letter_board.isHidden()
+    assert all(sk.isHidden() for sk in panel.skeletons)
+    panel.show_snapshot(Snapshot(Status.READING, "Reading"), 0)
+    assert panel.letter_board.isHidden() and panel.more_row.isHidden()
+    panel.show_snapshot(question, 0, 0.1)
+    assert not panel.letter_board.isHidden()
+    tap(panel.all_key)
+    assert panel.letter_board.isHidden() and not panel.cards[0].isHidden()
+    tap(panel.all_key)
+    panel.show_snapshot(snap(plays, unsure=(RACK,)), 0, 0.1)
+    assert panel.letter_board.isHidden() and panel.more_label.text() == ""
+    tap(panel.all_key)
+    panel.show_snapshot(snap(plays), 0, 0.1)
+    assert panel.letter_board.isHidden() and panel.more_row.isHidden()
+    assert not panel.cards[0].isHidden()
     panel.close()
 
 
