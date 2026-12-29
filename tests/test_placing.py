@@ -150,6 +150,11 @@ def truth(game, unclear=()):
         for r in range(geo.rows)
         for c in range(geo.cols)
     }
+    xs, ys = ([(at[i], at[i] + at[i + 2]) for at in geo.rack_slots] for i in (0, 1))
+    (x0, x1), (y0, y1) = ((min(a for a, _ in ends), max(b for _, b in ends)) for ends in (xs, ys))
+    for square, (x, y) in [*squares.items()]:
+        if x0 < x < x1 and y0 < y < y1:  # the rack lies over it
+            del squares[square]
     tiles = {(t.row, t.col): t.letter.lower() if t.blank else t.letter for t in game.board.tiles()}
     for square, (letter, blank) in game.tentative.items():
         shown = letter.lower() if blank else letter
@@ -568,6 +573,33 @@ def test_the_button_comes_up_when_the_window_cannot_be_asked():
         table.run(*SEATS)
     assert table.ended == ["Stopped"] and not table.placer.running
     assert not table.hand.down and not table.hand.watching
+
+
+@pytest.mark.parametrize("now", [False, True])
+def test_the_last_tile_goes_back_when_the_game_moves_in_its_window(now):
+    """Something opens above the game, and a free square lies where the tile was taken."""
+    table = Table(rack=["S", *[None] * 6])
+    over, game = drags(table), table.game
+    was, let_go = game.geometry, []
+    table.hand.frame = (0, 0, 2000, 2000)
+    x, y, w, h = was.rack_slots[0]
+    down = round(y + h / 2 - (was.origin[1] + (was.rows - 0.5) * was.pitch))
+    put = game._put_down
+    game._put_down = lambda x, y: (let_go.append((x, y)), put(x, y))
+
+    def move():
+        if over() and game.geometry is was:
+            now_at = was.scaled(1.0)
+            now_at.origin = (was.origin[0], was.origin[1] + down)
+            now_at.rack_slots[:] = [(x, y + down, w, h) for x, y, w, h in was.rack_slots]
+            game.geometry = now_at
+            if now:
+                table.placer.look(table.see())
+                table.placer.stop("Stopped", now=True)
+
+    table.each_step = move
+    assert table.run(*SEATS[:1]) == ("Stopped" if now else "The board moved")
+    assert let_go == [(x + w / 2, y + down + h / 2)] and not game.tentative
 
 
 def test_the_hand_goes_back_to_the_rack_although_the_player_goes_on_moving():

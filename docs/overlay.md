@@ -117,7 +117,8 @@ nothing. Click the card again to go on with the tiles that are left.
 
 **You stop it** when you move the mouse, press Escape or press a mouse button, and when the board
 moves. A tile in the air goes back to its place in the rack first, which takes about 0.7 seconds.
-If the rack moved too, the other rack tiles or the board tell where that place is now.
+If the rack moved too, the other rack tiles or the board tell where that place is now. A tile that
+is let go beside the board goes back to the rack too.
 TileLens then looks for the rack where it was, because you can pan and zoom the board alone, and
 beside the board, because the whole window can move. So the next click goes on.
 

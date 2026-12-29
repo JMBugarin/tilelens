@@ -142,7 +142,7 @@ class Placer:
         if now is None or not _apart(now, then):
             return stays
         beside = stays
-        if not sure and (common := now.squares.keys() & then.squares.keys()):
+        if common := now.squares.keys() & then.squares.keys():
             square = min(common, key=lambda sq: math.dist(then.squares[sq], self._from))
             (a, b), (c, d), f = now.squares[square], then.squares[square], now.pitch / then.pitch
             beside = a + (x - c) * f, b + (y - d) * f
@@ -156,14 +156,20 @@ class Placer:
 
             def votes(at: Point) -> tuple[int, float]:
                 same = sum(math.dist(at, other) < 0.3 * now.pitch for other in places)
-                return same, -min(math.dist(at, stays), math.dist(at, beside))
+                return same, -min(
+                    math.dist(at, to) for to in ((stays,) if sure else (stays, beside))
+                )
 
             return max(places, key=votes)
-        on_board = any(
-            max(abs(beside[0] - a), abs(beside[1] - b)) <= now.pitch / 2
-            for a, b in now.squares.values()
-        )
-        return stays if on_board else beside
+
+        def on_board(at: Point) -> bool:
+            middles = now.squares.values()
+            return any(max(abs(at[0] - a), abs(at[1] - b)) <= now.pitch / 2 for a, b in middles)
+
+        # a tile that is let go beside the board goes back to the rack, wherever that is
+        if on_board(beside) or (sure and not on_board(stays)):
+            return stays
+        return beside if not sure or self.hand.window_at(beside) == self._window else stays
 
     # what can end it
 
