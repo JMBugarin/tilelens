@@ -13,13 +13,18 @@ import numpy as np
 from tilelens.rules.board import WALL_CELL, Board
 from tilelens.rules.profile import BLANK, Profile
 from tilelens.vision.cells import (
+    A_LITTLE,
+    ACROSS,
     GLYPH,
+    SOLID,
     Glyph,
     board_features,
     extract_glyph,
     find_tile_blobs,
+    lies_across,
     off_line,
     one_digit,
+    same_surface,
 )
 from tilelens.vision.grid import Grid, detect_grid
 
@@ -32,11 +37,13 @@ UNSEEN = "unseen"
 MATCH = 3.0
 LETTER_MIN = 0.85
 LETTER_MARGIN = 0.05
+LETTER_LIKE = 0.6
 INK_SPLIT = 12.0
 BLANK_OFF_LINE = 15.0  # the color of a normal value stays within this of a mix with the tile's
 BLANK_COLOR = 25.0
 RACK_LEAD = 5.0
 MAX_TEMPLATES = 8
+NO_INK = 0.012  # less of a square than this is no letter
 
 
 EMPTY_MATCH = 0.85
@@ -297,6 +304,7 @@ class CellRead:
     blank_unsure: bool = False  # uncertain because it may be a blank, not only for its letter
     only_blank: bool = False  # uncertain only because it may be a blank: its letter is certain
     own_value: bool = False  # the number was read, and it is the letter's own value
+    covered: bool = False  # not read, because something lies over a part of the tile here
 
     def is_other(self, letter: str) -> bool:
         """The square clearly shows another letter, also if that tile may be a blank."""
@@ -337,6 +345,12 @@ class Reading:
             for r, row in enumerate(self.cells)
             for c, cell in enumerate(row)
             if cell.uncertain
+        ]
+
+    @property
+    def covered_cells(self) -> list[tuple[int, int]]:
+        return [
+            (r, c) for r, row in enumerate(self.cells) for c, cell in enumerate(row) if cell.covered
         ]
 
     @property
@@ -422,7 +436,7 @@ class Reading:
                 if c.uncertain
                 else (c.letter, c.blank, c.state, self.stamp(c))
                 if c.letter
-                else c.state == UNSEEN
+                else (c.state == UNSEEN) + c.covered
                 for c in row
             )
             for row in self.cells
@@ -483,6 +497,15 @@ def stock_letter(vec: np.ndarray, alphabet) -> tuple[str, bool]:
     top, second = sorted(stock, key=stock.get, reverse=True)[:2]
     clear = stock[top] >= PRIOR_MIN and stock[top] - stock[second] >= PRIOR_MARGIN
     return top, clear and tells_round(stock, top)
+
+
+def letter_like(vec: np.ndarray, score: float) -> bool:
+    """Some letter looks like this at all, a known one or one of a stock font."""
+    return max(score, *font_prior_scores(vec).values(), 0.0) >= LETTER_LIKE
+
+
+def least_across(cell: CellRead) -> float:
+    return A_LITTLE if cell.uncertain and not cell.only_blank else ACROSS
 
 
 class Recognizer:
@@ -624,7 +647,7 @@ class Recognizer:
             return guess
 
     def _empty_like(self, key: str, glyph: Glyph | None) -> bool:
-        if glyph is None or glyph.ink_fraction < 0.012:
+        if glyph is None or glyph.ink_fraction < NO_INK:
             return True
         return any(float(t @ glyph.vec) > EMPTY_MATCH for t in self.cal.empty_glyphs.get(key, ()))
 
@@ -704,6 +727,9 @@ class Recognizer:
                 letter, s1, s2, cands, same = self.match(glyph, "board")
                 cell.letter, cell.letter_score, cell.candidates = letter, s1, cands
                 if not self.accept("board", letter, s1, s2, same):
+                    if d_empty < MATCH and not letter_like(glyph.vec, s1):
+                        row.append(CellRead())  # the edge of something that lies beside it
+                        continue
                     cell.uncertain, cell.reason = True, "letter is unclear"
                 blank, unsure, why = self._blank_decision(glyph, v[:3])
                 cell.blank = blank
@@ -713,6 +739,7 @@ class Recognizer:
                     cell.reason = cell.reason or why
                 row.append(cell)
             cells.append(row)
+        self._uncover(cells, img, grid, feats)
 
         rack = self._read_rack(img, grid)
         visible = matched >= 0.6 * rows * cols
@@ -726,6 +753,27 @@ class Recognizer:
         reading.features = feats
         reading.crops = crops
         return reading
+
+    @staticmethod
+    def _uncover(cells: list[list[CellRead]], img, grid: Grid, feats: np.ndarray) -> None:
+        """A square is not read if a sign or an icon of the game lies over a part of it."""
+        found = [
+            (r, c) for r, row in enumerate(cells) for c, x in enumerate(row) if x != CellRead()
+        ]
+        over = {
+            (r, c): lies_across(img, grid.cell_rect(r, c), least_across(cells[r][c]))
+            for r, c in found
+        }
+        clear = [over[r, c] for r, c in found if not cells[r][c].uncertain]
+        joined = 2 * sum(o is not None for o in clear) > len(clear)  # no line between two tiles
+        for r, c in found:
+            cell = cells[r][c]
+            if over[r, c] is None or (joined and not cell.uncertain):
+                continue
+            color, hides = over[r, c]
+            on_it = same_surface(color, feats[r, c])
+            if on_it or hides or (cell.uncertain and not cell.only_blank):
+                cells[r][c] = CellRead(state=UNSEEN, covered=bool(cell.letter) and not on_it)
 
     def learn_from_corrections(
         self,
@@ -788,7 +836,7 @@ class Recognizer:
     def rack_blobs(self, img, grid):
         band, f = self._rack_band(img, grid)
         size = self.cal.rack_tile * f
-        return find_tile_blobs(
+        found = find_tile_blobs(
             img,
             band,
             self.cal.rack_proto.mean,
@@ -796,6 +844,7 @@ class Recognizer:
             (size * 0.7, size * 1.35),
             native=grid.pitch_x,
         )
+        return [b for b in found if b.fill >= SOLID]
 
     def _read_rack(self, img, grid) -> list[RackRead]:
         blobs = self.rack_blobs(img, grid)

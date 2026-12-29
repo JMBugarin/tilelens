@@ -587,7 +587,7 @@ class LiveController:
         fixed = self._settle(reading) if self.lexicon is not None else None
         self._guessed = {(r, c) for r, c, _, _ in fixed.changed} if fixed is not None else set()
         unclear = self._unclear_tiles(reading)
-        doubted = ()
+        doubted = self._covered(reading, self.memory)
         if not reading.confident:
             if not self.soft:
                 self._hard_check(reading)
@@ -610,7 +610,7 @@ class LiveController:
                 if not rack_only:
                     self._drop_plays("Reading")
                     return
-            doubted = reading.uncertain_cells
+            doubted += reading.uncertain_cells
             soft = self._soften(reading, frame)
             if soft is None:
                 self._hard_check(reading)
@@ -659,6 +659,11 @@ class LiveController:
             for square, cell in cells.items()
             if cell.letter
         }
+
+    @staticmethod
+    def _covered(reading: Reading, memory: BoardMemory) -> list[tuple[int, int]]:
+        """Squares that hide a tile nobody has read yet: something lies over a part of it."""
+        return [square for square in reading.covered_cells if square not in memory.tiles]
 
     def _hard_check(self, reading: Reading) -> None:
         self._check_reading = reading
@@ -1046,7 +1051,7 @@ class LiveController:
             self._settle(reading)
         if not reading.confident:
             return
-        board, _ = memory.update(reading.placed(), rack)
+        board, _ = memory.update(reading.placed(), rack, self._covered(reading, memory))
         pid = position_id(board, rack, self.profile, self.lexicon_version)
         if pid not in self.cache:
             self._search(pid, board, rack)

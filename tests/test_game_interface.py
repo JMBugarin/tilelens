@@ -1,0 +1,219 @@
+"""The game draws its own things over the board and beside the rack: the bag of tiles with its
+number and its speech bubble, in the color of a rack tile. They never become a question, and
+never a letter."""
+
+import random
+
+import cv2
+import gameui
+import pytest
+
+from tilelens.capture.source import CallableSource
+from tilelens.rules.profile import demo_profile, load_profile
+from tilelens.state.controller import LiveController
+from tilelens.synth.render import TENTATIVE, render
+from tilelens.synth.scenes import random_scene
+from tilelens.synth.themes import THEMES
+from tilelens.synth.views import ViewSpec, render_view, with_appearance
+from tilelens.vision.autoread import ViewReader, calibrate_auto
+from tilelens.vision.cells import lies_across
+from tilelens.vision.evaluate import calibrate_on, truth_rack
+from tilelens.vision.recognizer import Calibration, Recognizer
+
+LOOKS = {
+    "as the game draws it": {},
+    "moving": {"turn": 9},
+    "small": {"scale": 1.0},
+    "large": {"scale": 2.3},
+}
+VIEWS = ((1.0, 0, 150), (1.7, -600, -350), (0.8, 60, 250), (0.65, 300, 300))
+
+
+class NoSearch:
+    def submit(self, *a, **k): ...
+    def cancel(self): ...
+    def poll(self):
+        return []
+
+
+def new_reader():
+    profile = load_profile(gameui.FIXTURES / "growing-profile.toml")
+    return ViewReader(Calibration.load(gameui.FIXTURES / "calibration.json"), profile)
+
+
+def rack_of(reading):
+    return "".join(("*" if t.uncertain else "") + (t.letter or "?") for t in reading.rack)
+
+
+def tiles(reading, clean):
+    """The letters that are read, and the squares that are not clear, numbered as in the clean
+    picture. A large board repeats, so a view of a part of it can get other numbers."""
+    first, letters, unclear = clean.grid, {}, set()
+    for r, row in enumerate(reading.cells):
+        for c, cell in enumerate(row):
+            x, y = reading.grid.cell_center(r, c)
+            square = int((y - first.y0) // first.pitch_y), int((x - first.x0) // first.pitch_x)
+            if cell.uncertain:
+                unclear.add(square)
+            elif cell.letter:
+                letters[square] = cell.letter
+    return letters, unclear
+
+
+def watch(reader, frames):
+    """Run the live loop over frames of 0.1 s; return all that it asked, and the loop."""
+    now, asked = [0.0], []
+    shown = [None]
+    loop = LiveController(
+        CallableSource(lambda: shown[0]),
+        reader,
+        NoSearch(),
+        reader.profile,
+        "words",
+        clock=lambda: now[0],
+        on_update=lambda snap: asked.extend(snap.unsure),
+    )
+    for frame in frames:
+        shown[0] = frame
+        now[0] += 0.1
+        loop.tick()
+    return asked, loop
+
+
+@pytest.mark.parametrize("taken", [(), (0, 1), (1, 2, 4, 5, 6), (0, 1, 2, 3, 4, 5), range(7)])
+def test_the_bag_beside_the_board_is_not_in_the_rack(taken):
+    """With few tiles in the rack, the bag is the largest thing in a rack tile's color."""
+    screen = gameui.screen(taken=taken)
+    asked, loop = watch(new_reader(), [screen] * 12)
+    left = "".join(ch for i, ch in enumerate("ANJAIKW") if i not in taken)
+    assert rack_of(loop.last_reading) == left
+    assert asked == []
+
+
+@pytest.mark.parametrize("at", [(1000, 1500), (860, 1420), (1200, 1560), (1500, 1470)])
+def test_the_bag_over_the_rack_hides_tiles_but_is_none(at):
+    reader = new_reader()
+    reader.read(gameui.screen(bag_at=None))
+    for look in LOOKS.values():
+        for taken in ((), (0, 3, 5), (2, 3, 4, 5, 6)):
+            screen = gameui.screen(bag_at=at, look=gameui.bag(**look), taken=taken)
+            tiles = rack_of(reader.read(screen))
+            left = [ch for i, ch in enumerate("ANJAIKW") if i not in taken]
+            assert "*" not in tiles and all(ch in left for ch in tiles), (look, taken, tiles)
+
+
+@pytest.mark.parametrize("look", LOOKS)
+@pytest.mark.parametrize("view", VIEWS, ids=lambda v: f"zoom {v[0]}")
+def test_the_bag_over_the_board_is_no_tile(view, look):
+    clean = new_reader().read(gameui.screen(*view, bag_at=None))
+    truth, _ = tiles(clean, clean)
+    reader = new_reader()
+    for at in gameui.spots(8, 7, *view):
+        reading = reader.read(gameui.screen(*view, bag_at=at, look=gameui.bag(**LOOKS[look])))
+        letters, unclear = tiles(reading, clean)
+        assert letters.items() <= truth.items(), at
+        assert unclear <= truth.keys(), at
+
+
+def test_the_bag_over_a_board_that_moves_is_no_question():
+    """The bag stays in its place on the screen while the player pans and zooms."""
+    reader, look = new_reader(), gameui.bag(1.2)
+    for step in range(12):
+        view = (1.0 + 0.04 * step, -30 * step, 150 + 4 * step)
+        clean = new_reader().read(gameui.screen(*view, bag_at=None))
+        truth, _ = tiles(clean, clean)
+        frame = gameui.screen(*view, bag_at=(560, 620), look=look)
+        for _ in range(2):
+            letters, unclear = tiles(reader.read(frame), clean)
+            assert letters.items() <= truth.items() and unclear <= truth.keys()
+    questions, loop = watch(new_reader(), [frame] * 12)
+    assert loop.last_reading.visible and questions == []
+
+
+def test_a_label_that_shows_through_a_tile_is_no_part_of_its_letter():
+    """The "2W" of a square stays visible on a played tile. At some sizes it joined the letter,
+    and all the suggested letters were wrong."""
+    clean = new_reader().read(gameui.screen(0.65, 300, 300, bag_at=None))
+    truth, _ = tiles(clean, clean)
+    for at in ((773, 626), (871, 746)):
+        reading = new_reader().read(gameui.screen(0.65, 300, 300, bag_at=at))
+        letters, unclear = tiles(reading, clean)
+        assert letters.items() <= truth.items() and not unclear
+
+
+def drawn(theme, seed):
+    scene = random_scene(seed, theme=theme, cell=44, tentative=False, min_turn=8)
+    for scan in ("by hand", "automatic"):
+        if scan == "by hand":
+            profile = demo_profile("demo_garden")
+            reader = Recognizer(calibrate_on(theme, [1000, 1001], 44), profile)
+            yield (*render(scene), reader)
+        elif theme in ("slate", "harbor", "mosaic", "apricot"):
+            profile = with_appearance(demo_profile("demo_garden"), theme)
+            first = random_scene(1000, theme=theme, cell=40, tentative=False, min_turn=8)
+            img, labels = render_view(first, ViewSpec())
+            reader = ViewReader(calibrate_auto(img, profile, truth_rack(labels)), profile)
+            yield (*render_view(scene, ViewSpec()), reader)
+
+
+@pytest.mark.parametrize("theme", THEMES)
+def test_a_bag_on_a_drawn_board_is_no_tile(theme):
+    """In the color of the drawn tiles, with both readers."""
+    rng, asked = random.Random(theme), []
+    for img, labels, reader in drawn(theme, 1):
+        grid = reader.read(img).grid
+        for size in (0.8, 1.2, 1.9) * 3:
+            look = gameui.bag(size * grid.pitch_x / 60, THEMES[theme].tile, bubble=False)
+            x = rng.uniform(grid.x0 - look.shape[1] / 2, grid.x0 + grid.pitch_x * grid.cols - 20)
+            y = rng.uniform(grid.y0, grid.y0 + grid.pitch_y * grid.rows - 20)
+            screen = img.copy()
+            gameui.lay(screen, look, (round(x), round(y)))
+            for r, row in enumerate(reader.read(screen).cells):
+                for c, cell in enumerate(row):
+                    tile = labels["board"][r][c]
+                    if cell.uncertain:
+                        asked += [] if tile else [(type(reader), x, y, r, c, cell)]
+                    elif cell.letter:
+                        assert tile and cell.letter == tile["letter"], (x, y, r, c, cell)
+    # by hand, a square's own label beside the bag can look like a blank tile
+    assert len(asked) <= 1 and all(reader is Recognizer for reader, *_ in asked), asked
+
+
+def test_tiles_that_touch_do_not_lie_over_each_other():
+    """Tiles that were just placed are larger than their squares, so they touch."""
+    pairs = 0
+    for theme in ("mosaic", "apricot"):
+        for seed in (1, 2, 3):
+            scene = random_scene(seed, theme=theme, cell=36, tentative=True)
+            img, labels = render(scene)
+            reader = Recognizer(calibrate_on(theme, [1000, 1001], 36), demo_profile("demo_garden"))
+            reading = reader.read(img)
+            placed = {
+                (r, c)
+                for r, row in enumerate(labels["board"])
+                for c, tile in enumerate(row)
+                if tile and tile["state"] == TENTATIVE
+            }
+            pairs += sum((r, c + 1) in placed or (r + 1, c) in placed for r, c in placed)
+            for r, c in placed:
+                assert lies_across(img, reading.grid.cell_rect(r, c)) is None
+                assert reading.cells[r][c].letter == labels["board"][r][c]["letter"]
+    assert pairs >= 4
+
+
+def test_a_covered_tile_is_a_wall_and_a_known_one_stays_known():
+    """The bag comes to lie over a tile: the tile was read before, so nothing is asked."""
+    clear, covered = gameui.screen(bag_at=None), gameui.screen(bag_at=(900, 560))
+    asked, loop = watch(new_reader(), [clear] * 12 + [covered] * 12)
+    hidden = loop.last_reading.covered_cells
+    assert hidden and asked == []
+    for r, c in hidden:
+        assert loop.snapshot.board.cells[r][c] == loop.memory.tiles[r, c][:2]
+    _, late = watch(new_reader(), [covered] * 12)
+    hidden = late.last_reading.covered_cells
+    assert hidden and all(late.snapshot.board.is_unknown(r, c) for r, c in hidden)
+
+
+def test_the_fixture_shows_the_bag():
+    bag = cv2.imread(str(gameui.FIXTURES / "bag.png"), cv2.IMREAD_UNCHANGED)
+    assert bag.shape[2] == 4 and 0 < (bag[:, :, 3] == 0).mean() < 0.9
