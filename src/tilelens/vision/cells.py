@@ -11,6 +11,13 @@ PATCH = 32
 CROP = 48
 GLYPH = 24
 COVER_COLOR = 12.0
+OTHER_INK = 20.0  # how far a label's color lies from any mix of the tile and its letter
+SAME_SURFACE = 10.0
+FLAT = 4  # a surface of one color has channels that differ by at most this much
+ACROSS = 0.15  # of a side of a square; a tile that nothing covers has less than 0.06
+A_LITTLE = 0.08  # enough to explain why a letter is unclear
+TOUCHING = 0.7  # of the side between two tiles that touch
+SOLID = 0.82  # a tile fills this much of its box, a small one too; a circle less than 0.8
 
 
 UNIT = np.arange(256, dtype=np.float32) / np.float32(255.0)
@@ -67,6 +74,89 @@ def runs_off(lab: np.ndarray, ink: np.ndarray) -> bool:
         or near[:depth, right:].all(axis=0).any()
         or near[-depth:, right:].all(axis=0).any()
     )
+
+
+def margin_of(size: int) -> int:
+    return max(2, round(0.1 * size))
+
+
+def lies_across(
+    img: np.ndarray, rect: tuple[int, int, int, int], least: float = ACROSS
+) -> tuple[np.ndarray, bool] | None:
+    """What lies over a side of this square: its color (BGR), and whether it reaches the letter.
+
+    A tile ends at the edge of its square, and a line or the next square begins there. The color
+    of something that lies over the board goes on across that edge. Tiles that were just placed
+    can touch, but the round corners between them stay open."""
+    x, y, w, h = rect
+    H, W = img.shape[:2]
+    m, a, b = margin_of(w), round(0.12 * w), round(0.12 * h)
+    found, most, inside, joints = None, least, False, []
+    for side, (top, bottom, left, right) in enumerate(
+        (
+            (y - m, y + m, x + a, x + w - a),
+            (y + b, y + h - b, x - m, x + m),
+            (y + h - m, y + h + m, x + a, x + w - a),
+            (y + b, y + h - b, x + w - m, x + w + m),
+        )
+    ):
+        if top < 0 or left < 0 or bottom > H or right > W:
+            continue
+        along = side % 2
+        strip = img[top:bottom, left:right]
+        flat = (strip.max(axis=along) - strip.min(axis=along)).max(axis=1) <= FLAT
+        share = float(flat.mean()) if flat.size else 0.0
+        if share < least:
+            continue
+        line = int(np.flatnonzero(flat)[flat.sum() // 2])
+        seed = (top + line, left + m) if along else (top + m, left + line)
+        color = img[seed].copy()
+        if share >= most:
+            found, most = color, share
+        inside |= _reaches_middle(img, rect, m, seed, color)
+        ends = [(top + m, x), (top + m, x + w)] if not along else [(y, left + m), (y + h, left + m)]
+        joints.append((side, share > TOUCHING and all(_open(img, at, color) for at in ends)))
+    if found is None:
+        return None
+    touching = {side % 2 for side, _ in joints}
+    if len(touching) == 1 and all(is_open for _, is_open in joints):
+        middle = img[y + b : y + h - b, x + a : x + w - a].reshape(-1, 3)
+        near = np.abs(middle.astype(np.int16) - found).max(axis=1) <= 2 * FLAT
+        if near.mean() > 0.5:
+            return None
+    return found, inside
+
+
+def _open(img: np.ndarray, at: tuple[int, int], color: np.ndarray) -> bool:
+    r, c = at
+    spot = img[max(0, r - 1) : r + 2, max(0, c - 1) : c + 2].reshape(-1, 3).astype(np.int16)
+    return bool((np.abs(spot - color).max(axis=1) > 2 * FLAT).any())
+
+
+def same_surface(color: np.ndarray, feat: np.ndarray) -> bool:
+    """The letter stands on the thing that lies over the board, not on a tile beside it."""
+    surface = to_lab(color.reshape(1, 1, 3)).reshape(3)
+    return float(np.linalg.norm(surface - feat[:3])) < SAME_SURFACE
+
+
+def _reaches_middle(img, rect, m, seed, color) -> bool:
+    x, y, w, h = rect
+    x0, y0 = max(0, x - m), max(0, y - m)
+    part = img[y0 : y + h + m, x0 : x + w + m]
+    near = (cv2.absdiff(part, np.full_like(part, color)).max(axis=2) <= 2 * FLAT).astype(np.uint8)
+    _, labels = cv2.connectedComponents(near, connectivity=4)
+    label = labels[seed[0] - y0, seed[1] - x0]
+    a, b = round(0.28 * w), round(0.28 * h)
+    middle = labels[y + b - y0 : y + h - b - y0, x + a - x0 : x + w - a - x0]
+    return bool((middle == label).any())
+
+
+def fill_of(mask: np.ndarray) -> float:
+    """The share of its box that a shape fills, with the letter in it."""
+    outline, _ = cv2.findContours(mask, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    h, w = mask.shape
+    area = max((cv2.contourArea(c) for c in outline), default=0.0)
+    return area / max(1, (w - 1) * (h - 1))
 
 
 def median_over(a: np.ndarray, axis: int = 0) -> np.ndarray:
@@ -264,6 +354,15 @@ def extract_glyph(
     mx, my = cents[main]
     if max(abs(mx - size / 2), abs(my - size / 2)) > 0.27 * size and in_value_corner(main):
         return None
+
+    def ink_of(comp):
+        at = labels == comp
+        return median_over(lab[at & (dist >= np.percentile(dist[at], 60))])
+
+    def is_label(comp):
+        """Printed in a color of its own (a "2W" that shows through the played tile)."""
+        return off_line(ink_of(comp), background_lab[:3], ink_of(main)) > OTHER_INK
+
     keep = np.zeros(n, bool)
     keep[main] = True
     value = False
@@ -283,6 +382,7 @@ def extract_glyph(
             # a small mark near the tile's edge (a corner label) is not part of the letter,
             # judged against the square too, since thin letters are small themselves
             and not ((area < 0.3 * main_area or area < 0.02 * size * size) and in_outer_band(comp))
+            and not is_label(comp)
         ):
             keep[comp] = True
     letter = keep[labels]
@@ -338,6 +438,7 @@ class Blob:
     rect: tuple[int, int, int, int]
     crop: np.ndarray
     ring: np.ndarray
+    fill: float = 1.0
 
 
 STRIP = 64
@@ -400,7 +501,7 @@ def find_tile_blobs(
     near, changed = _near_mask(region, tile_lab, radius, entry)
     args = (size_range, native)
     if entry is not None and not changed and entry.get("args") == args:
-        return [Blob(b.rect, b.crop.copy(), b.ring.copy()) for b in entry["blobs"]]
+        return [Blob(b.rect, b.crop.copy(), b.ring.copy(), b.fill) for b in entry["blobs"]]
     near = cv2.morphologyEx(near, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
     n, labels, stats, _ = cv2.connectedComponentsWithStats(near, connectivity=4)
     lo, hi = size_range
@@ -422,12 +523,17 @@ def find_tile_blobs(
             n_px = max(8, round(native * 0.88))
             inner = cv2.resize(inner, (n_px, n_px), interpolation=cv2.INTER_AREA)
         blobs.append(
-            Blob(rect, cv2.resize(inner, (CROP, CROP), interpolation=cv2.INTER_AREA), ring)
+            Blob(
+                rect,
+                cv2.resize(inner, (CROP, CROP), interpolation=cv2.INTER_AREA),
+                ring,
+                fill_of((labels[y : y + h, x : x + w] == i).astype(np.uint8)),
+            )
         )
     blobs.sort(key=lambda b: b.rect[0])
     if entry is not None:
         entry["args"] = args
-        entry["blobs"] = [Blob(b.rect, b.crop.copy(), b.ring.copy()) for b in blobs]
+        entry["blobs"] = [Blob(b.rect, b.crop.copy(), b.ring.copy(), b.fill) for b in blobs]
     return blobs
 
 

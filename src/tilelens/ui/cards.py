@@ -416,29 +416,32 @@ class Surface(QWidget):
 
 
 class LetterKey(KeyCap):
-    """A keycap that answers: the letter the game shows on a tile that was hard to read."""
+    """A keycap that answers what the game shows where something was hard to read: a letter, a
+    blank tile, or no tile."""
 
     clicked = Signal()
 
     HEIGHT = 30
 
-    def __init__(self, answer: str = "", parent: QWidget | None = None):
+    def __init__(self, answer: str = "", parent: QWidget | None = None, least: int = 34):
         super().__init__(answer, parent)
         self._scale = 1.0
+        self._least = least
         self._hover = FloatAnimator(self, 0.0, duration=Motion.FAST)
         self._press = FloatAnimator(self, 0.0, duration=Motion.FAST)
         self.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents, False)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setAccessibleDescription("Use this letter for the tile")
         self.set_answer(answer)
         self.set_scale(1.0)
 
-    def set_answer(self, answer: str) -> None:
+    def set_answer(self, answer: str, text: str = "", name: str = "") -> None:
         """A small letter is a blank tile that shows that letter."""
         self.answer = answer
         blank = answer.islower()
-        self._text = f"{answer.upper()} blank" if blank else answer
-        self.setAccessibleName(f"Letter {answer.upper()}" + (", a blank tile" if blank else ""))
+        self._text = text or (f"{answer.upper()} blank" if blank else answer)
+        self.setAccessibleName(
+            name or f"Letter {answer.upper()}" + (", a blank tile" if blank else "")
+        )
         self.updateGeometry()
         self.update()
 
@@ -450,10 +453,9 @@ class LetterKey(KeyCap):
         self.update()
 
     def sizeHint(self) -> QSize:
-        w = QFontMetricsF(self.font()).horizontalAdvance(self.text())
-        return QSize(
-            max(round(34 * self._scale), math.ceil(w) + round(18 * self._scale)), self.height()
-        )
+        w = math.ceil(QFontMetricsF(self.font()).horizontalAdvance(self.text()))
+        least = self._least * self._scale
+        return QSize(max(round(least), w + round(least / 2)), self.height())
 
     def enterEvent(self, event) -> None:
         self._hover.to(1.0)

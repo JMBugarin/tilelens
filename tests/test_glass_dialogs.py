@@ -1,6 +1,7 @@
 import os
 import sys
 import time
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -27,6 +28,7 @@ from tilelens.ui.glass_dialog import (  # noqa: E402
     Steps,
 )
 from tilelens.ui.region_select import RegionSelector  # noqa: E402
+from tilelens.vision.recognizer import CellFix  # noqa: E402
 
 ROOM = QRect(0, 0, 1440, 900)
 
@@ -513,7 +515,7 @@ def test_corrections_list_one_row_per_unclear_square(qapp, reading):
     assert (
         first.field.guess and first.field.text() == reading.cells[first.key[0]][first.key[1]].letter
     )
-    assert [k.text() for k in first.keys][-1] == "Empty"
+    assert [k.text() for k in first.keys][-1] == "Not a tile"
     assert first.keys[0].active and not first.keys[1].active
     assert dlg.primary.isEnabled()
     assert "3 squares to check" in dlg.subtitle_label.text()
@@ -542,7 +544,7 @@ def test_corrections_apply_waits_for_every_square_and_the_rack(qapp, reading):
 def test_corrections_empty_is_an_answer_and_invalid_text_is_not(qapp, reading):
     dlg = roomy(CorrectionDialog(reading))
     row = dlg.rows[1]
-    row.keys[-1].pressed_key.emit("Empty")
+    row.keys[-1].pressed_key.emit("Not a tile")
     assert row.field.text() == "" and row.answered and row.keys[-1].active
     row.field.setText("12", user=True)
     assert not dlg.primary.isEnabled()
@@ -551,6 +553,39 @@ def test_corrections_empty_is_an_answer_and_invalid_text_is_not(qapp, reading):
     assert dlg.result() != dlg.DialogCode.Accepted
     row.field.setText("T", user=True)
     assert dlg.status.empty and dlg.primary.isEnabled()
+
+
+def test_corrections_know_every_answer_of_the_panel(qapp, reading):
+    """A blank with a letter, no tile on a square, and no tile at a place of the rack."""
+    r, c = reading.uncertain_cells[0]
+    cell = reading.cells[r][c]
+    unsure = replace(cell, letter="C", candidates=("C", "G"), blank_unsure=True)
+    now = replace(reading, cells=[list(row) for row in reading.cells])
+    now.cells[r][c] = unsure
+    r2, c2 = reading.uncertain_cells[1]
+    many = replace(now.cells[r2][c2], letter="W", candidates=tuple("WMNHVY"))
+    now.cells[r2][c2] = many
+    dlg = roomy(CorrectionDialog(now))
+    dlg.show()
+    keys = {k.text(): k for k in dlg.rows[0].keys}
+    assert list(keys) == ["C", "c", "G", "g", "Not a tile"]
+    for text, fix in (
+        ("c", CellFix("C", True)),
+        ("C", CellFix("C", False)),
+        ("g", CellFix("G", True)),
+        ("Not a tile", None),
+    ):
+        QTest.mouseClick(keys[text], Qt.MouseButton.LeftButton)
+        assert keys[text].active and sum(k.active for k in keys.values()) == 1
+        assert dlg.collect() is None and dlg.fixes[(r, c)] == fix
+    assert all(row.geometry().right() < dlg.scroll.viewport().width() for row in dlg.rows)
+    dlg.rack_edit.focus_slot(2)
+    QTest.mouseClick(dlg.rack_none, Qt.MouseButton.LeftButton)
+    assert dlg.rack_edit.slots()[2] == "-" and dlg.rack_edit.current == 3
+    key(dlg.rack_edit, Qt.Key.Key_Minus, "-")
+    assert dlg.primary.isEnabled() and dlg.collect() is None
+    assert dlg.rack[2:4] == "--" and len(dlg.rack) == len(reading.rack)
+    dlg.close()
 
 
 def test_corrections_collect_keeps_the_old_contract(qapp, reading):

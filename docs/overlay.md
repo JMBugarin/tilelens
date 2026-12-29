@@ -29,8 +29,16 @@ board** once it was dragged, and **Compact view** (a single play with arrows) is
   arrows of the compact view step through the same list, one play at a time.
 - **One banner at a time** for what needs you: an unsure tile, a partial view, a hold, a
   calibration problem, or no Screen Recording permission. The action is a button on the banner.
-- **Unsure tile:** the cards stay live and the banner names the tile; its best candidates are
-  letter buttons under the cards. One tap teaches TileLens that tile.
+- **Unsure tile:** the cards stay live and the banner names the tile. Up to five letter keys
+  under the cards offer what it can be, the likeliest first ("C blank" is a blank that shows a
+  C). Two more keys are always there:
+  - **All letters** puts A to Z in the place of the cards, and the blank. On the board it also
+    has each letter as a blank tile. **Show plays** brings the cards back.
+  - **Not a tile** is the answer when the game drew something that is no tile. The square then
+    counts as empty, or the place in the rack as no tile, and the search runs again.
+
+  Each answer needs one or two clicks. The panel never takes the focus for it. The compact view
+  does not ask: it shows an amber dot, and the full view has the question.
 - **Before the game is learned,** a short checklist replaces the cards: allow screen capture,
   choose a word list, open the game. Each row turns into a check mark and has one button.
 - **Footer:** how old the result is and the shortcut hint.
@@ -99,7 +107,8 @@ macOS they need the Accessibility permission.
 Calibration, automatic calibration, check tiles and the region selector use the same sheet,
 header, buttons and inputs. The check dialog lists only the squares that are unclear, with the
 guess highlighted and the other candidates as keys, and the rack. Apply is enabled once every
-square without a guess has an answer. The calibration pictures outline the board once and
+square without a guess has an answer. **Not a tile** is a key on each row and beside the rack. In
+the rack field, a dash is a place without a tile and a question mark is a blank. The calibration pictures outline the board once and
 number the rack tiles; they mark no individual square.
 
 ## Windows that float over the game
