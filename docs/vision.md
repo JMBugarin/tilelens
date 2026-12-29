@@ -231,7 +231,7 @@ the board has its old size again.
 ## Measured accuracy
 
 `uv run python benchmarks/bench_vision.py --scenes 60` on synthetic boards (Apple M5 Pro,
-December 28, 2026, `929ae90`; raw JSON in `benchmarks/results/vision.json`). Each theme is
+December 29, 2026, `26c05c3`; raw JSON in `benchmarks/results/vision.json`). Each theme is
 calibrated on three of its own screens and read on 60 others at the same size. `ember` is the
 held-out theme: no threshold or rule was tuned while looking at its results.
 
@@ -262,7 +262,7 @@ wrong. The others are flagged, and one answer teaches the letter.
   board only: 12 in slate and 3 in apricot.
 - A second run per theme with tentative tiles on the board found no tentative tile read as
   played.
-- Reading a frame takes 17 to 23 ms (median), and calibrating takes under a second.
+- Reading a frame takes 18 to 26 ms (median), and calibrating takes under a second.
 
 Because there were no silent errors, no learned classifier was added.
 
@@ -273,14 +273,16 @@ panel hold the letter that the tile really shows. The calibrations know few lett
 first game. The order was tuned on other boards. Raw JSON is in `benchmarks/results/keys.json`,
 and for the code before in `benchmarks/history/before-929ae90/keys.json`.
 
-| Pictures | Questions | Correct letter first, before | after | Among the keys, before | after |
+| Pictures | Questions now | Correct letter first, before | after | Among the keys, before | after |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Zoomed and covered drawn views | 770 | 28.9% | 89.6% | 95.6% | 99.6% |
+| Zoomed and covered drawn views | 789 | 28.9% | 89.6% | 95.6% | 99.6% |
 | Whole drawn boards | 213 | 42.3% | 97.2% | 42.3% | 100.0% |
-| Real board and racks, resampled | 89 | 38.2% | 100.0% | 100.0% | 100.0% |
-| **All** | 1072 | 32.5% | 92.0% | 84.9% | 99.7% |
+| Real board and racks, resampled | 173 | 38.2% | 96.5% | 100.0% | 100.0% |
+| **All** | 1175 | 32.5% | 92.0% | 84.9% | 99.7% |
 
-Before, 36 of the questions were about played tiles that were taken for the rack. Now none is.
+Before, 36 of the questions were about played tiles that were taken for the rack. Now none is. The
+real board and racks gave 89 questions before. TileLens now also asks about a letter that looks
+unlike a normal font to it, which it left out without a word before.
 
 ### Zoomed and covered views
 
@@ -293,20 +295,19 @@ in the next one, `ember` is not held out.
 
 | Theme | Views found | Tiles in view | Doubted by the reader | Asked about | Not read | Wrong letter | Shown as empty |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| meadow | 50 of 60 | 1,476 | 223 | 197 | 293 | 0 | 0 |
-| slate | 53 of 60 | 1,514 | 33 | 15 | 436 | 0 | 0 |
+| meadow | 50 of 60 | 1,470 | 232 | 214 | 111 | 0 | 0 |
+| slate | 53 of 60 | 1,509 | 36 | 15 | 289 | 0 | 0 |
 | candy | not calibrated | | | | | | |
 | paper | not calibrated | | | | | | |
 | harbor | 53 of 60 | 1,482 | 6 | 4 | 1,425 | 0 | 1 |
-| mosaic | 56 of 60 | 1,564 | 56 | 23 | 182 | 1 | 0 |
-| apricot | 55 of 60 | 1,547 | 221 | 58 | 108 | 1 | 0 |
-| ember | 53 of 60 | 1,520 | 191 | 94 | 386 | 1 | 0 |
-| **all** | | **9,103** | **730** | **391** | **2,830** | **3** | **1** |
+| mosaic | 56 of 60 | 1,560 | 55 | 21 | 183 | 0 | 0 |
+| apricot | 55 of 60 | 1,542 | 219 | 56 | 109 | 0 | 0 |
+| ember | 53 of 60 | 1,513 | 212 | 102 | 216 | 1 | 0 |
+| **all** | | **9,076** | **760** | **412** | **2,333** | **1** | **1** |
 
-No empty square was shown as a tile, and none of the 276 blanks as a normal tile. Four tiles were
-wrong without a question. In `mosaic` and in `apricot`, a panel covers a part of an N, and the rest
-reads as an I. In `ember`, the word list settled an unclear Y as a T. In `harbor`, a light panel
-covers an A, and the square was shown as empty.
+No empty square was shown as a tile, and none of the 275 blanks as a normal tile. Two tiles were
+wrong without a question. In `ember`, the word list settled an unclear Y as a T. In `harbor`, a light
+panel covers an A, and the square was shown as empty.
 
 The calibration refuses `paper` and `candy`. Most played tiles of `harbor` stay unknown.
 [Limits](limits.md) gives the reasons.
@@ -314,7 +315,7 @@ The calibration refuses `paper` and `candy`. Most played tiles of `harbor` stay 
 ### Racks after one typed rack
 
 The third part types one rack and then reads the racks of 20 other views, for four first racks in
-each theme. It answers each question, as a player does. TileLens asked about 376 of 2,688 rack tiles
+each theme. It answers each question, as a player does. TileLens asked about 376 of 3,140 rack tiles
 and read none of the others wrong. `paper` and `candy` are not in these numbers, because the
 calibration refuses them.
 

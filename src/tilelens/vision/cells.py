@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 
 import cv2
@@ -189,6 +190,12 @@ def median_over(a: np.ndarray, axis: int = 0) -> np.ndarray:
     return (part[(*at, half - 1)] + part[(*at, half)]) / 2
 
 
+def least_above(a: np.ndarray, share: float) -> float:
+    """The least value of a that is not under np.percentile(a, 100 * share), found faster."""
+    at = math.ceil(share * (len(a) - 1) - 1e-6)
+    return np.partition(a, at)[at]
+
+
 def _band(lo: float, hi: float, size: int = PATCH) -> np.ndarray:
     yy, xx = np.mgrid[0:size, 0:size].astype(np.float32) + 0.5
     edge = np.minimum(np.minimum(xx, size - xx), np.minimum(yy, size - yy)) / size
@@ -374,7 +381,7 @@ def extract_glyph(
 
     def ink_of(comp):
         at = labels == comp
-        return median_over(lab[at & (dist >= np.percentile(dist[at], 60))])
+        return median_over(lab[at & (dist >= least_above(dist[at], 0.6))])
 
     def is_label(comp):
         """Printed in a color of its own (a "2W" that shows through the played tile)."""
@@ -430,14 +437,11 @@ def extract_glyph(
     vec = mask_to_vec(letter)
     if vec is None:
         return None
-    strongest = dist[letter]
-    cut = np.percentile(strongest, 70)
-    ink = median_over(lab[letter & (dist >= cut)])
+    ink = median_over(lab[letter & (dist >= least_above(dist[letter], 0.7))])
     value_ink = None
     if value_pixels.sum() >= 3:
-        strongest_v = raw_dist[value_pixels]
-        cut_v = np.percentile(strongest_v, 60)
-        value_ink = median_over(lab[value_pixels & (raw_dist >= cut_v)]).astype(np.float32)
+        cut = least_above(raw_dist[value_pixels], 0.6)
+        value_ink = median_over(lab[value_pixels & (raw_dist >= cut)]).astype(np.float32)
     return Glyph(
         vec,
         ink.astype(np.float32),
