@@ -3,6 +3,7 @@
 import copy
 import time
 from collections import Counter
+from pathlib import Path
 
 import pytest
 
@@ -410,20 +411,24 @@ def test_a_tile_that_the_player_laid_is_named(start):
 
 def test_after_a_stop_in_the_air_the_next_click_places_the_whole_play(start):
     p = start(rack="STONEAR")
-    rack, move = list(p.game.rack), p.moves[0]
-    region = p.window.capture_region()
+    p.until(lambda: len(p.moves) > 20)
+    # the highest play: on the way to it the tile passes over other free squares
+    play = min(range(len(p.moves)), key=lambda i: max(t.row for t in p.moves[i].tiles))
+    rack, move = list(p.game.rack), p.moves[play]
+    region, geo = p.window.capture_region(), p.game.geometry
 
-    def over_the_board():
-        x, y = p.hand.at[0] - region.x, p.hand.at[1] - region.y
-        left, top, wide, high = p.game.geometry.board
-        return p.hand.down and left < x < left + wide and top < y < top + high
+    def over_a_free_square():
+        x, y = p.hand.at[0] - region.x - geo.origin[0], p.hand.at[1] - region.y - geo.origin[1]
+        square = (int(y // geo.pitch), int(x // geo.pitch))
+        free = p.game.board.in_bounds(*square) and not p.game.board.occupied(*square)
+        return p.hand.down and free and square not in wants(move)
 
-    p.click(p.panel.cards[0])
-    p.until(over_the_board)
+    p.session.choose(play)
+    p.until(over_a_free_square)
     p.hand.player = "You pressed Escape"
     p.wait_for_hand()
     assert p.game.rack == rack and not p.laid()
-    p.click(p.panel.cards[0])
+    p.session.choose(play)
     p.wait_for_hand()
     assert p.laid() == wants(move)
 
@@ -492,6 +497,13 @@ def test_the_note_about_a_stop_goes_when_placing_is_turned_off(start):
     p.click(p.panel.cards[0])
     assert p.session.controller.hold is None
     window.close()
+
+
+def test_the_readme_warns_in_the_step_that_places():
+    readme = (Path(__file__).parents[1] / "README.md").read_text()
+    step = " ".join(readme.split("7. **Place.**")[1].split("\n\n")[0].split())
+    assert "Discord forbids" in step and "ban" in step
+    assert "you press the game's play button" in step and "only in our test game" in step
 
 
 def test_the_setting_is_saved_and_repaired(tmp_path):
