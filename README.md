@@ -16,9 +16,9 @@ On a captured test window, the panel updated a median **252 ms** after the board
 ## Highlights
 
 - **Fast exact search.** DAWG-based move generator finds every legal placement: **1.98 ms median** on mid-game 13x13 boards with a 204k-word list. Checked against an independent brute-force solver on 400 seeded positions per test run (5,000+ more in the slow suite).
-- **Recognition.** On six Letter League rack captures, the top letter was correct for **42/42 tiles** at native size and at 80%, 65% and 50%. Printed values were correct for 42/42 at native size and 39/42 at each smaller size. 12 of the 42 tiles repeat an earlier tile of the same game. On synthetic boards in eight themes there were no silent errors: what the reader doubts, it flags.
+- **Recognition.** On six Letter League rack captures, the top letter was correct for **42/42 tiles** at native size and at 80%, 65% and 50%. It read 37 to 39 of the 42 printed values, depending on the size, and none of them wrong. 12 of the 42 tiles repeat an earlier tile of the same game. On synthetic boards in eight themes there were no silent errors after a calibration by hand: what the reader doubts, it flags. In zoomed views with panels over the board, the automatic calibration showed 4 of 9,103 tiles wrong without a question, and it refuses two of the eight themes.
 - **Live updates.** The app looks at the screen 10 times a second during play, skips recognition on unchanged frames and checks the latest capture before it shows a result.
-- **Engineered like a product.** Strict lint and format checks, 621 test functions including GUI and randomized suites, CI on macOS and Ubuntu, reproducible `uv` lockfile, benchmarks with raw JSON committed.
+- **Engineered like a product.** Strict lint and format checks, 745 test functions including GUI and randomized suites, CI on macOS and Ubuntu, reproducible `uv` lockfile, benchmarks with raw JSON committed.
 - **Private.** No network requests, telemetry, accounts or cloud models. Frames stay in memory.
 
 **Stack:** Python · OpenCV · NumPy · PySide6 · PyObjC/Quartz · DAWG · multiprocessing · uv · pytest · ruff · GitHub Actions
@@ -37,8 +37,8 @@ On a captured test window, the panel updated a median **252 ms** after the board
    The point values printed on rack and board tiles are read too: Letter League counts the
    number printed on a played tile whenever it is used again, so scores follow the game's own.
 4. **Settle.** A position must read the same on three frames in a row. Squares and rack tiles
-   that read unclear are settled in this order: remembered tiles, then the word list (the
-   next-best letter that makes every word through the square valid), then a lone-tile check.
+   that read unclear are settled in this order: remembered tiles, then the word list (if only
+   one likely letter makes every word through the square valid), then a lone-tile check.
    What is still unclear never stops the suggestions: an unclear square is treated as a wall
    and the panel names the tile and offers its best letters as buttons.
 5. **Search.** A word graph (DAWG) search runs in a separate process. It finds every legal
@@ -116,10 +116,13 @@ On synthetic boards across eight themes, including one held out from all tuning:
 
 On six manually labelled Letter League rack crops, the reader ranked all 42 letters correctly at native resolution and marked one uncertain. Four racks came from one game. Of the 42 tiles, 12 repeat an earlier tile in the same slot of that game, leaving 30 distinct examples. The smaller sizes reuse the same frames.
 
-| Capture size | Top letter correct | Point value correct |
-| --- | ---: | ---: |
-| Native | 42 / 42 | 42 / 42 |
-| 80%, 65% and 50% (each) | 42 / 42 | 39 / 42 |
+| Capture size | Top letter correct | Point value read | Read wrong |
+| --- | ---: | ---: | ---: |
+| Native | 42 / 42 | 38 / 42 | 0 |
+| 80% | 42 / 42 | 39 / 42 | 0 |
+| 65% and 50% (each) | 42 / 42 | 37 / 42 | 0 |
+
+TileLens accepts a printed value only if two slightly different cuts of the tile agree. For the others it keeps the value it already knows for that letter.
 
 On the one labelled Letter League board, all 18 tiles, one of them a blank, were correct at every size from 50% to 150%. The game had printed a number on 14 of them that differs from the letter's own value, and all 14 were read correctly at 100%, 125% and 150%. On smaller squares these numbers are not read, and TileLens counts the letter's own value.
 

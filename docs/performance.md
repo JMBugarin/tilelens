@@ -107,19 +107,23 @@ worst.
 
 `uv run python benchmarks/bench_real.py` reads frames from the real game and compares the result
 with labels that were written by eye. The other sizes are resampled copies of the same frames.
-Measured on December 28, 2026 at `175f89e`; the raw JSON is in
+Measured on December 28, 2026 at `929ae90`; the raw JSON is in
 `benchmarks/results/real-replay.json`.
 
 **Racks.** Six rack strips with 42 tiles, read without a calibration. Four strips come from one
 game, and 12 of their tiles repeat an earlier tile in the same slot. That leaves 30 distinct
 tiles.
 
-| Size | Top letter correct | Read without a question | Printed value correct |
-| --- | ---: | ---: | ---: |
-| 100% | 42 of 42 | 41 | 42 of 42 |
-| 80% | 42 of 42 | 40 | 39 of 42 |
-| 65% | 42 of 42 | 40 | 39 of 42 |
-| 50% | 42 of 42 | 41 | 39 of 42 |
+| Size | Top letter correct | Read without a question | Printed value read | Read wrong |
+| --- | ---: | ---: | ---: | ---: |
+| 100% | 42 of 42 | 41 | 38 of 42 | 0 |
+| 80% | 42 of 42 | 40 | 39 of 42 | 0 |
+| 65% | 42 of 42 | 40 | 37 of 42 | 0 |
+| 50% | 42 of 42 | 40 | 37 of 42 | 0 |
+
+A printed value counts only if two slightly different cuts of the tile give the same number. If
+they do not, TileLens keeps the value that it already has for the letter. The values that it did
+not read here are on J and M tiles, and at 50% also on one P.
 
 **Board.** One board with 18 tiles, one of them a blank. At 50%, 65%, 80%, 100%, 125% and 150%,
 all 18 letters and the blank were correct, and no empty square was read as a tile. On 14 of the
@@ -133,8 +137,8 @@ first play would score less than the best one for 13 of the 40 racks below, by u
 **Moves.** On that board, 40 random racks gave 120 moves. The rules module agreed with each move
 and its score, and the top three were always the same as in a full enumeration.
 
-**Time.** At 100% (1856x1228 pixels), the first read, which finds the board, took 0.21 s. Later
-reads of the same frame took 5 ms (median of 15). A rack strip took about 5 ms.
+**Time.** At 100% (1856x1228 pixels), the first read, which finds the board, took 0.22 s. Later
+reads of the same frame took 5 ms (median of 15). A rack strip took 8 to 9 ms.
 
 `benchmarks/bench_discord.py` is an older check of two of these racks, and
 `uv run tilelens check-screen` times the same steps on your own screen.
