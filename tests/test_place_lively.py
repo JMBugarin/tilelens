@@ -45,9 +45,11 @@ def by_hand(theme, cell):
 
 
 class Round:
-    def __init__(self, tmp_path, theme="apricot", cell=44, seed=5, rack="AEIRT?S", first=False):
+    def __init__(
+        self, tmp_path, theme="apricot", cell=44, seed=5, rack="AEIRT?S", first=False, start=1e3
+    ):
         """In the first turn (first) the board is empty, and the reader is calibrated by hand."""
-        self.now = 1e3
+        self.now = start
         self.window = FakeGameWindow(seed=seed, theme=theme, cell=cell, script=False, lively=True)
         self.game = self.window.game
         self.game.clock = lambda: self.now
