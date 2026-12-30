@@ -156,7 +156,7 @@ def test_a_letter_cut_from_the_first_look_is_left_out_of_plays():
 
 @pytest.mark.parametrize("intact_first", [False, True])
 @pytest.mark.parametrize("side", ["top", "bottom", "left", "right"])
-@pytest.mark.parametrize("shares", [(5, 10, 15, 17, 20, 25)])
+@pytest.mark.parametrize("shares", [(5, 10, 15, 17, 20, 25), (84, 82, *range(30, 96, 5))])
 def test_the_rack_leaves_out_and_counts_each_cut_tile(side, intact_first, shares):
     clean = gameui.screen(bag_at=None)
     reader = new_reader()
