@@ -1175,6 +1175,12 @@ class ViewReader:
                     continue
                 feat, crop_ = cell_sample(board_img, board_grid, r, c)
                 cell = self._read_cell(r, c, feat, crop_)
+                if (
+                    self.cal.no_tiles
+                    and (cell.uncertain or cell.under)
+                    and self._same_sign(img, grid, r, c)
+                ):
+                    cell = CellRead(no_tile=True)
                 around = None
                 if cell.letter or (cell == CellRead() and self._off_color(r, c, feat)):
                     rect, m = (x, y, bw, bh), edge
@@ -1446,6 +1452,23 @@ class ViewReader:
         x, y = grid.cell_center(r, c)
         look = NoTile.of(glyph, feat, self._own_color(r, c, feat), (r, c), (x / w, y / h))
         return look, (grid.pitch_x / w, grid.pitch_y / h)
+
+    def _same_sign(self, img, grid, r, c):
+        """After a pan the grid can shift a few pixels. Check the sign at its saved centre."""
+        x, y = grid.cell_center(r, c)
+        for seen in self.cal.no_tiles:
+            if seen.square != (r, c) or seen.vec is None:
+                continue
+            dx = seen.spot[0] * img.shape[1] - x
+            dy = seen.spot[1] * img.shape[0] - y
+            if max(abs(dx), abs(dy)) > margin_of(grid.pitch_x):
+                continue
+            aligned = replace(grid, x0=grid.x0 + dx, y0=grid.y0 + dy)
+            feat, part = cell_sample(img, aligned, r, c)
+            glyph = self._outline(r, c, feat, part)
+            if glyph is not None and seen.shows(self._look(r, c, feat, glyph)[0]):
+                return True
+        return False
 
     def _read_cell(self, r: int, c: int, feat: np.ndarray, crop_: np.ndarray) -> CellRead:
         ring_ok = self._own_color(r, c, feat)

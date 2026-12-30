@@ -367,3 +367,35 @@ def test_a_cut_sign_is_still_no_rack_tile(slot, side):
                 assert reading.rack_covered == int(cut != slot), (share, cut)
         real = covered(gameui.screen(bag_at=None), first.rack[slot].rect, side, share)
         assert reader.read(real).rack_covered == 1
+
+
+@pytest.mark.parametrize("gap,under", [(2, -20), (2, -45), (2, -90), (5, -20), (5, -90)])
+def test_a_sign_returning_from_under_the_rack_keeps_its_answer(gap, under):
+    from test_not_a_tile import ODD, Game, on_board
+
+    game = Game(new_reader())
+
+    def frame(distance, sign=True):
+        down = round(gameui.RACK_AT[1] - distance - 642.7)
+        return gameui.screen(bag_at=None, down=down, world=on_board(ODD) if sign else None)
+
+    def settle(img):
+        game.show(img, 6)
+        game.now += 17
+        return game.show(img, 8)
+
+    start = round(gameui.RACK_AT[1] - gameui.TOP - 642.7)
+    game.show(frame(start, False))
+    for distance in range(start, gap, -150):
+        game.show(frame(distance, False), 2)
+    game.show(frame(gap, False), 4)
+    sign = frame(gap)
+    assert settle(sign) == [("cell", ODD)]
+    assert game.loop.confirm_tile("cell", ODD, "")
+    assert not settle(sign)
+    game.show(sign, 2)
+    hidden = frame(under)
+    settle(hidden)
+    game.show(hidden, 2)
+    assert not settle(sign)
+    assert game.at(ODD) is None
