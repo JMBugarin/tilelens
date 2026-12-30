@@ -1364,6 +1364,36 @@ def test_a_tile_that_the_game_lays_beside_its_square_ends_the_work_with_a_reason
             assert "Take it back" in why or "shows" in why or "did not land" in why
 
 
+@pytest.mark.parametrize("looks", [1, 2, 3, 4, 8])
+@pytest.mark.parametrize("other", ["Q", "q"])
+@pytest.mark.parametrize("beside", [name for name in BESIDE if name != "on it"])
+@pytest.mark.parametrize("way", ["drag", "click"])
+def test_another_tile_on_the_square_is_no_proof_for_the_tile_of_the_drop(way, beside, other, looks):
+    """The game lays the tile beside its square, where nothing shows it. Its square shows a
+    tile of another letter for some looks, and then something hides that square too."""
+    for tiles in PLAYS:
+        for nth in range(len(tiles)):
+            table = Table(**WAYS[way])
+            fault, left = fault_at_drop(table, nth, BESIDE[beside]), [looks]
+
+            def see(table=table, fault=fault, left=left):
+                shown = truth(table.game)
+                if fault.square:
+                    for square in (fault.square, fault.lies):
+                        shown.squares.pop(square, None)
+                        shown.tiles.pop(square, None)
+                    if left[0]:
+                        left[0] -= 1
+                        x, y = truth(table.game).squares[fault.square]
+                        shown.squares[fault.square], shown.tiles[fault.square] = (x, y), other
+                return shown
+
+            table.see = see
+            why = table.run(*tiles)
+            assert why and len(table.game.tentative) == nth + 1, (tiles, nth, why)
+            assert not [e for e in table.hand.log if e[0] == "type"]
+
+
 @pytest.mark.parametrize("taken_back", [False, True])
 @pytest.mark.parametrize("way", ["drag", "click"])
 @pytest.mark.parametrize("tiles", PLAYS[1:], ids=["three", "with a blank"])

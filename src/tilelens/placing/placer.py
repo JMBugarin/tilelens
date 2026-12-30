@@ -398,7 +398,8 @@ class Placer:
         while self.clock() < start + LANDS:
             view = yield from self._settled(dropped)
             shown, out = view.tiles.get(step.square), len(view.rack) < held
-            if shown is not None and out:
+            # a tile of another letter on the square is not the tile of this step
+            if out and shown is not None and shown.upper() in (UNCLEAR, BLANK, step.letter):
                 return view
             if shown is None and not out and self.clock() > start + STAYS:
                 if again:
