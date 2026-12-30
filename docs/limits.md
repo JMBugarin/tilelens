@@ -85,8 +85,9 @@
   tile in Letter League yet. How the game asks for the letter of a blank was not seen; the
   [list for the first real game](manual-verification.md#the-first-game-with-placing) says what to
   check. If the game asks with a list of letters, you choose the letter: TileLens cannot see such
-  a list in a picture yet, and it does not click where it cannot see a letter. A click on a play moves the tiles on macOS only, and you submit the turn. Discord forbids
-  automation of a normal account and can ban it for this.
+  a list in a picture yet, and it does not click where it cannot see a letter. A click on a play
+  moves the tiles on macOS only, and you submit the turn. Discord forbids automation of a normal
+  account and can ban it for this.
 - **A tile under the game's speech bubble or its play button** is not proof that it landed. If
   TileLens cannot see the square for 2 seconds after the drop, it stops and the panel asks you to
   check that square. A blank there gets no letter from TileLens. You then move the tiles that are

@@ -170,8 +170,9 @@ turn.
 default it presses the key of the letter. A profile can name
 the game's list of letters instead, or leave the choice to you: see
 [`placing`](profile-format.md). TileLens clicks in that list only if a look shows the letter
-there, and no reader shows the list yet: the panel then asks you to choose the letter. If the letter does not show on the tile, or the tile looks the same
-as before, the panel asks you to choose it in the game.
+there, and no reader shows the list yet: the panel then asks you to choose the letter. If the
+letter does not show on the tile, or the tile looks the same as before, the panel asks you to
+choose it in the game.
 
 **Permission.** macOS needs the Accessibility permission for this, for the app that launches
 TileLens. Without it a click only holds the play. The panel says so once and has a button that
