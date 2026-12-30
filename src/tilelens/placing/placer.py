@@ -35,6 +35,7 @@ TRIES = 2
 STILL_SELECTED = (
     "The {} of your rack is still selected in the game. Click that tile once to put it back"
 )
+NOT_SEEN = "TileLens cannot see square {}. Check that the {} lies there"
 SELECTED = "A tile of your rack is selected in the game. Click that tile once to put it back"
 
 
@@ -85,7 +86,7 @@ class Placer:
         self.left = len(play.tiles)
         self.play, self.board, self.rack, self.unread = play, board, rack, unread
         self._own = {(t.row, t.col) for t in play.tiles}
-        self._lies: set[Square] = set()  # these have their tile, also if something hides it
+        self._lies: set[Square] = set()  # a look showed the tile there after its drop
         self._view = self._before = self._seen = self._fixed = self._window = self._why = None
         self.picked = None
         self._down = self._holds = self._went = False
@@ -391,22 +392,26 @@ class Placer:
         return rack and all(s == t or (UNCLEAR in (s, t) and None not in (s, t)) for s, t in shown)
 
     def _landed(self, step: Step, held: int, again: bool, dropped: int) -> Iterator[float]:
-        """Wait until the tile is out of the rack and on its square. None if the game put it back
-        in the rack and it may be tried again."""
-        start = self.clock()
+        """Wait until a look shows the tile out of the rack and on its square. None if the game
+        put it back in the rack and it may be tried again."""
+        start, name = self.clock(), square_name(*step.square)
+        what = "blank" if step.blank else step.letter
         while self.clock() < start + LANDS:
             view = yield from self._settled(dropped)
-            shown = view.tiles.get(step.square)
-            if len(view.rack) < held:
-                hidden = step.square not in view.squares and self.clock() > start + STAYS
-                if shown is not None or hidden:
-                    return view
-            elif shown is None and self.clock() > start + STAYS:
+            shown, out = view.tiles.get(step.square), len(view.rack) < held
+            if shown is not None and out:
+                return view
+            if shown is None and not out and self.clock() > start + STAYS:
                 if again:
                     return None
                 break
-        what = "blank" if step.blank else step.letter
-        raise CannotPlace(f"The {what} did not land on {square_name(*step.square)}")
+        if out and step.square not in view.squares:
+            # a tile that the look shows on another square is the better reason
+            there = {step.square: step.end}, {step.square: UNCLEAR}
+            self._plan(replace(view, squares=view.squares | there[0], tiles=view.tiles | there[1]))
+            raise CannotPlace(NOT_SEEN.format(name, what))
+        self._plan(view)
+        raise CannotPlace(f"The {what} did not land on {name}")
 
     def _take(self, step: Step) -> Iterator[float]:
         """Press the rack tile of this step, or click it. The rack can change on the way there:
@@ -489,8 +494,6 @@ class Placer:
         return replace(view, tiles=tiles)
 
     def _name_blank(self, step: Step, whole, view: View) -> Iterator[float]:
-        if step.square not in view.tiles:
-            raise CannotPlace(_choose(step.letter))
         yield ASKS
         if self.way.blank == "type":
             before, _ = yield from self._sure(self._plan)

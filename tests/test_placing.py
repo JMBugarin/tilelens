@@ -10,7 +10,7 @@ from conftest import make_profile
 from fakehand import FakeHand
 
 from tilelens.placing.hand import Hand, get_hand
-from tilelens.placing.placer import SELECTED, STILL_SELECTED, Placer
+from tilelens.placing.placer import NOT_SEEN, SELECTED, STILL_SELECTED, Placer
 from tilelens.placing.plan import CannotPlace, RackTile, View, plan, view_of
 from tilelens.platforms.base import Region
 from tilelens.rules.board import Board, Tile
@@ -462,7 +462,7 @@ def test_a_tile_that_the_player_laid_beside_the_play_is_named_before_a_tile_move
         assert "Take it back" in why and not table.hand.log
 
 
-def test_a_square_that_gets_hidden_counts_as_not_laid_and_the_hand_goes_on():
+def test_a_tile_under_the_button_of_the_game_is_left_to_the_player():
     table = Table()
 
     def covered():
@@ -474,8 +474,8 @@ def test_a_square_that_gets_hidden_counts_as_not_laid_and_the_hand_goes_on():
         return shown
 
     table.see = covered
-    assert table.run(*SEATS) == ""
-    assert table.game.tentative == {(r, c): (ch, False) for r, c, ch in SEATS}
+    assert table.run(*SEATS) == NOT_SEEN.format("F7", "E")
+    assert table.game.tentative == {(6, 5): ("E", False)}
 
 
 def test_effects_that_never_look_the_same_do_not_stop_the_hand():
@@ -1179,6 +1179,134 @@ def test_a_stop_during_the_click_on_the_square_names_no_selected_tile(stop):
         assert then.down and then.after == ["release"] and why == reason, (at_step, why)
         assert not table.game.picked and len(table.game.tentative) == 1, "the tile lies"
         assert table.hand.log[-1][1] == table.hand.log[-2][1], "the button comes up where it is"
+
+
+# what counts as proof
+
+
+def fault_at_drop(table, nth, by=(0, 0)):
+    """The game puts the tile of drop `nth` so many squares beside the place where it was let
+    go. Gives where the hand let it go and where it lies, as squares, once that drop came."""
+    game, put, drops, fault = table.game, table.game._put_down, [], SimpleNamespace(square=None)
+
+    def drop(x, y):
+        drops.append((x, y))
+        if len(drops) - 1 != nth:
+            return put(x, y)
+        (ox, oy), pitch = game.geometry.origin, game.geometry.pitch
+        fault.square = (int((y - oy) // pitch), int((x - ox) // pitch))
+        fault.lies = (fault.square[0] + by[1], fault.square[1] + by[0])
+        put(x + by[0] * pitch, y + by[1] * pitch)
+
+    def unseen(tile_too=False):
+        return lambda: fault.square and {fault.square, *([fault.lies] if tile_too else [])}
+
+    game._put_down, fault.unseen = drop, unseen
+    return fault
+
+
+def hidden(table, squares, looks=None):
+    """The look does not show these squares, for so many looks or for good."""
+    left = [looks]
+
+    def see():
+        shown, out = truth(table.game), squares()
+        if out and left[0] != 0:
+            left[0] = left[0] and left[0] - 1
+            for square in out:
+                shown.squares.pop(square, None)
+                shown.tiles.pop(square, None)
+        return shown
+
+    table.see = see
+
+
+BESIDE = {"on it": (0, 0), "right": (1, 0), "left": (-1, 0), "below": (0, 1), "above": (0, -1)}
+PLAYS = [[(6, 6, "S")], [(8, 3, "T"), (8, 6, "E"), (8, 9, "A")], [(3, 9, "E"), (5, 9, "D", True)]]
+
+
+@pytest.mark.parametrize("hides", ["the square", "the square and the tile"])
+@pytest.mark.parametrize("beside", BESIDE)
+@pytest.mark.parametrize("tiles", PLAYS, ids=["one", "three", "with a blank"])
+@pytest.mark.parametrize("way", ["drag", "click"])
+def test_a_tile_on_a_square_that_stays_hidden_is_not_laid(way, tiles, beside, hides):
+    """Something hides the square from the drop on, for each tile of the play in turn. The game
+    lays the tile there or on a square beside it."""
+    for nth in range(len(tiles)):
+        table = Table(**WAYS[way])
+        fault = fault_at_drop(table, nth, BESIDE[beside])
+        both = hides != "the square"
+        hidden(table, fault.unseen(both))
+        why = table.run(*tiles)
+        game, name = table.game, square_name(*fault.square)
+        letter, blank = game.tentative[fault.lies]
+        assert len(game.tentative) == nth + 1, "no tile after the one that no look showed"
+        assert not [e for e in table.hand.log if e[0] == "type"]
+        assert (game.naming is not None) == blank
+        assert table.placer.left == len(tiles) - nth
+        if both or blank or beside == "on it":
+            assert why == NOT_SEEN.format(name, "blank" if blank else letter), (nth, why)
+        else:  # the look shows the letter on a square beside the play
+            assert (
+                why
+                == f"The tile on {square_name(*fault.lies)} is not part of this play. Take it back"
+            )
+
+
+@pytest.mark.parametrize("looks", [1, 4, 12])
+@pytest.mark.parametrize("way", ["drag", "click", "letter list"])
+def test_a_square_that_is_hidden_for_a_while_does_not_stop_the_hand(way, looks):
+    tiles = PLAYS[2]
+    for nth in range(len(tiles)):
+        table = Table(**WAYS[way])
+        fault = fault_at_drop(table, nth)
+        hidden(table, fault.unseen(), looks)
+        assert table.run(*tiles) == "" and table.game.tentative == wanted(tiles), (nth, looks)
+
+
+@pytest.mark.parametrize("beside", [name for name in BESIDE if name != "on it"])
+@pytest.mark.parametrize("looks", [0, 4, 12])
+@pytest.mark.parametrize("way", ["drag", "click"])
+def test_a_tile_that_the_game_lays_beside_its_square_ends_the_work_with_a_reason(
+    way, looks, beside
+):
+    """Also if something hides its square for a while."""
+    for tiles in PLAYS:
+        for nth in range(len(tiles)):
+            table = Table(**WAYS[way])
+            fault = fault_at_drop(table, nth, BESIDE[beside])
+            hidden(table, fault.unseen(), looks)
+            why = table.run(*tiles)
+            assert why and len(table.game.tentative) == nth + 1, (nth, why)
+            assert "Take it back" in why or "shows" in why or "did not land" in why
+
+
+@pytest.mark.parametrize("taken_back", [False, True])
+@pytest.mark.parametrize("way", ["drag", "click"])
+@pytest.mark.parametrize("tiles", PLAYS[1:], ids=["three", "with a blank"])
+def test_a_tile_that_a_look_showed_on_its_square_stays_laid_while_the_rack_agrees(
+    tiles, way, taken_back
+):
+    """Something hides the square of the first tile for good after the second one lies."""
+    table = Table(**WAYS[way])
+    game, first = table.game, []
+
+    def lost():
+        if not first and len(game.tentative) < 2:
+            return None
+        first[:] = first or [next(iter(game.tentative))]
+        if taken_back and first[0] in game.tentative:
+            letter, blank = game.tentative.pop(first[0])
+            game.rack[game.rack.index(None)] = BLANK if blank else letter
+        return first
+
+    hidden(table, lost)
+    why = table.run(*tiles)
+    if taken_back:
+        assert why == f"Square {square_name(*first[0])} is hard to read", why
+        assert len(game.tentative) == 1
+    else:
+        assert why == "" and game.tentative == wanted(tiles)
 
 
 # what the profile says

@@ -125,9 +125,12 @@ tile on its square, and for at most 0.8 seconds.
 
 **After each tile** TileLens looks at the game again and plans the rest from what it sees. So a
 rack that closes its gaps, two equal letters or a tile of the play that you laid yourself need no
-special care. The game's outlines, puffs, speech bubble and growing play button can hide a square
-of the play: that square counts as not laid yet, and the work goes on. A tile that the game puts
-back in the rack gets one more try.
+special care. A tile counts as laid only when a look shows it out of the rack and on its square. A
+shorter rack alone is no proof. The game's outlines, puffs, speech bubble and growing play button
+can hide the square: TileLens waits up to 2 seconds for it. If the square is still hidden then,
+TileLens stops, and the panel asks you to check that square in the game. It does not say that the
+word is on the board. A tile that a look showed on its square stays laid if something hides it
+later, as long as the rack agrees. A tile that the game puts back in the rack gets one more try.
 
 **If something is not as expected,** TileLens stops, puts the pointer back where it was, and the
 panel says why. A reason that lasts less than half a second is an effect of the game and stops

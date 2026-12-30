@@ -60,8 +60,9 @@ Then, in the real game, on your turn:
    away: the play that was on show comes back.
 2. **A play without a blank.** Click its card and take your hand off the mouse. Each tile must
    land on its ghost tile, the pointer must go back, and the game must not submit the play.
-   Outlines, flying pieces and the larger PLAY button must not stop it. Measure a play of five
-   tiles: about six seconds is normal.
+   Outlines and flying pieces must not stop it. If the larger PLAY button or the speech bubble
+   hides a square that just got a tile, the panel must ask you to check that square. Measure a
+   play of five tiles: about six seconds is normal.
    - If no tile leaves the rack, set `tiles = "click"` under `[placing]` in the profile and try
      again.
    - If the panel says that a tile did not land although it did, note the text.

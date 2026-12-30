@@ -86,8 +86,10 @@
   [list for the first real game](manual-verification.md#the-first-game-with-placing) says what to
   check. A click on a play moves the tiles on macOS only, and you submit the turn. Discord forbids
   automation of a normal account and can ban it for this.
-- **A blank under the game's speech bubble** gets no letter from TileLens, because it cannot see
-  that the blank landed. The panel asks you to choose the letter.
+- **A tile under the game's speech bubble or its play button** is not proof that it landed. If
+  TileLens cannot see the square for 2 seconds after the drop, it stops and the panel asks you to
+  check that square. A blank there gets no letter from TileLens. You then move the tiles that are
+  left yourself, because a new click needs each square of the play in view.
 - **The end of a game.** When the bag is empty, the rack does not refill after your move. With
   automatic calibration, or in a game that does not highlight the last move, TileLens cannot
   know that the move is complete. It keeps the old suggestion with "Waiting for board" until
