@@ -37,7 +37,8 @@ class View:
 
     squares: dict[Square, Point]  # the centre of each square in view
     pitch: float
-    # a capital letter, a small one for a blank, BLANK for no letter, UNCLEAR if it is hard to read
+    # a capital letter, a small one for a blank, BLANK for no letter, UNCLEAR if it is hard to read.
+    # A look that cannot tell a blank with a letter from another tile shows a capital letter
     tiles: dict[Square, str] = field(default_factory=dict)
     rack: tuple[RackTile, ...] = ()
     # the best letter for an unclear tile: a tile of an open turn has a colour of its own
@@ -125,6 +126,8 @@ def plan(play: Move, board: Board, rack: Counter, view: View, unread: int = 0) -
         elif shown in (UNCLEAR, BLANK):
             unclear.append(tile)
         elif shown.upper() == tile.letter:
+            if shown != tile.letter and not tile.blank:
+                raise CannotPlace(blank_on(square, tile.letter))
             lying[_kind(tile)] += 1
         else:
             raise CannotPlace(f"Square {name} shows {shown.upper()}, not {tile.letter}")
@@ -158,6 +161,11 @@ def plan(play: Move, board: Board, rack: Counter, view: View, unread: int = 0) -
 
 def astray(square: Square) -> str:
     return f"The tile on {square_name(*square)} is not part of this play. Take it back"
+
+
+def blank_on(square: Square, letter: str) -> str:
+    name = square_name(*square)
+    return f"The blank on {name} lies where the {letter} of your rack belongs. Take it back"
 
 
 def _kind(tile: Tile) -> str:

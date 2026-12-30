@@ -158,6 +158,12 @@ the game yet. So click the tile back before you click the card again.
 **A click on a held play** places it or goes on. It lets go of the play if every tile lies on the
 board, if you must choose the letter of a blank, or if placing is off or not possible.
 
+**A blank** scores nothing, so it is not the same as another tile of its letter. If a look shows
+a blank on a square where the play has another tile, TileLens moves nothing, and the panel asks
+you to take the blank back. A look that cannot tell a blank with a letter from another tile does
+not notice this: the reader for automatic calibrations cannot tell it for the tiles of an open
+turn.
+
 **A blank** needs its letter. TileLens gives it only after a look shows the blank on its square. By
 default it presses the key of the letter. A profile can name
 the game's list of letters instead, or leave the choice to you: see

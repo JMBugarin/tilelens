@@ -11,7 +11,15 @@ from fakehand import FakeHand
 
 from tilelens.placing.hand import Hand, get_hand
 from tilelens.placing.placer import NOT_SEEN, SELECTED, STILL_SELECTED, Placer
-from tilelens.placing.plan import MORE_LIE, CannotPlace, RackTile, View, plan, view_of
+from tilelens.placing.plan import (
+    MORE_LIE,
+    CannotPlace,
+    RackTile,
+    View,
+    blank_on,
+    plan,
+    view_of,
+)
 from tilelens.platforms.base import Region
 from tilelens.rules.board import Board, Tile
 from tilelens.rules.profile import BLANK, Placing, ProfileError
@@ -140,6 +148,29 @@ def test_a_letter_on_a_square_is_not_laid_if_no_tile_left_the_rack_for_it(
         assert "not in the rack, or it is hard to read" in str(exc)
     else:
         assert len(left) == 3 - len(tiles)
+
+
+@pytest.mark.parametrize("letter", "ESA")
+@pytest.mark.parametrize("left", ["", "X", "XQ"])
+@pytest.mark.parametrize("squares", [((4, 3), (5, 3)), ((6, 3), (4, 3)), ((3, 5), (3, 6))])
+def test_a_blank_on_the_square_of_another_tile_of_the_play_is_refused(squares, left, letter):
+    """A look that tells a blank with a letter from another tile shows them the wrong way round,
+    or the blank alone on the square of the other tile. `left` stays in the rack."""
+    tile, blank = squares
+    word = play((*tile, letter), (*blank, letter, True))
+    rack, small = Counter(left + letter + BLANK), letter.lower()
+    why = blank_on(tile, letter)
+    with pytest.raises(CannotPlace, match=why):
+        plan(word, CAT, rack, view(rack_of(left), {tile: small, blank: letter}))
+    with pytest.raises(CannotPlace, match=why):
+        plan(word, CAT, rack, view(rack_of(left + letter), {tile: small}))
+    with pytest.raises(CannotPlace, match=why):
+        plan(play((*tile, letter)), CAT, rack, view(rack_of(left + letter), {tile: small}))
+    # the right way round, and a look that cannot tell them apart
+    assert plan(word, CAT, rack, view(rack_of(left), {tile: letter, blank: small})) == []
+    assert plan(word, CAT, rack, view(rack_of(left), {tile: letter, blank: letter})) == []
+    one = plan(word, CAT, rack, view(rack_of(left + letter), {blank: small}))
+    assert [(step.square, step.blank) for step in one] == [(tile, False)]
 
 
 def test_a_rack_tile_that_was_unclear_before_may_have_a_letter_now():
@@ -1429,6 +1460,43 @@ def test_a_letter_that_shows_on_its_square_while_its_tile_is_in_the_rack_is_not_
         else:  # the tile of that letter was in the hand, or the look was in order again
             assert table.game.tentative == wanted(tiles), (at_step, "not every tile lies")
     assert stops > 2 or looks is not None
+
+
+@pytest.mark.parametrize("look", ["tells a blank", "cannot tell a blank"])
+@pytest.mark.parametrize("lie", ["the wrong way round", "the right way round", "the blank alone"])
+@pytest.mark.parametrize("way", ["drag", "click"])
+@pytest.mark.parametrize("letter, rack", [("E", "E?EC"), ("S", "SQS?TAT"), ("A", "?AAX")])
+def test_the_hand_does_not_go_on_beside_a_blank_that_lies_as_another_tile(
+    letter, rack, way, lie, look
+):
+    """The player laid a blank and a tile of one letter before the click. One more tile of the
+    play is left for the hand."""
+    tile, blank, other = (6, 5), (6, 8), (6, 4, rack[-1])
+    tiles = [(*tile, letter), (*blank, letter, True), other]
+    table = Table(rack=[*rack, *[None] * (7 - len(rack))], **WAYS[way])
+    game = table.game
+    laid = {
+        "the wrong way round": {tile: (letter, True), blank: (letter, False)},
+        "the right way round": {tile: (letter, False), blank: (letter, True)},
+        "the blank alone": {tile: (letter, True)},
+    }[lie]
+    for is_blank in (b for _, b in laid.values()):
+        game.rack[game.rack.index(BLANK if is_blank else letter)] = None
+    game.tentative = dict(laid)
+
+    def capitals():
+        shown = truth(game)
+        return replace(shown, tiles={sq: ch.upper() for sq, ch in shown.tiles.items()})
+
+    tells = look == "tells a blank"
+    table.see = (lambda: truth(game)) if tells else capitals
+    why = table.run(*tiles)
+    if lie == "the right way round" or (lie == "the wrong way round" and not tells):
+        assert why == "" and game.tentative == laid | {other[:2]: (other[2], False)}
+    elif tells:
+        assert why == blank_on(tile, letter) and not table.hand.log and game.tentative == laid
+    else:  # the look shows the tile on its square, and the rack has that tile too
+        assert why == "The rack has changed" and not table.hand.log
 
 
 # the list of letters for a blank
