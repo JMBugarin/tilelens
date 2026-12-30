@@ -512,8 +512,9 @@ class LiveSession(QObject):
             self.timer.start(max(1, round(pause * 1000)))
 
     def _look(self) -> None:
-        if self.placing and self.controller.hold is not None:
-            self.controller.hold.other_frames = 0  # the hand checks the position itself
+        hold = self.controller.hold
+        if self.placing and hold is not None:
+            hold.other_frames = hold.clear_frames = 0  # the hand checks the position itself
         try:
             self.controller.tick()
         except Exception:
