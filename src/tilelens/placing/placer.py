@@ -11,7 +11,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 
 from tilelens.placing.hand import Hand
-from tilelens.placing.plan import UNCLEAR, CannotPlace, Point, Square, Step, View, plan
+from tilelens.placing.plan import MORE_LIE, UNCLEAR, CannotPlace, Point, Square, Step, View, plan
 from tilelens.rules.board import Board
 from tilelens.rules.profile import BLANK, Placing
 from tilelens.solver.movegen import Move
@@ -485,14 +485,19 @@ class Placer:
 
     def _with_tile_down(self, view: View, step: Step) -> View:
         """This look, as if the tile in the hand lay on its square. That tile hides or blurs
-        the squares under it and beside it: they count as what the look at the pickup showed."""
+        the squares under it and beside it: they count as what the look at the pickup showed.
+        A letter on its square is that tile only in a drag, and not for a blank: a clicked tile
+        is still in the rack, and a blank has no letter yet."""
         (row, col), then, tiles = step.square, self._seen.tiles, dict(view.tiles)
         for square in itertools.product(range(row - 1, row + 2), range(col - 1, col + 2)):
             if tiles.get(square, UNCLEAR) in (UNCLEAR, BLANK):
                 tiles.pop(square, None)
                 if square in then:
                     tiles[square] = then[square]
-        if tiles.get(step.square, step.letter).upper() == step.letter:
+        shown = tiles.get(step.square)
+        if shown is None or shown.upper() == step.letter:
+            if shown is not None and (step.blank or self.way.tiles == "click"):
+                raise CannotPlace(MORE_LIE)
             tiles[step.square] = step.letter.lower() if step.blank else step.letter
         return replace(view, tiles=tiles)
 

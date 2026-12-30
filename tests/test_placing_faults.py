@@ -94,6 +94,8 @@ def misfit(table, square, kind):
     game, name = table.game, square_name(*square)
     if square not in table.want:
         return f"{name} is no square of the play"
+    if square == table.seen.twin:
+        return ""
     if square in game.tentative or game.board.occupied(*square):
         return f"a tile lies on {name}"
     if kind_of(table.want[square]) != kind:
@@ -162,6 +164,7 @@ def watched(way, name, each_look=0.1, closes=False, told=False):
         held=0,  # so many releases in sequence were refused
         nudged=False,  # the player moved the mouse a little: the pointer is beside its last place
         also=set(),  # squares with a tile that the game put there, and not the hand
+        twin=None,  # the square where such a tile lies under the tile in the hand
         came=Counter(),
         went=Counter(),
         laid=[],  # the squares in the order in which they got their tiles
@@ -264,6 +267,8 @@ def judge(table, fault=None):
     lies = game.tentative == want
     if not why and not lies:
         wrong.append("no reason, though not each tile lies on its square with its letter")
+    if not why and seen.also:
+        wrong.append("no reason, though a tile that the hand did not lay is on the board")
     if why or not lies:
         if not seen.changed:
             wrong.append(f"the fault changed nothing, but the play ended with: {why!r}")
@@ -514,17 +519,24 @@ def target(table):
 
 def a_tile_appears(right, down, letter="Q", far=None):
     """A tile that is not of the play: on the target square, so many squares beside it, or on
-    a square far from the play."""
+    a square far from the play. Without a letter it gets the one that belongs on the target
+    square. In a drag, the tile in the hand lies over the target square: no look can show a tile
+    with the same letter under it, and the game puts the tile of the hand back in the rack."""
 
-    def fault(table):
+    def fault(table, letter=letter):
         game, to = table.game, target(table)
         if to is not None:
-            square = far or (to[0] + down, to[1] + right)
-            if square not in game.tentative:
+            square, letter = far or (to[0] + down, to[1] + right), letter or table.want[to][0]
+            free = game.board.in_bounds(*square) and not game.board.occupied(*square)
+            if free and square not in game.tentative:
                 game.tentative[square] = (letter, False)
                 table.seen.also.add(square)
                 table.seen.came[letter] += 1
-                changes(table, f"a {letter} appeared on {square_name(*square)}")
+                held = game.taken is not None and not game.picked and game.rack[game.taken]
+                if square == to and letter in (held, game.drag and game.drag[2]):
+                    table.seen.changed, table.seen.twin = True, square
+                else:
+                    changes(table, f"a {letter} appeared on {square_name(*square)}")
         shown_now(table)
 
     return Fault(fault)
@@ -619,6 +631,8 @@ MORE = {
     "a rack tile of the play goes": a_rack_tile_goes(of_the_play=True),
     "the board is out of view for 8 looks": out_of_view(8),
     "a tile appears far from the play": a_tile_appears(0, 0, "Z", far=(1, 12)),
+    "a tile with the letter of the next tile appears on its square": a_tile_appears(0, 0, None),
+    "a tile with the letter of the next tile appears beside it": a_tile_appears(1, 0, None),
     "the game puts each tile back in the rack": the_game_lays_it_elsewhere(times=None),
     "the game takes no letter": Fault(the_game_takes_no_letter, "Choose"),
     **{

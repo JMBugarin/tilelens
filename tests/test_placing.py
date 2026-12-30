@@ -1212,6 +1212,50 @@ def test_a_tile_that_appears_during_a_drag_stops_the_drop(tile, letter, right, d
         )
 
 
+@pytest.mark.parametrize("nth", [0, 1], ids=["the first tile", "the second tile"])
+@pytest.mark.parametrize(
+    "tiles",
+    [[(6, 6, "S"), (2, 11, "E")], [(11, 1, "A"), (5, 9, "D", True)], [(8, 3, "E"), (8, 4, "E")]],
+    ids=["two tiles", "a tile and a blank", "two equal tiles"],
+)
+@pytest.mark.parametrize("way", ["drag", "click", "letter list"])
+def test_a_tile_with_the_letter_of_a_tile_of_the_play_on_its_square_is_not_that_tile(
+    way, tiles, nth
+):
+    """A tile that is not of the play appears on a free square of the play, with the letter that
+    belongs there, before each step. A look can take it for the tile in the hand only in a drag
+    of a tile with that letter: a clicked tile stays in the rack, and a blank has no letter
+    before the game asks for it."""
+    row, col, letter, *_ = tiles[nth]
+
+    def make():
+        return Table(**WAYS[way])
+
+    def appear(table):
+        game = table.game
+        held = game.rack[game.taken] if game.taken is not None and not game.picked else None
+        twin.append(letter in (held, game.drag and game.drag[2]))
+        if (row, col) not in game.tentative:
+            game.tentative[row, col] = (letter, False)
+            shown_now(table)
+
+    for at_step in range(1, steps_of(make, tiles)[-1][0] + 1):
+        twin = []
+        table, why, then = run_with(make, tiles, at_step, appear)
+        game, case = table.game, (at_step, why, then.after)
+        if (row, col) in then.laid:
+            assert why == "" and game.tentative == wanted(tiles), case
+            continue
+        assert why and then.after == ["release"] * then.down, case
+        assert game.tentative == {**then.laid, (row, col): (letter, False)}, case
+        laid = Counter(BLANK if blank else ch for ch, blank in then.laid.values())
+        assert game.drag is None and Counter(filter(None, game.rack)) + laid == Counter("CATSEE?")
+        if then.after and not twin[0]:
+            (_, pressed), (_, let_go) = table.hand.log[-2:]
+            # the button comes up over the rack, or a click on a square ends where it began
+            assert let_go[1] > game.geometry.rack[1] or (let_go == pressed and "click" in way), case
+
+
 def rack_on_top(table):
     """A tile that is let go on the rack goes to the rack, also where the board lies under it."""
     game, put = table.game, table.game._put_down
