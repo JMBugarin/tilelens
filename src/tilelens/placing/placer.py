@@ -379,9 +379,8 @@ class Placer:
             yield LOOK
             if self._looks > after and self._alike(self._view, self._before):
                 return self._view
-        raise CannotPlace(
-            "The board is not in view" if self._view is None else "The board does not keep still"
-        )
+        unseen = None in (self._view, self._before)
+        raise CannotPlace("The board is not in view" if unseen else "The board does not keep still")
 
     def _alike(self, a: View | None, b: View | None) -> bool:
         """The rack, the squares of the play and the place of the board are the same."""

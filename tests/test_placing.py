@@ -1138,6 +1138,54 @@ def test_no_event_goes_to_the_game_while_the_board_is_out_of_view(way, looks):
             assert why == "" and table.game.tentative == wanted(tiles), (at_step, why)
 
 
+@pytest.mark.parametrize("looks", [13, 15, 16, 17, 18, 19, 20, 22])
+@pytest.mark.parametrize("way", ["drag", "click", "letter list"])
+def test_a_board_that_was_out_of_view_is_not_one_that_does_not_keep_still(way, looks):
+    """The board is out of view for up to two seconds and comes back, from each second step of
+    a play on. The hand can wait for it or stop. If it stops, the reason is the true one."""
+    tiles = [SEATS[1], (6, 9, "D", True)]
+
+    def make():
+        return Table(**WAYS[way])
+
+    def out_of_view(table):
+        left, see = [looks], table.see
+
+        def unseen():
+            if left[0] == 0:
+                return see()
+            left[0] -= 1
+            return None
+
+        table.see = unseen
+        shown_now(table)
+
+    whys = Counter()
+    for at_step in range(1, steps_of(make, tiles)[-1][0], 2):
+        table, why, then = run_with(make, tiles, at_step, out_of_view)
+        nothing_lies_wrong(table.game, tiles)
+        whys[why.split(". The ")[0]] += 1
+        if why:
+            assert then.after == ["release"] * then.down, (at_step, why)
+            assert table.game.tentative == then.laid, (at_step, why)
+        else:
+            assert table.game.tentative == wanted(tiles), at_step
+    assert whys.keys() <= {"", "The board is not in view"}, whys
+    assert whys["The board is not in view"]
+
+
+def test_a_rack_that_each_look_shows_in_another_order_does_not_keep_still():
+    table, turned = Table(), [False]
+
+    def see():
+        turned[0] = not turned[0]
+        view = truth(table.game)
+        return replace(view, rack=view.rack[::-1]) if turned[0] else view
+
+    table.see = see
+    assert table.run(*SEATS) == "The board does not keep still" and not table.hand.log
+
+
 @pytest.mark.parametrize("right,down", [(-1, 0), (1, 0), (0, -1), (0, 1), (0, 0), (1, -2)])
 @pytest.mark.parametrize(
     "tile,letter", [((6, 6, "S"), "T"), ((2, 11, "E"), "Q"), ((11, 1, "A"), "E")]
