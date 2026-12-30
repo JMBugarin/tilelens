@@ -1406,7 +1406,9 @@ class LiveController:
             return
         if not rack:
             empty = SearchResult([], True, 0, 0.0)
-            self._set(Status.READY, "Rack is empty", result=empty, published_at=now, **base)
+            hidden = self.last_reading is not None and self.last_reading.rack_covered
+            why = "Rack is covered" if hidden else "Rack is empty"
+            self._set(Status.READY, why, result=empty, published_at=now, **base)
             return
         self._search(pid, board, rack)
         if self._showing() and self._refines(board, rack):

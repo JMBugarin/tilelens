@@ -166,7 +166,7 @@ Every start and release is written, with its reason, to `events.log` in the data
      long as they lie there.
    - The rack can still show the tile that you hold. If what lies over an empty square has the color
      and the size of a rack tile, and nothing else changed, the loop also waits for up to 15
-     seconds.
+     seconds. After that, it looks for plays that leave that square out.
    - When the bag is empty, the rack stays short after a submit. The position then moves on if
      the new tiles, and no others, have the highlight of the last move.
    - Anything uncertain is worked around as described above; only what cannot be goes to

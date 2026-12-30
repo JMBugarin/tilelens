@@ -189,14 +189,30 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   most every 5 seconds, and when TileLens quits or loads another profile or word list. The end
   of a game, which takes the named squares away, goes there in the same way.
 - **The game's own icons.** A shape counts as a rack tile only if it fills its box like a tile
-  and has the size of the rack tiles that were seen before. A row of played tiles is not the
-  rack if another row is there. On the board, a color that runs across the edge of a square
-  belongs to something that lies over the board. A letter on it is no tile. A tile that it
-  hides in part is not read, and suggestions avoid that square until it is clear. The border of
-  the board or a tile beside it can have that color too. So this rule does not apply to a clear
-  letter with its value, or to a tile that shows its whole outline.
+  and has the size of the rack tiles that were seen before. On the board, a color that runs
+  across the edge of a square belongs to something that lies over the board. A letter on it is
+  no tile. A tile that it hides in part is not read, and suggestions avoid that square until it
+  is clear. The border of the board or a tile beside it can have that color too. So this rule
+  does not apply to a clear letter with its value, or to a tile that shows its whole outline.
   A letter on a shape that is smaller than 0.8 of a square, with the empty square around it, is on
   a tile in your hand. It is not read either.
+- **The places of the rack.** A rack that floats over a zoomed board can look like a word on it,
+  and a word can look like a rack. So TileLens remembers where the rack tiles lay, measured from
+  the picture and from the board. While the board stays, it looks for tiles at all places that this
+  rack can have, also behind a gap. A row that fills squares is the rack if a tile lies at one of
+  these places, or if its step is not the step of the squares. A row as long and as large as a
+  whole rack counts if its step is nearer to the step of the rack. Three tiles beside the squares
+  that lie elsewhere show that the rack has a new place. One or two count only if they have the
+  size of a rack tile. If the window has another size, the places scale with it, and only tiles of
+  exactly the new size count there. A first rack that can also be a word gives no place to remember.
+- **Played tiles beside the rack.** The rack, or the edge of the picture, can hide one side of a
+  played tile. Such a shape counts as a tile on the board if it would fill a square when it was
+  whole. The outline of a new word makes its tiles look smaller, so a row of smaller shapes in the
+  middle of squares is a word too. A shape that the search zone cuts does not count. A rack has no
+  more places than it can hold tiles, so a played tile one step before the first place is not in it.
+  A tile on a square that is smaller than the rack tiles on both sides is not in it either.
+  A red premium square has nearly the color of a rack tile. A shape that fills such a square is a
+  rack tile only if its own color is nearer to the rack tiles than to the square.
 - **Which letters are offered.** `src/tilelens/vision/answers.py` puts every letter in order by
   its likeness to the stock-font shapes. A letter that this game has shown before would match
   its own shape almost exactly, so a lower match counts against it. A letter that makes no word

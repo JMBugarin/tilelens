@@ -16,12 +16,16 @@
     place on the screen.
   - TileLens keeps the last 40 of these answers. **Rescan** and a new calibration by hand delete
     them. A new automatic calibration keeps them.
-  - A tile that an icon hides in part is not read until the icon is gone, unless it was read
-    before. For a tile in the rack, the panel says so while two of its corners are in view.
+  - A board tile that an icon hides in part is not read until the icon is gone, unless it was read
+    before. TileLens leaves a visibly cut rack tile out of plays even if it read the tile before.
+    The panel says so while two of its corners are in view.
+    This works only if TileLens knows the places of the rack: from tiles in full view, or from an
+    earlier look. If something covers a part of every tile at the first look, the panel says that
+    the rack is empty.
   - On squares smaller than about 25 screen pixels, TileLens can leave out a tile that nothing
     covers, without a question. Suggestions avoid that square. Zoom in on the board then.
-  - If the rack is hidden and a row of played tiles is in the lower part of the screen, that row
-    can be taken for the rack.
+  - If the rack was hidden since the start, a row of played tiles in the lower part of the screen
+    can be taken for it.
 - **Letter keys.** The right letter can be missing from the keys, mostly on small squares.
   **All letters** always has it.
 - **Blank tiles.** A blank scores zero, so a blank that is read as a normal tile makes a
@@ -46,8 +50,9 @@
   differ from the letter's value at 100%, 125% and 150%. At some sizes between them it misses one.
   In a few fonts with thin or unusual digits, a number can still be read as another one.
 - **Similar letters.** C, D, G, O and Q look nearly the same in a small picture. TileLens asks
-  about them more often than about other letters, until it has seen each of them. If a panel hides
-  a part of a tile, the rest can look like another letter, for example an N like an I.
+  about them more often than about other letters, until it has seen each of them. Until then it
+  can, in rare cases, take one for another without a question, for example a G for an O. If a panel
+  hides a part of a tile, the rest can look like another letter, for example an N like an I.
 - **Automatic calibration needs clear colors.** It finds the board by the colors of its squares
   and by the light lines between them. It refuses `paper`, which has nearly white squares, and
   `candy`, where white tiles look like those lines. In `harbor` a played tile looks like a rack

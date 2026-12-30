@@ -1,0 +1,193 @@
+"""Rack tiles that something hides in part, and played tiles that lie near the rack."""
+
+import copy
+import random
+
+import gameui
+import numpy as np
+import pytest
+from test_game_interface import covered, new_reader, rack_of, scanned, watch
+
+from tilelens.synth.scenes import random_scene
+from tilelens.synth.views import ViewSpec, random_view, render_view
+from tilelens.vision.recognizer import UNSEEN
+
+
+def places():
+    clean = gameui.screen(bag_at=None)
+    return clean, [t.rect for t in new_reader().read(clean).rack]
+
+
+def over_two(clean, first, second, right=0.3):
+    """One cover hides a part of a tile and the first tenth of the next, which is also cut."""
+    x, y, w, h = first
+    img = clean.copy()
+    img[y - 20 : y + h + 20, round(x + w * (1 - right)) : round(second[0] + w * 0.1)] = 60
+    return img
+
+
+@pytest.mark.parametrize("slot", [1, 3, 5])
+@pytest.mark.parametrize("right", [0.2, 0.4])
+def test_one_cover_over_two_tiles(slot, right):
+    clean, at = places()
+    reader = new_reader()
+    reader.read(clean)
+    reading = reader.read(over_two(clean, at[slot], at[slot + 1], right))
+    assert len(reading.rack) == 5 and reading.rack_covered == 2, rack_of(reading)
+    assert type(reading.rack_covered) is int  # a numpy number breaks the comparison of two looks
+
+
+def test_the_panel_counts_a_tile_beside_one_that_is_cut():
+    clean, at = places()
+    _, loop = watch(new_reader(), [over_two(clean, at[1], at[2])] * 12)
+    assert loop.snapshot.notice == "2 rack tiles are partly covered; plays leave them out."
+
+
+@pytest.mark.parametrize("side", ["right", "bottom"])
+@pytest.mark.parametrize("keep", [(0, 6), (2, 3), (3,)])
+def test_the_last_tiles_are_counted_from_the_places_of_the_whole_rack(keep, side):
+    clean, at = places()
+    now = gameui.screen(bag_at=None, taken=[i for i in range(7) if i not in keep])
+    reader = new_reader()
+    for img in (clean, clean, now, now):
+        assert reader.read(img).rack_covered == 0
+    reading = reader.read(covered(now, at[keep[0]], side, 0.3))
+    assert len(reading.rack) + reading.rack_covered == len(keep), rack_of(reading)
+
+
+def test_a_rack_that_is_covered_along_its_edge_is_not_empty():
+    clean, at = places()
+    img = clean.copy()
+    img[at[0][1] + 69 :, at[0][0] - 60 :] = 60
+    reader = new_reader()
+    reader.read(clean)
+    _, loop = watch(reader, [img] * 12)
+    assert loop.last_reading.rack == [] and loop.last_reading.rack_covered == 7
+    assert loop.snapshot.detail == "Rack is covered"
+
+
+def drawn(theme, seed, keep, size, **view):
+    scene = random_scene(seed, theme=theme, cell=48, tentative=False, min_turn=8)
+    scene.rack = [x if i in keep else None for i, x in enumerate("AEIRTSN")]
+    img, labels = render_view(scene, ViewSpec(size, **view))
+    return img, [tuple(map(round, r)) for r in labels["view"]["rack_slots"]]
+
+
+def test_two_tiles_of_a_small_rack_do_not_tell_its_places_exactly():
+    img, slots = drawn("apricot", 5, (1, 2, 5), (480, 340))
+    x, y, w, h = slots[5]
+    reader = scanned("apricot")
+    assert len(reader.read(img).rack) == 3
+    img[y + round(0.6 * h) : y + h + 9, x - 3 : x + w + 3] = 60
+    reading = reader.read(img)
+    assert len(reading.rack) + reading.rack_covered == 3, rack_of(reading)
+
+
+@pytest.mark.parametrize(
+    "theme,seed,size,view",
+    [
+        ("harbor", 7068, (960, 640), {}),
+        ("ember", 7035, (1100, 800), {"zoom": 1.8, "center": (0.5897986712, 0.5674746580)}),
+    ],
+)
+def test_a_played_tile_beside_the_rack_is_no_covered_rack_tile(theme, seed, size, view):
+    img, _ = drawn(theme, seed, (1, 2, 5), size, **view)
+    _, loop = watch(scanned(theme), [img] * 12)
+    assert rack_of(loop.last_reading) == "EIS"
+    assert not loop.last_reading.rack_covered and "covered" not in loop.snapshot.notice
+
+
+@pytest.mark.parametrize("right", [237, 241, -1082])
+def test_a_tile_beyond_the_display_is_no_covered_one(right):
+    clean, _ = places()
+    img = np.full_like(clean, 40)
+    if right > 0:
+        img[:, right:] = clean[:, :-right]
+    else:
+        img[:, :right] = clean[:, -right:]
+    reader = new_reader()
+    reader.read(clean)
+    reading = reader.read(img)
+    assert len(reading.rack) >= 5 and len(reading.rack) + reading.rack_covered <= 7
+
+
+@pytest.mark.parametrize(
+    "theme,seed", [("meadow", 4), ("meadow", 11), ("meadow", 19), ("slate", 4)]
+)
+def test_a_word_on_the_board_is_not_the_empty_rack(theme, seed):
+    """The played tiles have the color of the rack tiles, and the rack is empty for a moment."""
+    scene = random_scene(seed, theme=theme, cell=48, tentative=False, min_turn=8)
+    reader = scanned(theme)
+    for rack in ("AEIRTSN", "", "SATIREN"):
+        scene.rack = list(rack) or [None] * 7
+        img, _ = render_view(scene, ViewSpec((1100, 800), zoom=1.5, center=(0.5, 0.6)))
+        assert rack_of(reader.read(img)) == rack
+
+
+def test_played_tiles_level_with_the_rack_are_left_out():
+    """Four played tiles are nearly as large as the rack tiles, and at the same height."""
+    rng = random.Random(7133)
+    size = rng.choice([(480, 340), (700, 470), (960, 640), (1600, 1000), (1100, 800)])
+    scene = random_scene(7133, theme="slate", cell=48, tentative=rng.random() < 0.6, min_turn=8)
+    scene.rack = list("AEIRTSN")
+    img, _ = render_view(scene, random_view(rng, size))
+    assert rack_of(scanned("slate").read(img)) == "AEIRTSN"
+
+
+@pytest.mark.parametrize("height", [0.11, 0.105])
+def test_a_square_just_above_the_rack_stays_in_view(height):
+    scene = random_scene(41, theme="slate", cell=40, tentative=False)
+    spec = ViewSpec(zoom=1.8, center=(0.7, 0.4), rack_height=height)
+    img, labels = render_view(scene, spec)
+    assert labels["view"]["visible"][7][8]
+    _, loop = watch(scanned("slate"), [img] * 18)
+    cell = loop.last_reading.cells[7][8]
+    assert cell.letter == "A" and not cell.uncertain
+    assert loop.snapshot.board.get(7, 8) == ("A", False)
+
+
+def test_a_letter_cut_from_the_first_look_is_left_out_of_plays():
+    clean, at = places()
+    frame = covered(clean, at[1], "top", 0.17)
+    _, loop = watch(new_reader(), [frame] * 15)
+    assert rack_of(loop.last_reading) == "AJAIKW"
+    assert loop.last_reading.rack_covered == 1
+    assert not loop.snapshot.rack["N"]
+
+
+@pytest.mark.parametrize("intact_first", [False, True])
+@pytest.mark.parametrize("side", ["top", "bottom", "left", "right"])
+@pytest.mark.parametrize("shares", [(5, 10, 15, 17, 20, 25), (84, 82, *range(30, 96, 5))])
+def test_the_rack_leaves_out_and_counts_each_cut_tile(side, intact_first, shares):
+    clean = gameui.screen(bag_at=None)
+    reader = new_reader()
+    first = new_reader().read(clean)
+    if intact_first:
+        reader.remember_rack(reader.read(clean))
+    for slot, tile in enumerate(first.rack):
+        expected = "ANJAIKW"[:slot] + "ANJAIKW"[slot + 1 :]
+        for percent in shares:
+            frame = covered(clean, tile.rect, side, percent / 100)
+            look = copy.copy(reader)
+            rack = look._read_rack(frame, first.view)
+            assert "".join(t.letter or "?" for t in rack) == expected, (slot, percent)
+            assert look.last_rack_covered == 1, (slot, percent)
+            assert len(look.last_rack_glyphs) == len(rack)
+
+
+def test_a_small_difference_in_the_sides_can_be_rounding():
+    clean, at = places()
+    reader = new_reader()
+    for share, expected in [(0.02, "ANJAIKW"), (0.05, "AJAIKW"), (0, "ANJAIKW")]:
+        reading = reader.read(covered(clean, at[1], "top", share))
+        assert rack_of(reading) == expected
+        assert reading.rack_covered == 7 - len(expected)
+
+
+@pytest.mark.parametrize("theme", ["meadow", "ember"])
+def test_the_rack_background_extends_past_the_last_letter(theme):
+    scene = random_scene(23, theme=theme, cell=48, tentative=False, min_turn=8)
+    img, labels = render_view(scene, random_view(random.Random(23), (1500, 1000)))
+    assert not labels["view"]["visible"][8][12]
+    reading = scanned(theme).read(img)
+    assert reading.cells[8][12].state == UNSEEN
