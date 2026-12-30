@@ -167,9 +167,10 @@ The plan is a pure function in `src/tilelens/placing/plan.py`; `placer.py` carri
 rack tiles. The tests use `src/tilelens/synth/lively.py`, a test game that trails, raises and covers
 tiles as a recording of a real game shows.
 
-A tile takes a median 0.9 seconds and at worst 2.2 seconds, the letter of a blank included. A play
-of five tiles takes a median 5.5 seconds from the click, and at worst 6.1. This is from 300 plays in
-that test game (December 29, 2026), on a simulated clock with 40 ms for each look at the game.
+A tile takes a median 0.96 seconds and at worst 1.9 seconds, the letter of a blank included. A
+play of five tiles takes a median 5.9 seconds from the click, and at worst 6.3. This is from 300
+plays in that test game (December 30, 2026), on a simulated clock with 40 ms for each look at the
+game. The look before each press and each drop costs about 0.06 seconds for each tile.
 
 ## Settings window
 
