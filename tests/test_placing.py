@@ -1309,6 +1309,43 @@ def test_a_tile_that_a_look_showed_on_its_square_stays_laid_while_the_rack_agree
         assert why == "" and game.tentative == wanted(tiles)
 
 
+RACK_CHANGES = {
+    "a tile comes": "The rack has changed",
+    "a tile goes": "A tile of your rack lies on another square. Take it back",
+}
+
+
+@pytest.mark.parametrize("change", RACK_CHANGES)
+@pytest.mark.parametrize("way", ["drag", "click"])
+@pytest.mark.parametrize("tiles", [SEATS[:1], SEATS[1:4]], ids=["one", "three"])
+def test_a_rack_that_changes_while_a_tile_is_on_its_way_is_the_reason(tiles, way, change):
+    """Before each step from the first press on a rack tile to the end of the play."""
+
+    def make():
+        return Table(rack=[*"CATSEZ", None], **WAYS[way])
+
+    def other(table):
+        rack = table.game.rack
+        if change == "a tile goes":
+            rack[rack.index("Z")] = None
+        else:
+            rack[-1] = "Q"
+        shown_now(table)
+
+    first = steps_of(make, tiles)[0][0]
+    for at_step in itertools.count(first + 1):
+        table, why, then = run_with(make, tiles, at_step, other)
+        if not hasattr(then, "laid"):
+            assert why == "" and at_step > first + 20, "the play ended before this step"
+            break
+        nothing_lies_wrong(table.game, tiles)
+        assert "press" not in then.after, (at_step, then.after)
+        if why:
+            assert why.split(". The ")[0] == RACK_CHANGES[change], (at_step, why)
+        else:  # only the last look of the play was left
+            assert table.game.tentative == wanted(tiles), at_step
+
+
 # what the profile says
 
 
