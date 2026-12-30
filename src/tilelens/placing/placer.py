@@ -103,6 +103,7 @@ class Placer:
         self._lies: set[Square] = set()  # a look showed the tile there after its drop
         self._named: set[Square] = set()  # the blank there took the letter from the hand
         self._view = self._before = self._seen = self._fixed = self._window = self._why = None
+        self._showed: View | None = None  # the newest look that showed the board
         self.picked = None
         self._down = self._holds = self._went = False
         self._work = self._place_all()
@@ -110,6 +111,8 @@ class Placer:
     def look(self, view: View | None) -> None:
         """The newest look at the game, or None if the board is not in view."""
         self._before, self._view = self._view, view
+        if view is not None and view.squares:
+            self._showed = view
         self._looks += 1
 
     def step(self) -> float:
@@ -198,7 +201,7 @@ class Placer:
         board or stay: the other rack tiles tell which it was, or else the window. If only the
         squares can tell, the tile first goes where it hides none of them, and then `tell`."""
         self._unsure = False
-        then, now, (x, y) = self._seen, self._view or self._before, self._from
+        then, now, (x, y) = self._seen, self._showed, self._from
         was, frame = self._frame, self.hand.frame_of(self._window)
         stays = x, y
         if sure := None not in (was, frame) and was[2:] == frame[2:]:
@@ -212,21 +215,6 @@ class Placer:
             old = [*then.squares.values(), self._from]
             *moved, beside = [(a + (x - c) * f, b + (y - d) * f) for x, y in old]
             squares += moved  # the tile in the hand can hide the square under it
-        places = []
-        for new, old in itertools.product(now.rack, then.rack):
-            if new.letter == old.letter:
-                f = new.width / old.width
-                f = f if abs(f - 1) > 0.05 else 1.0
-                places.append((new.at[0] + (x - old.at[0]) * f, new.at[1] + (y - old.at[1]) * f))
-        if places:
-
-            def votes(at: Point) -> tuple[int, float]:
-                same = sum(math.dist(at, other) < 0.3 * now.pitch for other in places)
-                return same, -min(
-                    math.dist(at, to) for to in ((stays,) if sure else (stays, beside))
-                )
-
-            return max(places, key=votes)
 
         def on_board(at: Point) -> bool:
             return any(_near(at, square, now.pitch / 2) for square in squares)
@@ -238,7 +226,29 @@ class Placer:
             row, col = row + (at[1] - y) / now.pitch, col + (at[0] - x) / now.pitch
             return -0.8 < row < self.board.height - 0.2 and -0.8 < col < self.board.width - 0.2
 
-        if on_board(beside) or not now.squares:
+        places = []
+        for new, old in itertools.product(now.rack, then.rack):
+            if new.letter == old.letter:
+                f = new.width / old.width
+                f = f if abs(f - 1) > 0.05 else 1.0
+                places.append((new.at[0] + (x - old.at[0]) * f, new.at[1] + (y - old.at[1]) * f))
+        if now.rack:
+
+            def votes(at: Point) -> tuple[int, float]:
+                same = sum(math.dist(at, other) < 0.3 * now.pitch for other in places)
+                return same, -min(
+                    math.dist(at, to) for to in ((stays,) if sure else (stays, beside))
+                )
+
+            best = max(places, key=votes, default=stays)
+            xs = [tile.at[0] for tile in now.rack]
+            row = any(abs(best[1] - tile.at[1]) < tile.width / 2 for tile in now.rack)
+            if (row and min(xs) <= best[0] <= max(xs)) or not over_board(best):
+                return best
+            # tiles that changed their places can tell a wrong one: a tile in the rack is in view
+            return min((tile.at for tile in now.rack), key=lambda at: math.dist(at, best))
+
+        if on_board(beside):
             return stays
         if sure and on_board(stays):
             if tell and self._stayed is None:  # then the rack hides the squares there

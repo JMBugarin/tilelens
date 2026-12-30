@@ -744,6 +744,11 @@ def test_one_wrong_look_is_not_a_board_that_moved_or_changed():
     assert table.run(*SEATS) == ""
 
 
+def rack_with(tiles):
+    """A dot is an empty place."""
+    return [None if tile == "." else tile for tile in tiles]
+
+
 def drags(table):
     game = table.game
     ox, oy = game.geometry.origin
@@ -993,6 +998,100 @@ def test_the_last_tile_goes_back_to_a_rack_that_stayed(right, down, zoom, ends, 
     table.hand.frame = (0, 0, 2000, 2000)
     assert table.run((2, 4, "S")) == ("Stopped" if now else "The board moved")
     assert let_go == [(x + w / 2, y + h / 2)]
+
+
+@pytest.mark.parametrize("told", [False, True], ids=["", "the frame is known"])
+@pytest.mark.parametrize("looks", [1, 2, 4])
+@pytest.mark.parametrize("right, down", [(0, 2.2), (0, 4), (1, 4), (-1, 3), (0, -3), (2, 0)])
+@pytest.mark.parametrize("rack", ["C..SE..", "S......", "XQ..S.Z"])
+def test_a_tile_goes_back_to_the_rack_as_the_last_look_showed_it(rack, right, down, looks, told):
+    """The game moves in its window while a tile is in the air. So many looks show it at the new
+    place, and then no look shows the board. A square can lie at the old place of the tile."""
+    drop = next(n for n, kind in steps_of(lambda: Table(rack=rack_with(rack)), [(6, 6, "S")])
+                if kind == "release")  # fmt: skip
+    for at_step in range(4, drop, 3):
+
+        def move(table):
+            left, game, see = [looks], table.game, table.see
+
+            def seen():
+                left[0] -= 1
+                return see() if left[0] >= 0 else None
+
+            game.geometry, table.see = moved_game(game, 0, right, down, False), seen
+            by = right * game.geometry.pitch, down * game.geometry.pitch
+            slots = game.geometry.rack_slots
+            slots[:] = [(x + by[0], y + by[1], w, h) for x, y, w, h in slots]
+            shown_now(table)
+
+        def make():
+            table = rack_on_top(Table(rack=rack_with(rack)))
+            table.hand.frame = (0.0, 0.0, 900.0, 700.0) if told else None
+            return table
+
+        table, why, _ = run_with(make, [(6, 6, "S")], at_step, move)
+        assert why in ("The board moved", "The board is not in view"), at_step
+        assert not table.game.tentative and table.game.rack == rack_with(rack), (at_step, why)
+
+
+NEW_ORDERS = {
+    "stays": lambda tiles: tiles,
+    "closes to the left": lambda tiles: sorted(tiles, key=lambda tile: tile is None),
+    "closes to the right": lambda tiles: sorted(tiles, key=lambda tile: tile is not None),
+    "turned round": lambda tiles: tiles[::-1],
+    "one on": lambda tiles: tiles[1:] + tiles[:1],
+    "the ends": lambda tiles: [tiles[-1], *tiles[1:-1], tiles[0]],
+}
+
+
+@pytest.mark.parametrize("order", NEW_ORDERS)
+@pytest.mark.parametrize("zoom, right, down, rack_too", [
+    (0, 1, 0, False), (0, 0, -0.5, False), (0.1, 0, 0, False), (0, 1, 0, True), (0, 0, -2, True),
+    (0, -1, 1, True), (-0.1, 0, 0, True),
+])  # fmt: skip
+@pytest.mark.parametrize("rack", ["E..XS..", "E.....X", "XSE....", "XASTE.C", "..EX...", "X.....E"])
+def test_a_tile_goes_back_to_a_rack_over_the_board_in_another_order(
+    rack, zoom, right, down, rack_too, order
+):
+    """The rack lies over the lower rows of the board. The board moves, and the other rack tiles
+    change their slots in the same moment or a little later."""
+
+    def make(told=False):
+        table = Table(rack=rack_with(rack))
+        geo = table.game.geometry
+        geo.rack_slots[:] = [(x, y - 4 * geo.pitch, w, h) for x, y, w, h in geo.rack_slots]
+        table.hand.frame = (0.0, 0.0, 900.0, 700.0) if told else None
+        return rack_on_top(table)
+
+    (take, _), (drop, _) = steps_of(make, [(3, 7, "E")])
+    for at_step, later in itertools.product(range(take + 1, drop, 5), (0, 3, 12)):
+        n, told = [], at_step % 2
+
+        def turn(table):
+            rack, held = table.game.rack, table.game.taken
+            slots = [slot for slot in range(7) if slot != held]
+            tiles = NEW_ORDERS[order]([rack[slot] for slot in slots])
+            for slot, tile in zip(slots, tiles, strict=True):
+                rack[slot] = tile
+            shown_now(table)
+
+        def move(table, later=later, n=n):
+            game, was = table.game, table.game.geometry
+            geo = game.geometry = moved_game(game, zoom, right, down, rack_too)
+            if rack_too:
+                geo.rack_slots[:] = [(x + right * was.pitch, y + down * was.pitch, w, h)
+                                     for x, y, w, h in geo.rack_slots]  # fmt: skip
+            shown_now(table)
+            each, table.each_step = table.each_step, lambda: (each(), n.append(1), turns(table))
+
+        def turns(table, later=later, n=n):
+            if len(n) == max(later, 1):
+                turn(table)
+
+        table, why, _ = run_with(lambda told=told: make(told), [(3, 7, "E")], at_step, move)
+        assert why == "The board moved", (at_step, later)
+        assert not table.game.tentative, (at_step, later, table.hand.log)
+        assert sorted(filter(None, table.game.rack)) == sorted(rack.replace(".", ""))
 
 
 def test_the_hand_goes_back_to_the_rack_although_the_player_goes_on_moving():
