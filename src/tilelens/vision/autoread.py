@@ -501,7 +501,7 @@ def calibrate_auto(frame: np.ndarray, profile: Profile, rack: str) -> Calibratio
         [premium_key(profile, r, c) for c in range(profile.width)] for r in range(profile.height)
     ]
     blobs = rack_tiles(frame, profile, view)
-    under_rack = _covered_by(grid, profile.height, profile.width, [b.rect for b in blobs])
+    under_rack = _covered_by(frame, grid, profile.height, profile.width, [b.rect for b in blobs])
     by_key: dict[str, list[np.ndarray]] = {}
     tile_backgrounds: list[np.ndarray] = []
     empty_feats: dict[str, list[np.ndarray]] = {}
@@ -650,13 +650,36 @@ def _without_line(raw: np.ndarray) -> bool:
     return any(np.abs(side - middle).max(axis=1).mean() < 0.5 for side in sides)
 
 
-def _covered_by(grid, rows: int, cols: int, rects) -> np.ndarray:
+def _covered_by(img: np.ndarray, grid, rows: int, cols: int, rects) -> np.ndarray:
     """Squares under the rack, which floats on top of the board in zoomed views."""
     if not rects:
         return np.zeros((rows, cols), bool)
     xs = [x for x, _, w, _ in rects] + [x + w for x, _, w, _ in rects]
     ys = [y for _, y, _, h in rects] + [y + h for _, y, _, h in rects]
     x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    # A flat band above the tiles shows the backing. Its rounded ends can fall short
+    # of the rack, so measure its height in the middle of a tile.
+    pad = 0.25 * rects[0][3]
+    x, y = x0 + rects[0][2] // 2, y0 - max(3, round(pad / 3))
+    if y >= 0:
+        color = img[y, x].astype(float)
+        line = img[y : y + 1, x0:x1]
+        if cv2.inRange(line, color - SAME_PIXEL, color + SAME_PIXEL).all():
+            top = max(0, y0 - round(pad))
+            band = img[top : y + 1, x : x + 1]
+            same = cv2.inRange(band, color - SAME_PIXEL, color + SAME_PIXEL)
+            height = int(np.argmin(np.append(same[::-1], 0)))
+            y0 = max(y0 - pad, y + 1 - height - 2)  # allow for rounding the grid
+            inset, middle = round(pad / 2), (min(ys) + max(ys)) // 2
+            if x0 >= inset and max(abs(img[middle, x0 - inset] - color)) <= SAME_PIXEL:
+                x0 -= pad
+            if (
+                x1 + inset < img.shape[1]
+                and max(abs(img[middle, x1 + inset] - color)) <= SAME_PIXEL
+            ):
+                x1 += pad
+            if y1 + inset < img.shape[0] and max(abs(img[y1 + inset, x] - color)) <= SAME_PIXEL:
+                y1 += pad
     xs_, ys_, w, h = grid.axes(rows, cols)
     cx, cy = np.array(xs_), np.array(ys_)
     across = (cx < x1) & (x0 < cx + w)
@@ -1030,7 +1053,7 @@ class ViewReader:
         rack_glyphs, rack_covered = self.last_rack_glyphs, self.last_rack_covered
         board_img, board_grid = work_frame(img, grid)
         rows, cols = self.profile.height, self.profile.width
-        covered = _covered_by(grid, rows, cols, [t.rect for t in rack if t.rect is not None])
+        covered = _covered_by(img, grid, rows, cols, [t.rect for t in rack if t.rect is not None])
         feats = np.zeros((rows, cols, 6), np.float32)
         crops: list = [None] * (rows * cols)
         self._new_colors: list[tuple[int, int, np.ndarray]] = []
@@ -1197,7 +1220,7 @@ class ViewReader:
         if len(reading.rack) >= self.profile.rack_size:
             return []
         open_, grid = [], reading.grid
-        under_rack = _covered_by(grid, grid.rows, grid.cols, [t.rect for t in reading.rack])
+        under_rack = _covered_by(img, grid, grid.rows, grid.cols, [t.rect for t in reading.rack])
         for r, c in np.argwhere(reading.view.visible & ~under_rack).tolist():
             cell = reading.cells[r][c]
             if cell.state == UNSEEN or cell.uncertain:

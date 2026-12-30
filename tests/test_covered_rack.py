@@ -10,6 +10,7 @@ from test_game_interface import covered, new_reader, rack_of, scanned, watch
 
 from tilelens.synth.scenes import random_scene
 from tilelens.synth.views import ViewSpec, random_view, render_view
+from tilelens.vision.recognizer import UNSEEN
 
 
 def places():
@@ -181,3 +182,12 @@ def test_a_small_difference_in_the_sides_can_be_rounding():
         reading = reader.read(covered(clean, at[1], "top", share))
         assert rack_of(reading) == expected
         assert reading.rack_covered == 7 - len(expected)
+
+
+@pytest.mark.parametrize("theme", ["meadow", "ember"])
+def test_the_rack_background_extends_past_the_last_letter(theme):
+    scene = random_scene(23, theme=theme, cell=48, tentative=False, min_turn=8)
+    img, labels = render_view(scene, random_view(random.Random(23), (1500, 1000)))
+    assert not labels["view"]["visible"][8][12]
+    reading = scanned(theme).read(img)
+    assert reading.cells[8][12].state == UNSEEN
