@@ -153,7 +153,9 @@ beside the board, because the whole window can move. So the next click goes on.
 A game with `placing.tiles = "click"` holds a rack tile selected after the first click on it. If
 TileLens stops at that moment, it sends no second click: the panel names the tile and asks you to
 click it once in the game, which puts it back. TileLens cannot see that selection in a picture of
-the game yet. So click the tile back before you click the card again.
+the game: the test games draw a selected tile like each other tile, and how a real game marks it
+was not seen. So a new click on the card starts the work again while the tile is still selected.
+Click the tile back before you click the card again.
 
 **A click on a held play** places it or goes on. It lets go of the play if every tile lies on the
 board, if you must choose the letter of a blank, or if placing is off or not possible.

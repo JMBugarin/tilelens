@@ -1249,6 +1249,21 @@ def test_a_stop_during_the_click_on_the_square_names_no_selected_tile(stop):
         assert table.hand.log[-1][1] == table.hand.log[-2][1], "the button comes up where it is"
 
 
+@pytest.mark.parametrize("slot", [0, 3, 6])
+@pytest.mark.parametrize("kind", ["plain", "lively"])
+def test_a_picture_of_the_test_games_does_not_show_a_selected_rack_tile(kind, slot):
+    """So no reader fills View.picked. If a game draws the selection, a look can carry it."""
+    game = FakeGame(seed=5, opening_turns=0)
+    if kind == "lively":
+        game = LivelyGame(seed=5, opening_turns=0, clock=lambda: 0.0)
+    x, y, w, h = game.geometry.rack_slots[slot]
+    before = game.frame()
+    game.press(x + w / 2, y + h / 2)
+    game.release(x + w / 2, y + h / 2)
+    assert game.picked and game.taken == slot
+    assert (game.frame() == before).all()
+
+
 # what counts as proof
 
 
