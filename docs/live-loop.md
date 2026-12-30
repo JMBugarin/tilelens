@@ -62,7 +62,8 @@ These things show another position:
   not hide a new clear one.
 - A tile left the board or changed, or the board has a new tile that you did not place.
 - The view was placed wrongly, because the pattern of the board repeats.
-- Something that is hard to read does not fit the held position. This must stay for 5 seconds:
+- Something that is hard to read does not fit the held position. This change is not clear. It must
+  stay for 5 seconds, unless two looks in the same row show a clear change:
   - an unclear new tile on the board
   - an unclear rack tile that cannot be the old one
   - one new letter in a rack that was never seen short
@@ -73,7 +74,8 @@ These things do not end it:
 
 - a shuffle, or tiles that you take back
 - a flicker of less than three looks
-- one new letter that lasts less than 5 seconds, in a rack that was never seen short
+- one new letter that lasts less than 5 seconds, in a rack that was never seen short, while no two
+  looks in the same row show a clear change
 - a hand or dragged tile that hides the board
 - a tile that you drag over a played one, or over up to four empty squares (2 x 2)
 - a label on the board that looks like a letter, in any color, while no tile is beside it. At the
