@@ -451,9 +451,11 @@ class Placer:
             if not drags and step.square not in view.squares:
                 raise CannotPlace(f"The game covers {name}")
             view = self._with_tile_down(view, step)
-            # by game, the rack shows the tile that the hand took at its place until it lies, or not
-            with contextlib.suppress(CannotPlace):
-                return self._plan(view)
+            if drags:
+                # by game, the rack shows a tile in the hand at its place until it lies, or not
+                with contextlib.suppress(CannotPlace):
+                    return self._plan(view)
+            # a clicked tile stays in the rack: the tile at its place is no other one
             rest = (t for t in view.rack if not _near(self._from, t.at, t.width / 2))
             self._plan(replace(view, rack=tuple(rest)))
 

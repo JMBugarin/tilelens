@@ -1093,6 +1093,44 @@ def test_a_rack_with_other_tiles_stops_the_hand_before_the_next_press(way, chang
         nothing_lies_wrong(table.game, tiles)
 
 
+@pytest.mark.parametrize(
+    "tiles",
+    [[SEATS[1]], [SEATS[1], SEATS[4]], [SEATS[4], (6, 9, "D", True)]],
+    ids=["one of two E", "both E", "an E and a blank"],
+)
+@pytest.mark.parametrize("way", ["drag", "click", "drag, closes", "click, closes"])
+def test_a_tile_like_the_one_in_the_hand_that_leaves_the_rack_stops_the_drop(way, tiles):
+    """The rack has two E. While the hand holds one of them, or the game holds it selected, the
+    other one goes out of the rack: before each step of the play."""
+
+    def make():
+        return Table(**WAYS[way])
+
+    def the_other_goes(table):
+        game = table.game
+        held = game.drag[2] if game.drag is not None else None
+        held = held or (game.rack[game.taken] if game.taken is not None else None)
+        others = [n for n, tile in enumerate(game.rack) if tile == "E" and n != game.taken]
+        went.append(held == "E" and bool(others))
+        if went[-1]:
+            game.rack[others[0]] = None
+            shown_now(table)
+
+    stops = 0
+    for at_step in range(1, steps_of(make, tiles)[-1][0] + 1):
+        went = []
+        table, why, then = run_with(make, tiles, at_step, the_other_goes)
+        game, case = table.game, (at_step, why, then.after)
+        if not went[0]:
+            assert why == "" and game.tentative == wanted(tiles), case
+            continue
+        assert why.startswith("A tile of your rack lies on another square"), case
+        assert then.after == ["release"] * then.down and game.tentative == then.laid, case
+        assert game.drag is None and game.rack.count("E") == 1, case
+        stops += 1
+    assert stops > 5
+
+
 @pytest.mark.parametrize("looks", [1, 3, None], ids=["one look", "three looks", "for good"])
 @pytest.mark.parametrize("way", ["drag", "click"])
 def test_no_event_goes_to_the_game_while_the_board_is_out_of_view(way, looks):
