@@ -107,7 +107,9 @@ Every start and release is written, with its reason, to `events.log` in the data
 1. **Capture.** The selected region is captured 8 to 12 times a second (10 by default).
    After two quiet seconds it drops to four times a second in Ready and Check tiles, and to
    twice a second while the game is not visible. The first change brings the full rate back.
-   While a search runs it looks every 40 ms, so a finished result does not wait. Naming an
+   While it waits for the first plays it looks every 40 ms, so a finished result does not wait.
+   The longer list of plays wakes it through the result pipe, or is looked for every 40 ms where
+   there is no pipe to watch. A failed look is not repeated before the usual pause. Naming an
    unclear tile, Rescan, Resume and letting go of a held play make it look at once. Frames are
    never written to disk.
 2. **Change check.** A cheap pixel diff runs over the board and rack only. The timer, chat and

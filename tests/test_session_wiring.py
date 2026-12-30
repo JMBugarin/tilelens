@@ -316,6 +316,7 @@ def test_an_error_in_one_look_does_not_stop_the_loop(qapp, calibration, tmp_path
 
 
 def test_a_failed_look_does_not_end_a_held_play(qapp, calibration, tmp_path, monkeypatch):
+    monkeypatch.setattr("tilelens.ui.session.FAILED_FOR", 0)  # the looks here have no pause
     session, _, frame, _ = make(qapp, calibration, tmp_path)
     plays = until(qapp, session).result
     session.timer.stop()

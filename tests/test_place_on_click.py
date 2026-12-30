@@ -415,6 +415,7 @@ def test_the_first_look_that_fails_stops_the_hand(start, monkeypatch, moment, wh
     ],
 )
 def test_failed_looks_of_each_kind_count_in_a_row(start, monkeypatch, row):
+    monkeypatch.setattr("tilelens.ui.session.FAILED_FOR", 0)  # the looks here have no pause
     p = start(rack="STONEAR")
     p.click(p.panel.cards[0])
     p.until(lambda: p.hand.down)

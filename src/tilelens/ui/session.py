@@ -35,6 +35,7 @@ BACKDROP_EVERY = 1.0
 PANEL_SAVE_MS = 600
 MIN_REST = 0.5
 FAILED_LOOKS = 5  # in a row: then a held play is dropped too
+FAILED_FOR = 0.5  # but not before this many seconds: the looks can come faster than usual
 PLACING_LOOK = 0.04  # while tiles move, the next one waits for a look at the last one
 DOUBLE_CLICK_MS = 250  # the panel takes the second click, not the game under it
 
@@ -476,7 +477,7 @@ class LiveSession(QObject):
 
     def reload(self) -> None:
         """Re-read the profile, word list and calibration after a settings change."""
-        self.stop_placing("The settings changed", now=True)
+        self._end_placing("The settings changed")
         self.timer.stop()
         unsaved = None if self._save_calibration() else (self.recognizer.cal, self._kept[1])
         if self.solver is not None:
@@ -506,7 +507,7 @@ class LiveSession(QObject):
         self.updated.emit(self.snapshot)
 
     def stop(self) -> None:
-        self.stop_placing("TileLens is closing", now=True)
+        self._end_placing("TileLens is closing")
         self.timer.stop()
         self._save_calibration()
         if self.solver is not None:
@@ -548,14 +549,14 @@ class LiveSession(QObject):
         if self._later is not None:
             if getattr(self.solver, "fatal", None):
                 self._stop_watching()
-            else:
+            elif not self._failed:  # a failed look read no result: it would wake the loop at once
                 self._later.setEnabled(True)
         elif self.snapshot.result and self.snapshot.result.more and self.solver.busy:
             pause = min(pause, SOLVE_INTERVAL)
         self.timer.start(max(1, round(pause * 1000)))
 
     def _look(self) -> None:
-        controller = self.controller
+        controller, started = self.controller, time.monotonic()
         hold = controller.hold
         if self.placing and hold is not None:
             hold.other_frames = hold.clear_frames = 0  # the hand checks the position itself
@@ -566,11 +567,14 @@ class LiveSession(QObject):
         except Exception:
             if self.controller is controller and self.solver is not None:
                 self._failed += 1
+                if self._failed == 1:
+                    self._failing_since = started
                 try:
                     if self._hand_works:  # before it starts, it waits for the next good look
                         self.stop_placing("A look at the game failed")
                 finally:
-                    if controller.hold is None or self._failed > FAILED_LOOKS:
+                    long = time.monotonic() - self._failing_since >= FAILED_FOR
+                    if controller.hold is None or (long and self._failed > FAILED_LOOKS):
                         controller.rescan()  # the frame counts as seen, but nothing read it
             raise
         if self.controller is not controller or self.solver is None:
@@ -996,6 +1000,13 @@ class LiveSession(QObject):
             self._hand_timer.stop()
         if self.placer is not None:
             self.placer.stop(why, now)
+
+    def _end_placing(self, why: str) -> None:
+        """The session ends: an event of the hand that fails must not keep the rest from ending."""
+        try:
+            self.stop_placing(why, now=True)
+        except Exception as exc:
+            self._log_event(f"the hand did not stop cleanly: {exc!r}")
 
     def turn_placing_off(self) -> None:
         self.stop_placing("Placing is off")
