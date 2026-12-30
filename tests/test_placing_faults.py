@@ -23,6 +23,15 @@ PLAYS = {
     "a typed blank": ([(3, 9, "E"), (5, 9, "D", True)], "type"),
     "a clicked blank": ([(10, 4, "A"), (10, 5, "W", True)], "click"),
 }
+# other letters, squares and orders, and a rack with two equal tiles
+OTHER_RACK = ["?", "E", None, "S", "T", "E", "C"]
+OTHER_PLAYS = {
+    "three tiles down": ([(4, 10, "C"), (5, 10, "E"), (6, 10, "T")], "type"),
+    "a typed blank before a tile": ([(9, 2, "Q", True), (9, 3, "S")], "type"),
+    "two tiles on the lowest row": ([(12, 6, "S"), (12, 7, "E")], "type"),
+    "two equal tiles": ([(7, 3, "E"), (7, 4, "E")], "type"),
+    "a clicked blank after a tile": ([(11, 8, "T"), (11, 9, "Z", True)], "click"),
+}
 WAYS = ["drag", "click"]
 # the game and the system as the other tests have them, and one other property at a time
 TABLES = {
@@ -140,14 +149,15 @@ def watched(way, name, each_look=0.1, closes=False, told=False):
     """A table for this play. It notes each event of the hand that the game, as it is at that
     moment, may not get. `closes`: the rack closes its gaps. `told`: the system tells the frame
     of the game window."""
-    tiles, blank = PLAYS[name]
+    rack = RACK if name in PLAYS else OTHER_RACK
+    tiles, blank = (PLAYS | OTHER_PLAYS)[name]
     placing = Placing(tiles=way, blank=blank, picker=PICKER if blank == "click" else {})
     game = {"lists_letters": blank == "click", "closes_gaps": closes}
-    table = rack_on_top(Table(rack=RACK, way=placing, **game))
+    table = rack_on_top(Table(rack=rack, way=placing, **game))
     hand, placer = table.hand, table.placer
     hand.frame = (0.0, 0.0, *map(float, table.game.geometry.size)) if told else None
     table.tiles, table.want, table.each_look = tiles, wanted(tiles), each_look
-    table.had = Counter(tile for tile in RACK if tile is not None)
+    table.had = Counter(tile for tile in rack if tile is not None)
     seen = table.seen = SimpleNamespace(
         step=0,
         look=None,
@@ -725,3 +735,11 @@ def test_a_fault_at_each_third_step_of_a_play_does_no_harm(way, name, fault):
 def test_a_fault_at_any_step_of_a_play_does_no_harm(way, name, table, fault):
     steps = (FAULTS | MORE)[fault], lambda last: range(1, last + 1)
     assert harm(way, name, *steps, **TABLES[table]) == {}
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("fault", FAULTS | MORE)
+@pytest.mark.parametrize("name", OTHER_PLAYS)
+@pytest.mark.parametrize("way", WAYS)
+def test_a_fault_at_any_step_of_a_play_with_other_tiles_does_no_harm(way, name, fault):
+    assert harm(way, name, (FAULTS | MORE)[fault], lambda last: range(1, last + 1)) == {}
