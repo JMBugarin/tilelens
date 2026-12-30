@@ -32,6 +32,7 @@ LANDS = 2.0  # how long a tile may take to show on its square
 SHAKE = 8.0  # points in about half a second: a finger that leaves the mouse moves it less
 LATE = 2  # checks: so long the system can take to show the pointer where the hand sent it
 AIM = 0.25  # of a square or a rack tile: so far from its middle the pointer is still on it
+FAR = 2.0  # squares: a tile in the hand that is farther from a square does not hide it
 TRIES = 2
 STILL_SELECTED = (
     "The {} of your rack is still selected in the game. Click that tile once to put it back"
@@ -424,8 +425,11 @@ class Placer:
             shown = view.tiles.get(step.square)
             out = len(view.rack) + view.covered < held
             # a tile of another letter on the square is not the tile of this step
-            if out and shown is not None and shown.upper() in (UNCLEAR, BLANK, step.letter):
-                return view
+            if shown is not None and shown.upper() in (UNCLEAR, BLANK, step.letter):
+                with contextlib.suppress(CannotPlace):  # another tile can be back in the rack
+                    out = out or all(s.square != step.square for s in self._plan(view))
+                if out:
+                    return view
             if shown is None and not out and self.clock() > start + STAYS:
                 if again:
                     return None
@@ -470,21 +474,34 @@ class Placer:
         drags = self.way.tiles != "click"
 
         def shows(view: View) -> None:
-            if not drags and step.square not in view.squares:
-                raise CannotPlace(f"The game covers {name}")
-            view = self._with_tile_down(view, step)
-            if drags:
-                # by game, the rack shows a tile in the hand at its place until it lies, or not
-                with contextlib.suppress(CannotPlace):
-                    return self._plan(view)
+            if not drags:
+                if step.square not in view.squares:
+                    raise CannotPlace(f"The game covers {name}")
+                self._free(view, step)
             # a clicked tile stays in the rack: the tile at its place is no other one
             rest = tuple(t for t in view.rack if not _near(self._from, t.at, t.width / 2))
             # or it lies under a cover, if the rack still has as many tiles as at the pickup
-            under = len(rest) + view.covered == len(self._seen.rack) + self._seen.covered
-            self._plan(replace(view, rack=rest, covered=view.covered - under))
+            had = len(self._seen.rack) + self._seen.covered
+            under = rest == view.rack and len(rest) + view.covered == had
+            without = {"rack": rest, "covered": view.covered - under}
+            if drags:
+                # by game, the rack shows a tile in the hand at its place until it lies, or not. The
+                # hand hides what lies beside the square, or that tile is back in the rack
+                back, near = (self._with_tile_down(view, step, then) for then in (False, True))
+                for one in (back, replace(back, **without), near):
+                    with contextlib.suppress(CannotPlace):
+                        return self._plan(one)
+            else:
+                near = replace(view, tiles=view.tiles | {step.square: _laid(step)})
+            self._plan(replace(near, **without))
 
         while True:
-            yield from self._glide(at)
+            for pause in self._glide(at):
+                yield pause
+                # the tile in the hand hides the square soon: what lies there shows only before
+                far = drags and math.dist(self._sent, at) > FAR * self._seen.pitch
+                if far and self._view is not None and step.square in self._view.tiles:
+                    yield from self._sure(lambda view: self._free(view, step))
             came = self.clock()
             if drags:
                 yield HOLD
@@ -509,22 +526,30 @@ class Placer:
                         break
             at = to
 
-    def _with_tile_down(self, view: View, step: Step) -> View:
-        """This look, as if the tile in the hand lay on its square. That tile hides or blurs
-        the squares under it and beside it: they count as what the look at the pickup showed.
-        A letter on its square is that tile only in a drag, and not for a blank: a clicked tile
-        is still in the rack, and a blank has no letter yet."""
-        (row, col), then, tiles = step.square, self._seen.tiles, dict(view.tiles)
+    def _free(self, view: View, step: Step) -> None:
+        """This look shows no tile on the square of this step."""
+        name, shown = square_name(*step.square), view.tiles.get(step.square)
+        if shown in (UNCLEAR, BLANK):
+            raise CannotPlace(f"Square {name} is hard to read")
+        if shown is not None:
+            other = f"Square {name} shows {shown.upper()}, not {step.letter}"
+            raise CannotPlace(MORE_LIE if shown.upper() == step.letter else other)
+
+    def _with_tile_down(self, view: View, step: Step, then: bool) -> View:
+        """This look in a drag, as if the tile in the hand lay on its square. That tile hides or
+        blurs the squares under it and beside it. `then`: they count as what the look at the pickup
+        showed. A letter on its square is that tile, but not for a blank: it has no letter yet."""
+        (row, col), tiles = step.square, dict(view.tiles)
         for square in itertools.product(range(row - 1, row + 2), range(col - 1, col + 2)):
             if tiles.get(square, UNCLEAR) in (UNCLEAR, BLANK):
                 tiles.pop(square, None)
-                if square in then:
-                    tiles[square] = then[square]
+                if then and square in self._seen.tiles:
+                    tiles[square] = self._seen.tiles[square]
         shown = tiles.get(step.square)
         if shown is None or shown.upper() == step.letter:
-            if shown is not None and (step.blank or self.way.tiles == "click"):
+            if shown is not None and step.blank:
                 raise CannotPlace(MORE_LIE)
-            tiles[step.square] = step.letter.lower() if step.blank else step.letter
+            tiles[step.square] = _laid(step)
         return replace(view, tiles=tiles)
 
     def _name_blank(self, step: Step) -> Iterator[float]:
@@ -663,6 +688,10 @@ def _apart(a: View, b: View) -> bool:
         or abs(a.pitch - b.pitch) > 0.03 * b.pitch
         or math.dist(a.squares[square], b.squares[square]) > 0.2 * b.pitch
     )
+
+
+def _laid(step: Step) -> str:
+    return step.letter.lower() if step.blank else step.letter
 
 
 def _choose(letter: str) -> str:

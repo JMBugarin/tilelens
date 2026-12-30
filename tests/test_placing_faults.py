@@ -705,6 +705,8 @@ MORE = {
     "a tile appears far from the play": a_tile_appears(0, 0, "Z", far=(1, 12)),
     "a tile with the letter of the next tile appears on its square": a_tile_appears(0, 0, None),
     "a tile with the letter of the next tile appears beside it": a_tile_appears(1, 0, None),
+    "the last tile goes back to the rack": laid_tiles_go_back("last"),
+    "each laid tile goes back to the rack": laid_tiles_go_back("each"),
     "a cover on the rack tile and its letter on its square": a_cover_and_a_shape(),
     "a cover on the rack tile and a blank on its square": a_cover_and_a_shape(BLANK),
     **{

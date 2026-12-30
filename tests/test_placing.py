@@ -449,6 +449,53 @@ def test_a_second_click_leaves_a_blank_without_a_letter_to_the_player(word, tile
     assert table.run(*word) == "" and table.game.tentative == wanted(word)
 
 
+@pytest.mark.parametrize("tile", ["", BLANK, "S", "Q"], ids=["unread", "blank", "same", "other"])
+@pytest.mark.parametrize("blank", [False, True])
+@pytest.mark.parametrize("way", ["drag", "click"])
+def test_a_tile_that_shows_on_the_target_before_the_hand_is_there_stops_the_drop(way, blank, tile):
+    """It comes at each moment from the pickup until the hand is two squares away, or in click
+    mode until the click on the square."""
+    word = [(6, 6, "S", blank)]
+    events = steps_of(lambda: Table(way=Placing(tiles=way)), word)
+    take, drop = events[0][0], [n for n, kind in events if kind in ("press", "release")][-1]
+    drop -= way == "click"  # the press comes before the release
+    for at_step in range(take + 1, drop + 1):
+        far = []
+
+        def comes(table, far=far):
+            see, square = table.see, truth(table.game).squares[(6, 6)]
+            far.append(math.dist(table.hand.at, square) > 2 * table.game.geometry.pitch)
+            table.see = lambda: replace(see(), tiles=see().tiles | {(6, 6): tile})
+            shown_now(table)
+
+        table, why, then = run_with(lambda: Table(way=Placing(tiles=way)), word, at_step, comes)
+        if way == "drag" and not far[0]:
+            assert at_step > take + 3
+            break
+        assert why and not table.game.tentative, (at_step, why)
+        over = [e for e in table.hand.log if e[1] == truth(table.game).squares[(6, 6)]]
+        assert not over, (at_step, why, over)
+
+
+@pytest.mark.parametrize("at", ["target", "elsewhere"])
+def test_a_tile_that_never_stays_on_its_square_is_tried_twice(at):
+    """The game takes the tile, and it puts it back in the rack a moment later."""
+    table = Table()
+
+    def back():
+        game = table.game
+        if (6, 4) in game.tentative and (at == "elsewhere" or table.now > laid[-1] + 0.5):
+            free = [n for n, held in enumerate(game.rack) if held is None and n != game.taken]
+            game.rack[free[0]] = game.tentative.pop((6, 4))[0]
+
+    laid, put = [0.0], table.game._put_down
+    table.game._put_down = lambda x, y: (laid.append(table.now), put(x, y))
+    table.each_step = back
+    why = table.run((6, 4, "S"), (5, 4, "E"), (4, 4, "A"))
+    assert why == f"The S did not {'stay' if at == 'target' else 'land'} on E7"
+    assert len([e for e in table.hand.log if e[0] == "press"]) <= 4
+
+
 def test_the_rest_of_a_play_is_placed_after_a_stop():
     table = Table()
 

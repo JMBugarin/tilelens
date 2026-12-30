@@ -128,9 +128,11 @@ pointer, and no panel of TileLens lies over it. A look at the game that is newer
 movement of the pointer must show the position of the play. For a pickup it must show the letter of
 this tile under the pointer. For a drop it must show the square of this tile under the pointer. The
 pointer is on a tile or a square if it is not farther from the middle than a quarter of its width.
-A letter that the look shows on that square is another tile, and TileLens stops. The exception is
-a drag of a tile with that letter: the look shows the tile in the hand there, so TileLens cannot
-see a second tile with the same letter under it. The game then puts the tile back in the rack.
+A tile that the look shows on that square is another tile, and TileLens stops, also if the tile is
+hard to read or a blank. In a drag this holds while the tile in the hand is more than two squares
+away. When it is nearer, the look shows the tile in the hand there. So a tile that comes then is
+not noticed if it is hard to read or has the same letter. The game puts the tile of the hand back
+in the rack, and TileLens stops after that.
 If the rack changed its order, the pointer goes to the new place of the tile. If the board moved a
 little, the pointer goes to the new place of the square. A little is at most a fifth of a square
 and at most 3 % in size, measured at the first square in view and against the first look of this
