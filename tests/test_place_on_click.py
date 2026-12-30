@@ -507,6 +507,43 @@ def test_a_stop_after_a_click_on_a_rack_tile_asks_the_player_to_click_it_back(st
     )
 
 
+@pytest.mark.parametrize("times", [1, None], ids=["once", "each time"])
+@pytest.mark.parametrize("kind", ["move", "press", "release", "type"])
+def test_a_hand_that_the_system_refuses_ends_the_placing_with_a_reason(start, kind, times):
+    """From the second tile on, an event of the hand raises an error."""
+    p = start(rack="AEIRT?Q")
+    index = next(i for i in (1, 2) if any(t.blank for t in p.moves[i].tiles))
+    move, send, left = p.moves[index], getattr(p.hand, kind), [times]
+
+    def refused(arg):
+        if left[0] == 0:
+            return send(arg)
+        left[0] = left[0] and left[0] - 1
+        raise OSError("the system takes no event")
+
+    p.click(p.panel.cards[index])
+    p.until(lambda: len(p.laid()) == 1)
+    setattr(p.hand, kind, refused)
+    p.wait_for_hand()
+    assert not p.hand.watching and not p.hand.through
+    no_letter = {
+        at: ("", True) if blank else (ch, blank) for at, (ch, blank) in wants(move).items()
+    }
+    if kind == "type":
+        assert p.panel.banner.text() == "Placing failed."
+        assert p.laid() == no_letter and not p.hand.down
+        return  # each tile lies, and the game asks the player for the letter
+    assert p.panel.banner.text() == "Placing failed. Click the play again to go on."
+    assert p.laid().items() < no_letter.items()
+    if (kind, times) == ("release", None):
+        return  # the button cannot come up
+    assert not p.hand.down and p.game.drag is None
+    setattr(p.hand, kind, send)
+    p.click(p.panel.cards[index])
+    p.wait_for_hand()
+    assert p.laid() == wants(move) and not p.hand.watching
+
+
 def picker():
     (x, y), (right, down) = FakeGame.LETTERS_FIRST, FakeGame.LETTERS_STEP
     rows = enumerate(FakeGame.LETTER_ROWS)

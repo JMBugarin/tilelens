@@ -78,7 +78,7 @@ def closed(table, at):
     if at is not None:
         if hand.covers(at) is None or table.placer.covered(at):
             return "TileLens covers the point"
-        if hand.covers(at) != 1:
+        if hand.covers(at) != seen.game:
             return "another window is at the point"
     if math.dist(hand.at, seen.sent) > SHAKE:
         return "the pointer is not where the hand sent it"
@@ -152,6 +152,8 @@ def watched(way, name, each_look=0.1, closes=False, told=False):
         moves=0,  # of the hand since the last look
         sent=table.hand.at,  # where the hand sent the pointer last
         was=deque(maxlen=LATE + 1),  # where the pointer was at the start of the last steps
+        game=1,  # the window of the game
+        asked=False,  # the hand asked the system which window is at a point
         barred="",  # from here on the game may get no event at all, and why
         changed=False,  # the fault changed something for the play
         bad=[],
@@ -198,7 +200,11 @@ def watched(way, name, each_look=0.1, closes=False, told=False):
 
         return sent
 
-    placer.look = looked
+    def window_at(at, ask=hand.window_at):
+        seen.asked = True
+        return ask(at)
+
+    placer.look, hand.window_at = looked, window_at
     for kind in ("move", "press", "release", "type"):
         setattr(hand, kind, send(kind, getattr(hand, kind)))
     return table
@@ -333,12 +339,17 @@ def not_in_front(table):
     changes(table)
 
 
-def a_window(which, where=lambda game, at: True):
-    """Another window, or one of TileLens (None), takes the clicks at some points."""
+def a_window(which, where=None):
+    """Another window, or one of TileLens (None), takes the clicks at some points, or at each
+    point. The hand knows the game as the window that has the rack and the squares of the play
+    when it starts: a window that is over all of them before that is the game for the hand."""
 
     def fault(table):
-        table.hand.covers = lambda at: which if where(table.game, at) else 1
-        changes(table)
+        table.hand.covers = lambda at: which if where is None or where(table.game, at) else 1
+        if which is not None and where is None and not table.seen.asked:
+            table.seen.game = which
+        else:
+            changes(table)
 
     return Fault(fault, "TileLens covers" if which is None else "Another window covers")
 
@@ -573,6 +584,7 @@ FAULTS = {
     "the player clicks": the_player("a mouse button"),
     "the player moves the mouse": the_player("the mouse", (0.0, -9.0)),
     "the game is not in front": Fault(not_in_front, "The game is not in front"),
+    "another window is at the point": a_window(2),
     "the panel of TileLens hides the point": Fault(the_panel_hides_the_game, "TileLens covers"),
     "the window moves": the_window_moves(30, -20),
     "the rack turns round": the_rack_changes_its_order(turned_round),
