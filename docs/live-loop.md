@@ -89,14 +89,17 @@ These things do not end it:
 - a letter that the word list corrected, or a newly learned tile value
 
 If the board stays hidden for more than four seconds, the ghost tiles go and the hold stays.
-A look that fails with an error stops the hand if it moves tiles, and keeps the hold. After more
-than five of them in a row the loop starts again without it. Tile values that were learned during a
+A look that fails with an error stops the hand if it moves tiles, and keeps the hold. The loop starts
+again without it after more than five such looks in a row, if the first of them was at least 0.5
+seconds ago. Tile values that were learned during a
 hold count after it. **Resume tracking** on the banner, Rescan or Pause also releases it.
 
 A click on the held card releases the hold only if TileLens has no tile left to move: every tile of
 the play lies on the board, you must choose the letter of a blank, or placing is off or not
 possible. In each other case that click moves the tiles that are left from your rack to the board,
-also if a shortcut or a key held the play. Discord forbids automation of a normal account and can
+also if a shortcut or a key held the play. There is one exception: if TileLens stopped while a rack
+tile can still be selected in the game, the first click moves nothing, and the panel asks you to
+look at [that tile](overlay.md#a-click-places-the-play). Discord forbids automation of a normal account and can
 ban it for this. The setting **Place the play that you click** turns placing off.
 
 Every start and release is written, with its reason, to `events.log` in the data folder

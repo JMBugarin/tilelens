@@ -117,9 +117,12 @@ and the panel asks you to click the play again.
 **Before the first tile** the newest frame must show the position that the play was found for. A
 square counts as unchanged if it looks the same to the reader as it did then, also if TileLens
 dropped or corrected that letter.
-Each square and each rack tile must be in view, and the game must be the window at each of these
-places, with no panel of TileLens over it. The game must also be the app in front. If a tile of
-your rack lies on a square outside the play, no tile moves and the panel asks you to take it back.
+Each square of the play and each rack tile that it needs must be in view, and the game must be the
+window at each of these places, with no panel of TileLens over it. The game must also be the app in
+front. Something can cover a part of a rack tile that the play does not need, before the first tile
+or later: the tiles of the play move all the same. If such a tile goes out of view completely while
+tiles move, TileLens takes it for a tile that you laid, and stops. If a tile of your rack lies on a
+square outside the play, no tile moves and the panel asks you to take it back.
 This check does not work if played tiles look like rack tiles and TileLens cannot read them.
 
 **Before each press, drop, click and letter key** TileLens checks again, in that same moment: you
@@ -188,8 +191,9 @@ first. The click after that starts the work, if it comes at least 0.25 seconds l
 half of a double-click answers nothing. A new position on the board ends this question. A change of
 the settings or the calibration does not.
 
-**A click on a held play** places it or goes on. It lets go of the play if every tile lies on the
-board, if you must choose the letter of a blank, or if placing is off or not possible.
+**A click on a held play** places it or goes on, but the first click after a rack tile stayed
+selected only asks about that tile. A click lets go of the play if every tile lies on the board, if
+you must choose the letter of a blank, or if placing is off or not possible.
 
 **A blank** scores nothing, so it is not the same as another tile of its letter. If a look shows
 a blank on a square where the play has another tile, TileLens moves nothing, and the panel asks
