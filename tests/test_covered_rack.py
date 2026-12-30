@@ -235,3 +235,37 @@ def test_a_lifted_n_keeps_its_place():
     clean[top : top + tile.shape[0], left : left + tile.shape[1]] = tile
     reading = reader.read(clean)
     assert rack_of(reading) == "ANJAIKW" and not reading.rack_covered
+
+
+def test_letters_beside_the_rack_are_still_readable():
+    rng = random.Random("ember-360")
+    center = (rng.uniform(0.3, 0.7), rng.uniform(0.3, 0.7))
+    scene = random_scene(360, theme="ember", cell=48, tentative=False, min_turn=8)
+    scene.rack = ["R", "G", None, "A", "P", None, "I"]
+    img, labels = render_view(
+        scene, ViewSpec((960, 640), zoom=1.5, center=center, rack_height=0.105)
+    )
+    from test_vision_perf_equivalence import auto_calibration
+
+    from tilelens.vision.autoread import ViewReader
+
+    reader = ViewReader(copy.deepcopy(auto_calibration("ember")), scanned("ember").profile)
+    reading = reader.read(img)
+    for r, letter in enumerate("EN", 8):
+        assert labels["view"]["visible"][r][2]
+        assert reading.cells[r][2].letter == letter and not reading.cells[r][2].uncertain
+
+
+@pytest.mark.parametrize("margin", [4, 9, 20])
+def test_the_mask_follows_each_edge_of_the_backing(margin):
+    from tilelens.vision.autoread import _covered_by
+    from tilelens.vision.grid import Grid
+
+    img = np.zeros((180, 640, 3), np.uint8)
+    img[40 : 100 + 2 * margin, 20 : 500 + 2 * margin] = 120
+    tiles = [(20 + margin + i * 70, 40 + margin, 60, 60) for i in range(7)]
+    for x, y, w, h in tiles:
+        img[y : y + h, x : x + w] = 220
+    grid = Grid(0, 0, 1, 1, 180, 640)
+    mask = _covered_by(img, grid, 180, 640, tiles)
+    assert np.array_equal(mask, img[:, :, 0] != 0)

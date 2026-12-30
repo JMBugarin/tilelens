@@ -147,10 +147,10 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   it moves the lines in all of them. So the lines in at least half of the squares must be in place.
   Weak noise and another brightness move no lines. Strong noise, or a picture that was scaled
   once more, can start a search on each look.
-- **What is read.** Only squares fully on screen are read. A square that is covered by a
-  panel, a popup or the floating rack, or whose glyph runs off the square, is marked unseen
-  rather than empty. The search treats unseen squares as unavailable, so suggestions are the
-  best among the visible squares.
+- **What is read.** Only squares fully on screen are read. The reader marks a square unseen when it
+  detects a panel, popup or floating rack over it or its glyph runs off the square. A small
+  overlap can fall outside the fitted grid square and go undetected. The search treats unseen
+  squares as unavailable, so suggestions are the best among the visible squares.
 - **Panels and other windows.** Where dark or foreign colors show again and again, TileLens
   keeps the place on the screen for some looks. A square there is read only if its picture is
   the same as at the look before. So a video, or the board that moves under a panel, is not

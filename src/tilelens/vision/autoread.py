@@ -650,41 +650,84 @@ def _without_line(raw: np.ndarray) -> bool:
     return any(np.abs(side - middle).max(axis=1).mean() < 0.5 for side in sides)
 
 
+def _rack_bounds(img: np.ndarray, rects):
+    """The tiles and any continuous backing around them."""
+    xs = [x for x, _, w, _ in rects] + [x + w for x, _, w, _ in rects]
+    ys = [y for _, y, _, h in rects] + [y + h for _, y, _, h in rects]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    x, y, width, side = max(rects, key=lambda r: r[1])
+    top = max(0, y - side)
+    band = img[top : y + 2 * side]
+    for offset, tolerance in ((2, 0), (2, 5), (round(side * 0.17), 30)):
+        if y - offset < top:
+            continue
+        seed = x + width // 2, y - offset - top
+        diff = (tolerance,) * 3
+        _, _, mask, (left, above, wide, tall) = cv2.floodFill(
+            band, None, seed, 0, diff, diff, cv2.FLOODFILL_MASK_ONLY | 4
+        )
+        if tall >= 2 * side:
+            # A matching board line can join the backing.
+            solid = np.flatnonzero(mask[1:-1, 1:-1].sum(axis=1) > wide / 2)
+            if not solid.size:
+                continue
+            above, tall = int(solid[0]), int(solid[-1] - solid[0]) + 1
+        above += top
+        if (
+            left < x0
+            and left + wide > x1
+            and above < y
+            and above + tall > y + side
+            and 2 * side < wide < 10 * side
+            and tall < 2 * side
+        ):
+            # A fine outline can divide the backing into inner and outer bands.
+            if above >= top + 3 and np.array_equal(
+                img[above - 3, seed[0]], img[y - offset, seed[0]]
+            ):
+                _, _, _, (a, b, w, h) = cv2.floodFill(
+                    band, None, (seed[0], above - top - 3), 0, flags=cv2.FLOODFILL_MASK_ONLY | 4
+                )
+                if a < left and a + w > left + wide and b + top + h > above + tall and h < 2 * side:
+                    left, above, wide, tall = a, b + top, w, h
+            fringe = int(tolerance > SAME_PIXEL)
+            x0, x1 = left - fringe, left + wide + fringe
+            y0, y1 = min(y0, above), max(y1, above + tall)
+            return x0, x1, y0, y1, True
+    return x0, x1, y0, y1, False
+
+
 def _covered_by(img: np.ndarray, grid, rows: int, cols: int, rects) -> np.ndarray:
     """Squares under the rack, which floats on top of the board in zoomed views."""
     if not rects:
         return np.zeros((rows, cols), bool)
-    xs = [x for x, _, w, _ in rects] + [x + w for x, _, w, _ in rects]
-    ys = [y for _, y, _, h in rects] + [y + h for _, y, _, h in rects]
-    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
-    # A flat band above the tiles shows the backing. Its rounded ends can fall short
-    # of the rack, so measure its height in the middle of a tile.
-    pad = 0.25 * rects[0][3]
-    x, y = x0 + rects[0][2] // 2, y0 - max(3, round(pad / 3))
-    if y >= 0:
-        color = img[y, x].astype(float)
-        line = img[y : y + 1, x0:x1]
-        if cv2.inRange(line, color - SAME_PIXEL, color + SAME_PIXEL).all():
-            top = max(0, y0 - round(pad))
-            band = img[top : y + 1, x : x + 1]
-            same = cv2.inRange(band, color - SAME_PIXEL, color + SAME_PIXEL)
-            height = int(np.argmin(np.append(same[::-1], 0)))
-            y0 = max(y0 - pad, y + 1 - height - 2)  # allow for rounding the grid
-            inset, middle = round(pad / 2), (min(ys) + max(ys)) // 2
-            if x0 >= inset and max(abs(img[middle, x0 - inset] - color)) <= SAME_PIXEL:
-                x0 -= pad
-            if (
-                x1 + inset < img.shape[1]
-                and max(abs(img[middle, x1 + inset] - color)) <= SAME_PIXEL
-            ):
-                x1 += pad
-            if y1 + inset < img.shape[0] and max(abs(img[y1 + inset, x] - color)) <= SAME_PIXEL:
-                y1 += pad
+    x0, x1, y0, y1, backing = _rack_bounds(img, rects)
     xs_, ys_, w, h = grid.axes(rows, cols)
     cx, cy = np.array(xs_), np.array(ys_)
     across = (cx < x1) & (x0 < cx + w)
     down = (cy < y1) & (y0 < cy + h)
-    return down[:, None] & across[None, :]
+    mask = down[:, None] & across[None, :]
+
+    # Check for a tile face continuing across a misplaced grid line up to the backing.
+    def beside(frame, starts, size, other, span, lo, hi, a, b, result):
+        for edge, offsets, direction in ((lo, lo - starts - size, -1), (hi, starts - hi, 1)):
+            for i in np.flatnonzero((offsets >= 0) & (offsets < margin_of(size))):
+                for j in np.flatnonzero((other + span > a) & (other < b)):
+                    u, v = sorted((edge, edge + direction * (offsets[i] + size // 5)))
+                    lines = frame[
+                        max(0, a, other[j] + span // 4) : min(b, other[j] + 3 * span // 4),
+                        max(0, u) : v,
+                    ]
+                    if (
+                        lines.size
+                        and (np.ptp(lines, axis=1).max(axis=1) <= SAME_PIXEL).mean() > 0.4
+                    ):
+                        result[j, i] = True
+
+    if backing and min(w, h) > 10:
+        beside(img, cx, w, cy, h, x0, x1, y0, y1, mask)
+        beside(img.transpose(1, 0, 2), cy, h, cx, w, y0, y1, x0, x1, mask.T)
+    return mask
 
 
 def _place_of(rects, size: tuple[int, int], grid: Grid) -> RackPlace:
