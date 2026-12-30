@@ -10,7 +10,7 @@ from conftest import make_profile
 from fakehand import FakeHand
 
 from tilelens.placing.hand import Hand, get_hand
-from tilelens.placing.placer import NOT_SEEN, SELECTED, STILL_SELECTED, Placer
+from tilelens.placing.placer import NOT_SEEN, SELECTED, STILL_SELECTED, UNREAD, Placer
 from tilelens.placing.plan import (
     MORE_LIE,
     CannotPlace,
@@ -410,6 +410,43 @@ def test_a_sign_on_the_blank_is_no_letter(takes_key, guess):
 
     table.see = signed
     assert table.run(*SEAT_BLANK) == ("" if takes_key else "Choose D for the blank in the game")
+
+
+@pytest.mark.parametrize(
+    "sign", ["", "D", "O", None], ids=["a sign", "guess D", "guess O", "plain"]
+)
+@pytest.mark.parametrize("tiles", ["drag", "click"])
+@pytest.mark.parametrize(
+    "word",
+    [[(6, 5, "E"), (6, 6, "D", True)], [(3, 9, "D", True)], [(9, 2, "D", True), (9, 3, "S")]],
+)
+def test_a_second_click_leaves_a_blank_without_a_letter_to_the_player(word, tiles, sign):
+    """You stop the hand after the blank lies and before its letter. The game can draw a sign on
+    the blank, which makes it hard to read."""
+    table = Table(way=Placing(tiles=tiles))
+    blank = next((r, c) for r, c, _, *b in word if b)
+
+    def signed():
+        shown = truth(table.game)
+        if shown.tiles.get(blank) == BLANK and sign is not None:
+            shown.tiles[blank] = ""
+            shown.guesses.update({blank: sign} if sign else {})
+        return shown
+
+    def escape():
+        if table.game.naming:
+            table.hand.player = "You pressed Escape"
+
+    table.see, table.each_step = signed, escape
+    assert table.run(*word) == "You pressed Escape"
+    assert table.game.tentative[blank] == ("", True)
+    table.each_step = lambda: None
+    name = square_name(*blank)
+    want = "Choose D for the blank in the game" if sign is None else UNREAD.format(name, "D")
+    assert table.run(*word) == want
+    # the player chooses the letter
+    table.game.name_blank("D")
+    assert table.run(*word) == "" and table.game.tentative == wanted(word)
 
 
 def test_the_rest_of_a_play_is_placed_after_a_stop():

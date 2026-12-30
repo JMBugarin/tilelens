@@ -41,6 +41,7 @@ MAYBE_SELECTED = (
     "If it is, click that tile once. Then click the play again"
 )
 NOT_SEEN = "TileLens cannot see square {}. Check that the {} lies there"
+UNREAD = "TileLens cannot read the blank on {}. Check that its letter is {}"
 SELECTED = "A tile of your rack is selected in the game. Click that tile once to put it back"
 
 
@@ -99,6 +100,7 @@ class Placer:
         self.unread, self.hidden = unread, covered
         self._own = {(t.row, t.col) for t in play.tiles}
         self._lies: set[Square] = set()  # a look showed the tile there after its drop
+        self._named: set[Square] = set()  # the blank there took the letter from the hand
         self._view = self._before = self._seen = self._fixed = self._window = self._why = None
         self.picked = None
         self._down = self._holds = self._went = False
@@ -337,6 +339,9 @@ class Placer:
         while steps:
             # from the bottom up: the game's button grows over the lowest rows
             step, *others = sorted(steps, key=lambda s: (s.blank, -s.end[1]))
+            if tries[step.square] >= TRIES:
+                name = square_name(*step.square)
+                raise CannotPlace(f"The {named(step)} did not stay on {name}")
             self._check_front()
             view = None
             if (yield from self._take(step)):
@@ -352,11 +357,15 @@ class Placer:
                     self._lies.add(step.square)
                     self.left = len(steps) - 1
                     if step.blank:
-                        view = yield from self._name_blank(step, view)
+                        view = yield from self._name_blank(step)
             view, steps = yield from self._steps(view)
         for tile in self.play.tiles:
-            if tile.blank and view.tiles.get((tile.row, tile.col)) == BLANK:
+            square = tile.row, tile.col
+            shown = view.tiles.get(square, UNCLEAR)
+            if tile.blank and shown == BLANK:
                 raise CannotPlace(_choose(tile.letter))
+            if tile.blank and shown == UNCLEAR and square not in self._named:
+                raise CannotPlace(UNREAD.format(square_name(*square), tile.letter))
 
     def _steps(self, view: View | None = None) -> Iterator[float]:
         """The newest look and what is left to do. Effects of the game can hide or change a
@@ -518,14 +527,19 @@ class Placer:
             tiles[step.square] = step.letter.lower() if step.blank else step.letter
         return replace(view, tiles=tiles)
 
-    def _name_blank(self, step: Step, view: View) -> Iterator[float]:
+    def _name_blank(self, step: Step) -> Iterator[float]:
+        """Give the blank its letter. None if it needs none any more: the player was faster, or the
+        game put the blank back in the rack."""
         yield ASKS
+        before, asks = yield from self._sure(lambda view: self._asks(view, step))
+        if not asks:
+            return None
         if self.way.blank == "type":
-            before, _ = yield from self._sure(self._plan)
             self._gate(None)
             self.hand.type(step.letter)
         elif self.way.blank == "click" and step.letter in self.way.picker:
-            before = yield from self._click_letter(step)
+            if (before := (yield from self._click_letter(step))) is None:
+                return None
         else:
             raise CannotPlace(_choose(step.letter))
         was = before.tiles.get(step.square), before.guesses.get(step.square)
@@ -539,15 +553,31 @@ class Placer:
             letter = shown.upper() or guess
             # a letter that is hard to read is there at least
             if letter == step.letter or (letter is None and self.clock() > start + STAYS):
+                self._named.add(step.square)
                 return view
+            with contextlib.suppress(CannotPlace):
+                if not self._asks(view, step):
+                    return None
         raise CannotPlace(_choose(step.letter))
+
+    def _asks(self, view: View, step: Step) -> bool:
+        """This look shows the blank on its square, and no letter on it."""
+        if any(left.square == step.square for left in self._plan(view)):
+            return False
+        if (shown := view.tiles.get(step.square)) is None:
+            raise CannotPlace(_choose(step.letter))
+        return shown in (UNCLEAR, BLANK)
 
     def _click_letter(self, step: Step) -> Iterator[float]:
         """Click the letter of this blank in the list of the game. The look after the last
-        movement shows that letter under the pointer. If no look shows it, the player chooses."""
+        movement shows that letter under the pointer. If no look shows it, the player chooses.
+        None if the blank needs no letter any more."""
         at, until = None, self.clock() + LANDS
         while True:
-            view, (to, reach) = yield from self._sure(lambda view: self._listed(view, step))
+            view, listed = yield from self._sure(lambda view: self._listed(view, step))
+            if listed is None:
+                return None
+            to, reach = listed
             if at is not None and _near(at, to, reach):
                 break
             if self.clock() >= until:
@@ -559,11 +589,12 @@ class Placer:
         yield from self._click(at)
         return view
 
-    def _listed(self, view: View, step: Step) -> tuple[Point, float]:
+    def _listed(self, view: View, step: Step) -> tuple[Point, float] | None:
         """Where this look shows the letter of the blank in the list of the game, and how far
         from there the pointer is still on it. A game window at the place that the profile gives
-        is no list: the look must show the letter there."""
-        self._plan(view)
+        is no list: the look must show the letter there. None if the blank needs no letter."""
+        if not self._asks(view, step):
+            return None
         shown = view.letters.get(step.letter)
         if view.whole_rack is None or shown is None:
             raise CannotPlace(_choose(step.letter))

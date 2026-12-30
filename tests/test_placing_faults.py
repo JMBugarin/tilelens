@@ -611,6 +611,32 @@ def the_game_lays_it_elsewhere(right=0, down=0, times=1):
     return Fault(fault, "did not land" if back else "", always if back and times == 1 else never)
 
 
+def laid_tiles_go_back(which):
+    """The game takes tiles from the board and puts them back in the rack. The hand lays them
+    once more."""
+
+    def fault(table):
+        game = table.game
+        squares = [sq for sq in game.tentative if which != "blank" or sq == game.naming]
+        for square in squares[-1:] if which == "last" else squares:
+            tile = kind_of(game.tentative.pop(square))
+            free = [n for n, held in enumerate(game.rack) if held is None and n != game.taken]
+            game.rack[free[0]] = tile
+            game.naming = None if game.naming == square else game.naming
+            table.seen.changed = True
+        shown_now(table)
+
+    return Fault(fault, goes_on=always)
+
+
+def the_player_names_the_blank(table):
+    """TileLens notices no key but Escape."""
+    if table.game.naming is not None:
+        table.game.name_blank(table.want[table.game.naming][0])
+        table.seen.changed = True
+    shown_now(table)
+
+
 def no_letter_list(table):
     table.seen.changed = table.game.lists_letters and table.game.tentative != table.want
     table.game.lists_letters = False
@@ -660,6 +686,8 @@ FAULTS = {
     "the game drops the tile on the next square": the_game_lays_it_elsewhere(right=1),
     "the game puts the tile back in the rack": the_game_lays_it_elsewhere(),
     "the game shows no letter list": Fault(no_letter_list, "Choose"),
+    "the blank goes back to the rack before its letter": laid_tiles_go_back("blank"),
+    "the player gives the blank its letter": Fault(the_player_names_the_blank, goes_on=always),
     "a cover on the rack tile and a shape on its square": a_cover_and_a_shape(UNCLEAR),
     **{
         f"hand.{kind} raises {'once' if times else 'each time'}": the_system_refuses(kind, times)

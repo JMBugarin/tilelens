@@ -196,7 +196,9 @@ the game's list of letters instead, or leave the choice to you: see
 [`placing`](profile-format.md). TileLens clicks in that list only if a look shows the letter
 there, and no reader shows the list yet: the panel then asks you to choose the letter. If the
 letter does not show on the tile, or the tile looks the same as before, the panel asks you to
-choose it in the game.
+choose it in the game. TileLens gives no letter if you gave it first, or if the game put the blank
+back in the rack: then it lays the blank once more. If a blank is hard to read and TileLens did not
+give its letter in this run, for example after a stop, the panel asks you to check that letter.
 
 **Permission.** macOS needs the Accessibility permission for this, for the app that launches
 TileLens. Without it a click only holds the play. The panel says so once and has a button that
