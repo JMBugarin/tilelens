@@ -334,6 +334,24 @@ def test_each_look_reads_the_picture_anew_while_the_hand_works(start):
     assert p.session.placing and len(reads) == 4
 
 
+def test_the_next_frame_is_read_once_on_request_though_it_seems_the_same(start):
+    p = start()
+    ctrl, reads = p.session.controller, []
+    p.until(lambda: not p.session.snapshot.result.more)
+    p.session.timer.stop()
+    still, read = p.window.current_frame(), p.session.recognizer.read
+    ctrl.source = CallableSource(lambda: still)
+    for _ in range(3):
+        p.session._look()
+    p.session.recognizer.read = lambda frame: (reads.append(1), read(frame))[1]
+    p.session._look()
+    assert not reads
+    ctrl.read_next()
+    for _ in range(3):
+        p.session._look()
+    assert len(reads) == 1
+
+
 class BrokenLooks:
     """Makes looks of the session raise: in the controller ("tick"), while the view for the hand
     is made ("view") or in the hand ("hand"). Each look uses up the first entry of `plan`, and

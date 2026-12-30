@@ -970,7 +970,7 @@ class LiveSession(QObject):
             self._start_hand()
         elif self._hand_works:
             # the hand acts on the next look: it must read the picture, also one that seems the same
-            self.controller._force = True
+            self.controller.read_next()
             pause = self.placer.step()
             if self._hand_works:
                 self._hand_timer.start(max(1, round(pause * 1000)))

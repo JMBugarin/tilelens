@@ -468,7 +468,7 @@ def test_a_look_that_fails_right_after_the_click_does_not_stop_the_play(begin, m
 
     with monkeypatch.context() as broken:
         broken.setattr(p.session.recognizer, "read", fail)
-        p.ctrl._force = True
+        p.ctrl.read_next()
         with pytest.raises(IndexError):
             p.session._tick()
     p.run(lambda: not p.session.placing)

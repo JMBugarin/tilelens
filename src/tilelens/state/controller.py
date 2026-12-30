@@ -357,6 +357,10 @@ class LiveController:
         self._force = True
         self._set(Status.READING, "Reading")
 
+    def read_next(self) -> None:
+        """Read the next frame, also one that seems the same as the last."""
+        self._force = True
+
     def _answers_changed(self) -> None:
         if self.on_answers is not None:
             self.on_answers()
