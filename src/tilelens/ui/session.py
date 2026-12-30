@@ -485,7 +485,10 @@ class LiveSession(QObject):
             spent = time.monotonic() - started
             pause = max(self.controller.interval() - spent, spent * MIN_REST)
             if self._later is not None:
-                self._later.setEnabled(True)
+                if getattr(self.solver, "fatal", None):
+                    self._stop_watching()
+                else:
+                    self._later.setEnabled(True)
             elif self.snapshot.result and self.snapshot.result.more and self.solver.busy:
                 pause = min(pause, SOLVE_INTERVAL)
             self.timer.start(max(1, round(pause * 1000)))

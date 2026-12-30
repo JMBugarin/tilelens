@@ -7,38 +7,29 @@ Hardware: Apple M5 Pro, 24 GB, macOS 26.6, Python 3.13.16.
 
 ## Solver
 
-The [December 27 repeat](../benchmarks/results/solver-2026-12-27.json) used the command below and the same 80 mid-game cases. It measured 1.98 ms median and 5.61 ms p95. The README uses this repeat. The original run below remains the reference for the before-and-after comparisons.
+The paired benchmark uses Demo Garden, a 13×13 board with a seven-tile rack. It reads
+`/usr/share/dict/words` at run time and keeps lowercase words of 2 to 15 letters. The
+204,217 words stay on the machine. Two seeded self-play games supply the boards. Mid-game
+boards have 30 to 55 tiles and dense boards have at least 70. Racks use the remaining tiles.
 
-`uv run python benchmarks/bench_solver.py --games 12 --racks 8`
+The table gives the median of five run medians in milliseconds. Each pair ran the same cases
+on `e2e19d0` and this branch, reversing the order every other pair. The search columns time
+only the solver call. [Individual samples](../benchmarks/results/pages-paired.json) include
+both list lengths on each revision.
 
-- Profile: Demo Garden (13x13, 7-tile rack, 2 blanks).
-- Word list: `/usr/share/dict/words`, restricted to lowercase entries of 2 to 15 letters,
-  which leaves 204,217 words. The list is read at benchmark time and never shipped.
-- Positions: boards from seeded self-play games. "Mid-game" boards have 30 to 55 tiles and
-  "dense" boards have at least 70 tiles on 169 squares. Racks are drawn from the tiles not
-  yet on the board.
-- Every search completed (none were cancelled), so every result is exact for that list.
-
-| Scenario | Searches | Median | p95 | Worst |
+| Scenario | Cases per run | Three before | Three after | Thirty after |
 | --- | ---: | ---: | ---: | ---: |
-| Opening, 7 tiles | 40 | 1.0 ms | 2.4 ms | 4.5 ms |
-| Mid-game, 7 tiles | 80 | 1.9 ms | 5.7 ms | 6.5 ms |
-| Dense, 5 tiles + 2 blanks | 80 | 14.9 ms | 113.1 ms | 138.8 ms |
-| Dense, 6 tiles + 1 blank | 80 | 5.7 ms | 26.8 ms | 39.3 ms |
-| Late game, 2 to 4 tiles | 80 | 0.3 ms | 0.5 ms | 0.7 ms |
+| Opening, 7 tiles | 20 | 0.82 | 0.76 | 2.19 |
+| Mid-game, 7 tiles | 16 | 1.86 | 1.87 | 2.71 |
+| Dense, 5 tiles + 2 blanks | 10 | 16.17 | 16.18 | 24.16 |
+| Dense, 6 tiles + 1 blank | 10 | 4.54 | 4.62 | 7.00 |
+| Late game, 2 to 4 tiles | 10 | 0.36 | 0.36 | 0.47 |
 
-| One-time cost | Measured |
-| --- | ---: |
-| Word graph build (204k words, 103,315 nodes) | 0.58 s |
-| Cached graph load | 0.05 s |
-| Peak memory of the benchmark process | 179 MB |
+The one-blank search median rose in all five pairs. The search algorithm is unchanged.
+The larger [December 27 run used by the README](../benchmarks/results/solver-2026-12-27.json)
+and the [original run](../benchmarks/results/solver.json) retain summaries only.
 
-Measured on November 18, 2026 at `3716a3c`, on AC power. That commit added score bounds to
-the standard anchor, cross-check and left-part pruning. The mid-game median went from 2.2 to
-1.9 ms. The slowest dense boards got slower: with two blanks, p95 went from 95 to 113 ms.
-The search has its own process, so a slow one doesn't hold up the capture loop.
-
-On a real board the score bounds save more. `benchmarks/profile_solver.py` searched the same positions
+An earlier comparison measured the effect of score bounds on a real board. `benchmarks/profile_solver.py` searched the same positions
 with `951a013`, the last commit before the bounds, and with `929ae90`. The board is the Discord capture
 in `tests/fixtures/discord`, played on by the program, with the ENABLE word list. Each cell is the median
 of 30 searches.
@@ -50,55 +41,58 @@ of 30 searches.
 | Full board (160 tiles), 1 blank | 73 ms | 59 ms |
 
 Both versions found the same plays with the same scores, in the same order (`plays_sha256` in the JSON).
-Measured on December 28, 2026. A second pair of runs gave 792 and 206 ms for the first row.
+To repeat the comparison with the same ENABLE list, run this command with the solver from
+each revision above, setting `side` to `before` and then `after`.
+
+```bash
+uv run python benchmarks/profile_solver.py real-asread-b2 real-full-b2 real-full-b1 --repeat 30 --json "benchmarks/results/solver-bounds-$side.json"
+```
 
 ## Later plays
 
-The panel shows three plays, and its arrows lead to the plays up to number 30. There were two ways
-to find them:
+The worker sends three plays first, then searches for up to 30. Waiting for a click would
+put the longer search on the path to the next page. For example, the mid-game search for 30
+took 2.71 ms compared with 1.87 ms for three. Starting it in advance lets the panel enable
+the arrow as soon as the list arrives.
 
-- **A second search right after the first one.** The worker sends the best three plays and then
-  searches again for the best 30.
-- **A search when the player asks.** The player then waits for that search after the click.
+In the [first comparison](../benchmarks/results/pages-initial.json), a queue thread sent the
+first three while the worker started the second search. Four of the five scenarios had a
+higher first-three median in every pair. The worker now writes the first result directly
+to a pipe before starting the next search. In the [repeat](../benchmarks/results/pages-paired.json)
+no scenario had a higher first-three median in every pair.
 
-Both are fast enough for the median. TileLens uses the second search, because the later plays are
-then ready before a click, also on a slow board. One search for 30 plays in place of both would
-make the first three slower: 3.6 ms in place of 2.1 ms for the mid-game median.
+Each entry is the median of five run medians in milliseconds from submission through worker
+delivery. The two comparisons have independent baseline runs. The last column includes both
+searches and delivery of the final list.
 
-| Scenario | Search when asked: median | p95 | Worst | Second search, list ready: median | p95 | Worst |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Opening, 7 tiles | 2.7 ms | 4.8 ms | 8.4 ms | 4.7 ms | 7.1 ms | 8.6 ms |
-| Mid-game, 7 tiles | 3.6 ms | 9.5 ms | 12.2 ms | 5.7 ms | 13.6 ms | 16.6 ms |
-| Dense, 5 tiles + 2 blanks | 20.4 ms | 142.9 ms | 188.5 ms | 49.1 ms | 167.0 ms | 197.5 ms |
-| Dense, 6 tiles + 1 blank | 9.1 ms | 39.1 ms | 48.3 ms | 16.4 ms | 46.0 ms | 57.1 ms |
-| Late game, 2 to 4 tiles | 0.5 ms | 1.4 ms | 1.9 ms | 1.3 ms | 2.3 ms | 2.4 ms |
+| Scenario | Base | Queue | Base in repeat | Pipe | Whole list via pipe |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Opening | 1.12 | 1.25 | 1.11 | 1.11 | 3.76 |
+| Mid-game | 2.34 | 2.54 | 2.40 | 2.34 | 5.59 |
+| Dense, 2 blanks | 17.68 | 17.93 | 18.11 | 18.01 | 45.01 |
+| Dense, 1 blank | 5.43 | 5.39 | 5.33 | 5.29 | 13.13 |
+| Late game | 0.67 | 0.83 | 0.66 | 0.65 | 1.28 |
 
-The left columns are the search alone (`bench_solver.py --games 12 --racks 8 --top 30`). The right
-columns are the time from a new position to the whole list, through the worker process
-(`bench_pages.py --games 6`). On macOS, the worker wakes the UI thread for a fresh look when the
-longer list arrives. At 8 Hz, the median from the end of that search to an enabled next arrow
-was 0.86 ms with the wake and 84.36 ms without it. The slowest wake took 1.31 ms in 20 pairs
+On macOS the result pipe wakes the UI thread for a fresh look. At 8 Hz, the median from
+the end of the longer search to an enabled next arrow was 0.82 ms with the wake and
+85.82 ms without it. The slowest wake took 1.03 ms in [20 pairs](../benchmarks/results/panel-delivery-pipe.json)
 on one unchanged offscreen board. These times exclude display refresh.
 
-`QT_QPA_PLATFORM=offscreen uv run python benchmarks/bench_delivery.py --out benchmarks/results/panel-delivery.json`
+### Reproduce the paired runs
 
-The first three plays, through the worker process, before and after this change:
+Run each command separately on a quiet machine. The driver loads each revision from its
+own source directory. The first archive predates later plays and the second still uses the queue.
 
-| Scenario | Before: median | p95 | After: median | p95 | After, second search interrupted: median | p95 |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Opening, 7 tiles | 1.4 ms | 2.6 ms | 1.6 ms | 2.7 ms | 3.7 ms | 4.9 ms |
-| Mid-game, 7 tiles | 2.3 ms | 6.1 ms | 2.5 ms | 6.0 ms | 3.0 ms | 6.6 ms |
-| Dense, 5 tiles + 2 blanks | 22.2 ms | 73.8 ms | 23.1 ms | 77.8 ms | 25.1 ms | 77.6 ms |
-| Dense, 6 tiles + 1 blank | 7.1 ms | 18.5 ms | 7.5 ms | 22.5 ms | 8.1 ms | 19.8 ms |
-| Late game, 2 to 4 tiles | 0.6 ms | 0.8 ms | 0.8 ms | 1.0 ms | 0.9 ms | 1.4 ms |
-
-The search for three plays itself did not change. The median time to the first three plays is up to
-1 ms longer, and up to 3 ms longer when a new position has to stop a second search.
-The time from the board to the panel does not change: two in-process runs with seed 3 gave medians of
-233 and 246 ms before, and 254 and 229 ms after.
-
-Measured on December 28, 2026 at `6576d11`, on AC power. The raw JSON is in
-`benchmarks/results/pages.json`, `pages-before.json` and `solver-30-plays.json`.
+```bash
+base=$(mktemp -d)
+queued=$(mktemp -d)
+git archive e2e19d0 | tar -x -C "$base"
+git archive 2ae7089 | tar -x -C "$queued"
+uv run python benchmarks/bench_paired.py --base "$base" --candidate "$queued" --mode pages --out benchmarks/results/pages-initial.json
+uv run python benchmarks/bench_paired.py --base "$base" --mode pages --out benchmarks/results/pages-paired.json
+uv run python benchmarks/bench_paired.py --base "$base" --mode panel --out benchmarks/results/panel-paired.json
+QT_QPA_PLATFORM=offscreen uv run python benchmarks/bench_delivery.py --out benchmarks/results/panel-delivery-pipe.json
+```
 
 ## Correctness checks
 
@@ -110,62 +104,30 @@ Measured on December 28, 2026 at `6576d11`, on AC power. The raw JSON is in
 - The same positions check the order: the best three and the best 30 are the first plays of the
   brute-force list, also with equal scores, and the 30 start with the same three.
 - One dense self-play board with a two-blank rack, checked against the full 204k list, also
-  matched exactly: 12,372 placements, found in 80 ms by the search and in 7.3 s by brute
-  force.
+  matched exactly: 12,372 placements.
 
 ## End to end
 
-```bash
-QT_QPA_PLATFORM=offscreen uv run python benchmarks/bench_e2e.py --mode inproc --events 40 --seed 3
-uv run python benchmarks/bench_e2e.py --mode screen --events 40 --seed 3
-```
+The [paired offscreen replay](../benchmarks/results/panel-paired.json) times the last stable
+frame of a change in the synthetic game through the matching update of the panel. Each run
+uses seed 3, six events and five measured changes. The controller reads frames at 10 Hz,
+checks stability and starts the solver on the second equal frame. The timing depends on
+when the next capture falls relative to the change.
 
-This measures the time from a stable change in the fake game window (the last animation frame
-drawn) to the matching result being published to the panel. The full app runs in one process:
-the live controller at 10 Hz, the recognizer, the solver worker process, the overlay and the
-panel. In in-process mode frames come straight from the fake game window; in screen mode they come
-from real screen capture.
+| Pair | First version run | Base median | Branch median | Base worst | Branch worst |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Base | 265.63 ms | 264.72 ms | 309.88 ms | 341.48 ms |
+| 2 | Branch | 266.02 ms | 267.56 ms | 340.01 ms | 341.90 ms |
 
-Measured on December 28, 2026 at `929ae90`. Each run has 40 game events. The seed sets the
-moves.
+The median fell in one pair and rose in the other. The worst sample was slower on the branch
+in both pairs. These short runs do not establish a bound on latency.
 
-| Mode | Seed | Position changes | Median | p95 | Worst | Stale results shown |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| in-process frames | 3 | 20 | 255 ms | 295 ms | 342 ms | 0 |
-| in-process frames | 4 | 23 | 172 ms | 268 ms | 268 ms | 0 |
-| real screen capture | 3 | 20 | 252 ms | 294 ms | 388 ms | 0 |
-| real screen capture | 4 | 23 | 197 ms | 288 ms | 302 ms | 0 |
-
-Every change got its result. The README uses the real-screen run with seed 3, the slower of the
-two. With the same seed, the run of October 20 measured 572 ms median, 619 ms p95 and 680 ms
-worst.
-
-- Most of the time is spent waiting on purpose. A position must look the same on three
-  consecutive frames at 10 Hz before it is trusted: 200 ms from the first of them to the third,
-  and up to 100 ms until the first. That last part depends on how far apart the timers of the
-  game window and of the loop start, which is different in each run. So two runs with the same
-  seed can differ by some tens of milliseconds. An opponent's move fades in, and its tiles read
-  the same before the last animation frame. The count starts earlier then, so these changes can
-  take less than 200 ms.
-- Reading takes 17 to 23 ms per frame ([vision](vision.md#measured-accuracy)) and the search takes a
-  few ms on the demo list. The search starts on the second equal frame, so its result is usually
-  ready at the third.
-- In the slowest change of seed 3, a rack tile is unclear. The benchmark answers the question
-  the way a player would, and the time includes the answer.
-- An earlier run of this seed on the real screen ran while other programs used the processor. One of
-  its 20 changes took 1,561 ms ([raw JSON](../benchmarks/results/e2e-screen-busy.json)). The run in
-  the table did not show it again, and the cause is not known.
-- The real-screen rows (`--mode screen`) are the full app, including real screen capture of the
-  fake game window and the overlay drawing ghost tiles on screen. The two runs sampled the
-  ghost-tile squares in 280 captures, and the largest mean difference from the game's own frame
-  was 5.2, which is animation noise; a captured ghost tile differs by tens. The overlay was
-  never captured.
-- After two quiet seconds the loop looks four times a second instead of ten, so the first move
-  after a pause can take up to 0.15 s longer. This benchmark does not measure that case.
-- Hardware and versions: Apple M5 Pro, 24 GB, macOS 26.6, Python 3.13.16, PySide6 6.12.0,
-  OpenCV 5.0.0.93, NumPy 2.5.4, mss 10.2.0. The raw JSON is in
-  `benchmarks/results/e2e-inproc.json` and `benchmarks/results/e2e-screen.json` (seed 3), and in
-  `e2e-inproc-seed4.json` and `e2e-screen-seed4.json` beside them.
+The earlier 40-event runs at `929ae90` saved summaries for in-process frames
+([seed 3](../benchmarks/results/e2e-inproc.json), [seed 4](../benchmarks/results/e2e-inproc-seed4.json))
+and real screen capture ([seed 3](../benchmarks/results/e2e-screen.json),
+[seed 4](../benchmarks/results/e2e-screen-seed4.json)). They reported no stale results.
+The README uses the real-screen run with seed 3. The screen runs also checked for ghost tiles
+in captured frames and found no overlay leaks.
 
 ## Letter League captures
 
@@ -200,9 +162,6 @@ first play would score less than the best one for 13 of the 40 racks below, by u
 
 **Moves.** On that board, 40 random racks gave 120 moves. The rules module agreed with each move
 and its score, and the top three were always the same as in a full enumeration.
-
-**Time.** At 100% (1856x1228 pixels), the first read, which finds the board, took 0.22 s. Later
-reads of the same frame took 5 ms (median of 15). A rack strip took 8 to 9 ms.
 
 `benchmarks/bench_discord.py` is an older check of two of these racks, and
 `uv run tilelens check-screen` times the same steps on your own screen.

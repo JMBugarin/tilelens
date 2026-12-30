@@ -1,6 +1,7 @@
 """The plays after the first three: found by a second search, and dropped with their position."""
 
 import queue
+import socket
 import time
 from dataclasses import replace
 from types import SimpleNamespace
@@ -142,11 +143,10 @@ def run_worker(monkeypatch, second):
         return second(result, generation) if top_k == PLAYS else result
 
     monkeypatch.setattr(MoveGenerator, "solve", patched)
-    monkeypatch.setattr(worker.sys, "setswitchinterval", lambda _seconds: None)
     jobs, results = queue.Queue(), queue.Queue()
     jobs.put((1, "a", EMPTY, "AEINRST", (), None))
     jobs.put(None)
-    worker._worker_main(str(PROFILE), None, jobs, results, generation, 10.0)
+    worker._worker_main(str(PROFILE), None, jobs, results.put, generation, 10.0)
     return [results.get_nowait() for _ in range(results.qsize())][1:]
 
 
@@ -219,8 +219,6 @@ def test_later_plays_wake_the_panel_before_the_next_look(live, changed, delay):
 
     app = QApplication.instance() or QApplication([])
     session = LiveSession(Settings(hz=8), region_provider=lambda: None)
-    import socket
-
     reader, writer = socket.socketpair()
     live.solver.result_fd = reader.fileno()
     session.controller = live.ctrl

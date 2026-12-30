@@ -65,7 +65,7 @@ class InlineSolver:
         pass
 
 
-def _worker_main(profile_path, words_path, jobs, results, generation, time_limit):
+def _worker_main(profile_path, words_path, jobs, send, generation, time_limit):
     try:
         from tilelens.rules.lexicon import lexicon_for
         from tilelens.rules.profile import load_profile
@@ -74,12 +74,10 @@ def _worker_main(profile_path, words_path, jobs, results, generation, time_limit
         lexicon = lexicon_for(profile, words_path)
         gen = MoveGenerator(profile, lexicon, use_cache=True)
     except Exception as exc:
-        results.put(("fatal", str(exc)))
+        send(("fatal", str(exc)))
         return
-    results.put(("ready", lexicon.version))
+    send(("ready", lexicon.version))
     parent = mp.parent_process()
-    # the queue sends from a thread, which must not wait for the longer search
-    sys.setswitchinterval(0.0001)
     while True:
         try:
             job = jobs.get(timeout=1.0)
@@ -91,7 +89,7 @@ def _worker_main(profile_path, words_path, jobs, results, generation, time_limit
             return
         g, pid, rows, rack, stamps, bounds = job
         if generation.value != g:
-            results.put(("cancelled", g, pid))
+            send(("cancelled", g, pid))
             continue
         deadline = time.monotonic() + time_limit
 
@@ -102,17 +100,17 @@ def _worker_main(profile_path, words_path, jobs, results, generation, time_limit
             finished_at = None
             res = _solve(gen, rows, rack, stamps, bounds, stop, FIRST)
             if generation.value == g and res.complete and len(res.moves) == FIRST:
-                results.put(("first", g, pid, replace(res, more=True)))
+                send(("first", g, pid, replace(res, more=True)))
                 longer = _solve(gen, rows, rack, stamps, bounds, stop, PLAYS)
                 finished_at = time.monotonic()
                 res = _extend(res, longer)
         except Exception as exc:
-            results.put(("error", g, pid, str(exc)))
+            send(("error", g, pid, str(exc)))
             continue
         if generation.value != g:
-            results.put(("cancelled", g, pid))
+            send(("cancelled", g, pid))
         else:
-            results.put(("done", g, pid, res, finished_at))
+            send(("done", g, pid, res, finished_at))
 
 
 class ProcessSolver:
@@ -132,14 +130,14 @@ class ProcessSolver:
         ctx = mp.get_context("spawn")
         self._generation = ctx.Value("q", 0)
         self._jobs = ctx.Queue()
-        self._results = ctx.Queue()
+        self._results, sender = ctx.Pipe(duplex=False)
         self._proc = ctx.Process(
             target=_worker_main,
             args=(
                 str(profile_path),
                 None if words_path is None else str(words_path),
                 self._jobs,
-                self._results,
+                sender.send,
                 self._generation,
                 time_limit,
             ),
@@ -147,6 +145,7 @@ class ProcessSolver:
             name="tilelens-solver",
         )
         self._proc.start()
+        sender.close()
         self._running: str | None = None
         self._pending: tuple | None = None
         self.ready = False
@@ -160,8 +159,7 @@ class ProcessSolver:
 
     @property
     def result_fd(self) -> int | None:
-        reader = getattr(self._results, "_reader", None)
-        return reader.fileno() if reader is not None and sys.platform != "win32" else None
+        return self._results.fileno() if sys.platform != "win32" else None
 
     def _send(self, pid, rows, rack, stamps, bounds) -> None:
         self._running = pid
@@ -184,10 +182,12 @@ class ProcessSolver:
 
     def poll(self) -> list[SolveOutcome]:
         out: list[SolveOutcome] = []
-        while True:
+        while not self.fatal and self._results.poll():
             try:
-                msg = self._results.get_nowait()
-            except queue.Empty:
+                msg = self._results.recv()
+            except (EOFError, OSError):
+                self.fatal = "solver process stopped"
+                self._running = self._pending = None
                 break
             kind = msg[0]
             if kind == "ready":
@@ -223,16 +223,17 @@ class ProcessSolver:
     def wait_ready(self, timeout: float = 30.0) -> bool:
         end = time.monotonic() + timeout
         while time.monotonic() < end and not self.ready and not self.fatal:
-            try:
-                msg = self._results.get(timeout=0.05)
-            except queue.Empty:
+            if not self._results.poll(0.05):
                 continue
-            if msg[0] == "ready":
-                self.ready, self.lexicon_version = True, msg[1]
-            elif msg[0] == "fatal":
-                self.fatal = msg[1]
+            try:
+                kind, value = self._results.recv()
+            except (EOFError, OSError):
+                self.fatal = "solver process stopped"
+                break
+            if kind == "ready":
+                self.ready, self.lexicon_version = True, value
             else:
-                self._results.put(msg)
+                self.fatal = value
         return self.ready
 
     def close(self) -> None:
@@ -243,3 +244,4 @@ class ProcessSolver:
         if self._proc.is_alive():
             self._proc.terminate()
             self._proc.join(timeout=2)
+        self._results.close()

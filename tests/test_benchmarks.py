@@ -123,3 +123,31 @@ def test_a_tile_in_view_counts_if_the_reader_calls_its_square_unseen(boards, mon
     views = 2 - whole["views_not_found"] - whole["views_without_a_position"]
     assert views > 0 and narrow["tiles"] == whole["tiles"]
     assert narrow["tiles_in_view_not_read"] == whole["tiles_in_view_not_read"] + views
+
+
+@pytest.mark.parametrize(
+    "name,metrics",
+    [
+        ("pages-initial", {"search_three", "search_thirty", "first_three", "whole_list"}),
+        ("pages-paired", {"search_three", "search_thirty", "first_three", "whole_list"}),
+        ("panel-paired", {"board_to_panel"}),
+    ],
+)
+def test_published_pairs_keep_the_samples_for_both_versions(name, metrics):
+    from statistics import median
+
+    path = Path(__file__).parents[1] / "benchmarks" / "results" / f"{name}.json"
+    report = json.loads(path.read_text())
+    assert report["base"] == "e2e19d0"
+    assert len(report["pairs"]) == (5 if name.startswith("pages-") else 2)
+    for pair in report["pairs"]:
+        assert pair["before"].keys() == pair["after"].keys()
+        for scenario, before in pair["before"].items():
+            after = pair["after"][scenario]
+            assert before.keys() == after.keys() == metrics
+            for metric in metrics:
+                assert len(before[metric]["samples_ms"]) == len(after[metric]["samples_ms"])
+                for result in (before[metric], after[metric]):
+                    samples = result["samples_ms"]
+                    assert min(samples) > 0 and len(samples) == result["n"]
+                    assert round(median(samples), 2) == result["median_ms"]
