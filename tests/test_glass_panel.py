@@ -598,3 +598,23 @@ def test_auto_place_beside_the_board_and_remembers_a_drag(qapp, plays):
     panel.reset_user_position()
     assert not panel.user_moved
     panel.close()
+
+
+@pytest.mark.parametrize("coverage", [Coverage.FULL, Coverage.PARTIAL])
+@pytest.mark.parametrize("compact", [False, True])
+@pytest.mark.parametrize("complete", [False, True])
+def test_panel_reports_search_and_coverage_on_every_page(qapp, plays, coverage, compact, complete):
+    panel = GlassPanel()
+    panel.set_compact(compact)
+    panel.show()
+    moves = many(plays, 8)
+    for count, selected in [(3, 0), (5, 0), (5, 3), (8, 7)]:
+        result = SearchResult(moves[:count], complete, 100, 0.01)
+        panel.show_snapshot(snap(plays, result=result, coverage=coverage), selected)
+        label = panel._bar.where if compact else panel.subtitle
+        assert label.isVisible()
+        assert ("found so far" in label.text()) == (not complete)
+        assert ("in view" in label.text()) == (coverage == Coverage.PARTIAL)
+        if not complete:
+            assert QFontMetricsF(label.font()).horizontalAdvance(label.text()) <= label.width()
+    panel.close()

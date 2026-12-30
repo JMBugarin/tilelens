@@ -81,11 +81,17 @@ _KIND = {ERROR: "error", ANSWER: "warning", INFO: "info"}
 def coverage_subtitle(snap: Snapshot | None) -> str:
     if snap is None or snap.status != Status.READY or snap.result is None:
         return "Highest-scoring plays"
+    if not snap.result.complete:
+        return (
+            "Best found so far · in view"
+            if snap.coverage == Coverage.PARTIAL
+            else "Best plays found so far"
+        )
     if snap.coverage == Coverage.PARTIAL:
         return "Best plays among squares in view"
-    if snap.coverage == Coverage.TRACKING and snap.result.complete:
+    if snap.coverage == Coverage.TRACKING:
         return "Best plays · partly remembered"
-    return "Highest-scoring plays" if snap.result.complete else "Best plays found so far"
+    return "Highest-scoring plays"
 
 
 @dataclass(frozen=True)
@@ -170,9 +176,9 @@ def view_of(snap: Snapshot | None, framed: bool = False, note: str = "") -> Pane
         if not moves:
             empty = _empty_reason(snap)
             caption = ""
-        elif detail == WAITING:
+        elif snap.result.complete and detail == WAITING:
             caption = "This suggestion stays until submit"
-        elif detail == "Updating":
+        elif snap.result.complete and detail == "Updating":
             caption = "Updating for newly seen squares"
         if held is not None:
             notes.insert(
@@ -1507,6 +1513,21 @@ class GlassPanel(GlassWindow):
         if view.moves:
             at = self._selected if 0 <= self._selected < len(view.moves) else 0
             self._bar.show_play(view.moves[at], at + 1, len(view.moves), view.held == at)
+            snap = self._snap
+            if not snap.result.complete or snap.coverage == Coverage.PARTIAL:
+                parts = (
+                    []
+                    if not snap.result.complete and snap.coverage == Coverage.PARTIAL
+                    else [f"{at + 1}/{len(view.moves)}"]
+                )
+                if not snap.result.complete:
+                    parts.append("found so far")
+                if snap.coverage == Coverage.PARTIAL:
+                    parts.append("in view")
+                self._bar.where.setToolTip(self._bar.where.text())
+                self._bar.where.set_text(" · ".join(parts))
+            else:
+                self._bar.where.setToolTip("")
             asks = view.chips is not None  # the letter keys are on the full panel only
             self._bar.dot.set_status(
                 "Check one tile" if asks else view.label, "warn" if asks else view.tone
