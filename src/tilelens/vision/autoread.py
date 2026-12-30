@@ -1127,8 +1127,10 @@ class ViewReader:
         color too, but another size. A sign over a played tile hides a part of it."""
         for r, row in enumerate(cells):
             for c, cell in enumerate(row):
+                if not cell.under:
+                    continue
                 rect, empty = grid.cell_rect(r, c), self.expected[r, c]
-                shape = shape_on(img, rect) if cell.under else None
+                shape = shape_on(img, rect)
                 if shape is not None:
                     color, sides, box = shape
                     off = float(np.linalg.norm(color - self.rack_lab[:3]))
