@@ -34,6 +34,7 @@ from tilelens.vision.recognizer import (
     TENTATIVE,
     UNKNOWN,
     UNSEEN,
+    Calibration,
     CellFix,
     CellRead,
     Reading,
@@ -272,6 +273,8 @@ class LiveController:
         self.last_frame_size: tuple[int, int] | None = None
         self.last_read_ms: float | None = None
         self.memory = BoardMemory()
+        if self._calibration is not None:
+            self.memory.recall(self._calibration.known_tiles, profile.height, profile.width)
         self._refining: tuple[str, dict] | None = None
         self.last_reading: Reading | None = None
         self._aligned_at = -1e9
@@ -357,6 +360,19 @@ class LiveController:
     def _answers_changed(self) -> None:
         if self.on_answers is not None:
             self.on_answers()
+
+    @property
+    def _calibration(self) -> Calibration | None:
+        cal = getattr(self.recognizer, "cal", None)
+        return cal if isinstance(cal, Calibration) else None
+
+    def _keep_tiles(self, new: bool = True) -> None:
+        """The calibration keeps the tiles that are known at an answer for a square. The loop
+        that starts with it knows them then, and tells this game from another one as this loop
+        does. new: this is such an answer; if not, the tiles that it has are brought up to date."""
+        cal = self._calibration
+        if cal is not None and (new or cal.known_tiles):
+            cal.known_tiles = self.memory.kept()
 
     def set_recognizer(self, recognizer: Recognizer) -> None:
         self.recognizer = recognizer
@@ -982,6 +998,7 @@ class LiveController:
             tile = None if answer == NO_TILE else (answer.upper(), answer.islower())
             self.recognizer.learn_from_corrections(frame, reading, {where: tile})
             self.memory.remember(*where, tile, reading.grid.pitch_x)
+            self._keep_tiles()
         self._answers_changed()
         still = self.hold is None and self._candidate_sig == self._stable_sig is not None
         self.rescan()
@@ -1194,6 +1211,7 @@ class LiveController:
             new_game = getattr(self.recognizer, "new_game", None)
             if new_game is not None:
                 new_game()
+        self._keep_tiles(new=False)
         reading = self.last_reading = self._read_frame(frame)
         self.last_grid = reading.grid  # the board can be at another place than for the old tiles
         self._another_board(reading)
@@ -1536,6 +1554,7 @@ class LiveController:
             return False
         frame = self._stable_frame
         letters = [BLANK if t.blank else t.letter for t in reading.rack]
+        typed = None
         if rack is not None:
             typed = [NO_TILE if ch == "-" else ch.upper() for ch in rack if not ch.isspace()]
             if len(typed) == len(letters):
@@ -1548,7 +1567,15 @@ class LiveController:
         consolidate = getattr(self.recognizer, "consolidate", None)
         if consolidate is not None:
             consolidate(reading, confirmed=True)
-        self._answers_changed()
+        try:
+            return self._corrected(reading, frame, board_fixes, rack_fixes, letters, typed)
+        finally:
+            if board_fixes:
+                self._keep_tiles()
+            self._answers_changed()
+
+    def _corrected(self, reading: Reading, frame, board_fixes, rack_fixes, letters, typed) -> bool:
+        """Confirm the position that the correction grid gives. typed: the rack, if it was."""
         fixes = {k: as_fix(v) for k, v in board_fixes.items()}
         cells, submitted = [], True
         for r, row in enumerate(reading.cells):
@@ -1573,7 +1600,7 @@ class LiveController:
             return True
         placed = reading.placed()
         board = Board(len(cells[0]), len(cells), cells, placed.stamps, placed.bounds)
-        if rack is not None:
+        if typed is not None:
             letters = typed
         else:
             for i, ch in (rack_fixes or {}).items():

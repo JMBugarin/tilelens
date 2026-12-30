@@ -21,7 +21,7 @@ pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
 from PySide6.QtCore import QPoint, QRect  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 from test_game_interface import NoSearch  # noqa: E402
-from test_not_a_tile import ODD, on_board, rack_screen  # noqa: E402
+from test_not_a_tile import ODD, SIDE, as_tile, copied, on_board, rack_screen, without  # noqa: E402
 
 from tilelens.capture.source import CallableSource  # noqa: E402
 from tilelens.paths import calibration_dir  # noqa: E402
@@ -691,12 +691,22 @@ class Play:
         )
         self.session.solver = Idle()
         assert self.session.start()
+        self.own_clock()
+
+    def own_clock(self):
+        """The loop looks only when the test does, at the test's time. A reload makes a new loop."""
         self.session.timer.stop()
         self.session.controller.clock = lambda: self.now
 
     @property
     def cal(self):
         return self.session.recognizer.cal
+
+    def tile(self, square):
+        """What the search takes for this square."""
+        board = self.session.snapshot.board
+        tile = "wall" if board.is_unknown(*square) else board.get(*square)
+        return tile if tile in (None, "wall") else tuple(tile)
 
     def look(self, looks=12, save_due=False):
         """What the panel asks about after a while. save_due: each look is one that can save
@@ -816,6 +826,8 @@ def ended(game, end):
         (cell_screen, "cell", ODD, NO_TILE, True),
         (cell_screen, "cell", ODD, "E", True),
         (cell_screen, "cell", ODD, "e", False),
+        (cell_screen, "cell", ODD, "q", True),
+        (cell_screen, "cell", ODD, "Z", False),
     ],
 )
 def test_an_answer_is_in_the_file_at_once(play, frame, kind, where, answer, save_due):
@@ -832,9 +844,205 @@ def test_an_answer_is_in_the_file_at_once(play, frame, kind, where, answer, save
     if kind == "rack":
         others = "".join(ch for i, ch in enumerate("ANJAIKW") if i != where)
         assert snap.rack == Counter(others + answer)
-    else:  # the file has the shape of the letter; that the tile is a blank, only the loop knows
-        tile = snap.board.get(*where)
-        assert (tile and tile[0]) == (answer.upper() or None)
+    else:
+        assert game.look() == []
+        assert later.tile(where) == game.tile(where) == as_tile(answer)
+
+
+def in_the_panel(game, tile, square=ODD, others=()):
+    """others: the squares that the panel asks about too."""
+    assert sorted(game.look()) == sorted(("cell", sq) for sq in (square, *others))
+    answer = NO_TILE if tile is None else tile[0].lower() if tile[1] else tile[0]
+    assert game.session.confirm_tile("cell", square, answer)
+
+
+def in_the_grid(game, tile):
+    """The correction grid: the loop shows it if it may not leave an unclear tile out."""
+    game.session.controller.soft = False
+    game.look()
+    snap = game.session.snapshot
+    assert snap.status == Status.CHECK and ODD in snap.reading.uncertain_cells
+    assert game.session.controller.apply_corrections({ODD: tile}, asked=snap.reading)
+
+
+def no_end(session):
+    """The app is killed: it gets no call at all."""
+
+
+def a_closed_panel(session):
+    session.panel.close()
+    session.overlay.close()
+
+
+def a_new_automatic_calibration(session):
+    """As the calibration window does it for a calibration that was automatic."""
+    cal = copy.deepcopy(session.recognizer.cal)
+    add_screen(cal, gameui.screen(bag_at=None), session.profile, "ANJAIKW")
+    session.set_calibration(cal)
+
+
+def profile_and_back(session):
+    was = session.settings.profile, session.settings.calibration
+    another_profile(session)
+    session.settings.profile, session.settings.calibration = was
+    session.reload()
+
+
+def a_rescan(session):
+    """It takes back only what the player called no tile."""
+    session.rescan()
+
+
+GOES_ON = [
+    no_end,
+    a_closed_panel,
+    a_rescan,
+    new_words,
+    profile_and_back,
+    a_new_automatic_calibration,
+]
+ALL_ENDS = [quit_, another_profile, *GOES_ON]
+BLANK_E, BLANK_Q = ("E", True), ("Q", True)
+
+
+@pytest.mark.parametrize(
+    "tile, how, looks, end",
+    [
+        *((BLANK_E, in_the_panel, 0, end) for end in ALL_ENDS),
+        *((BLANK_E, in_the_grid, 0, end) for end in ALL_ENDS),
+        *((BLANK_Q, in_the_panel, 3, end) for end in (no_end, new_words, profile_and_back)),
+        *((BLANK_Q, in_the_grid, 3, end) for end in (quit_, a_rescan, a_new_automatic_calibration)),
+        (("Z", False), in_the_panel, 3, new_words),
+        (("E", False), in_the_grid, 0, no_end),
+        (("Z", False), in_the_grid, 3, a_new_automatic_calibration),
+        (None, in_the_grid, 0, no_end),
+        (None, in_the_grid, 3, new_words),
+    ],
+    ids=lambda x: getattr(x, "__name__", None),
+)
+def test_what_a_square_was_named_stays_when_the_session_ends(play, tile, how, looks, end):
+    """Also that its tile is a blank, which the picture does not show. The next session does not
+    ask, and neither does the same one with its new loop or its new reader."""
+    game = play(cell_screen())
+    how(game, tile)
+    assert (game.look(1 + looks), game.tile(ODD)) == ([], tile)
+    end(game.session)
+    if end in GOES_ON:
+        game.own_clock()
+        assert (game.look(), game.tile(ODD)) == ([], tile)
+    for _ in range(2):  # the second start has what the first one left
+        later = play(cell_screen())
+        assert (later.look(), later.tile(ODD)) == ([], tile)
+
+
+@pytest.mark.parametrize("end", [no_end, quit_, new_words, a_new_automatic_calibration])
+@pytest.mark.parametrize(
+    "named",
+    [
+        {ODD: BLANK_E, SIDE: BLANK_Q},
+        {SIDE: BLANK_Q, ODD: BLANK_E},
+        {SIDE: ("Z", False), ODD: BLANK_Q},
+        {ODD: None, SIDE: BLANK_E},
+    ],
+    ids=["two blanks", "the other order", "a letter first", "no tile first"],
+)
+def test_each_named_square_stays_when_the_session_ends(play, named, end):
+    """The panel asks about two squares. The answers come in two looks, in either order."""
+
+    def signs():
+        return gameui.screen(bag_at=None, world=on_board(ODD, on_board(SIDE, text="%")))
+
+    def tiles(game):
+        return game.look(), {square: game.tile(square) for square in named}
+
+    game = play(signs())
+    first, second = named
+    in_the_panel(game, named[first], first, [second])
+    in_the_panel(game, named[second], second)
+    assert tiles(game) == ([], named)
+    end(game.session)
+    if end in GOES_ON:
+        game.own_clock()
+        assert tiles(game) == ([], named)
+    assert tiles(play(signs())) == ([], named)
+
+
+def tile_on(square, world=None):
+    """A real tile of the game on the square: the E of DENIED."""
+    return gameui.screen(bag_at=None, world=copied((22, 27), square, world))
+
+
+VIEWS = [(1.0, 60, 90), (1.4, -300, -200), (0.8, 60, 250)]
+LATER = {
+    "the same": cell_screen,
+    **{f"view {v}": lambda v=v: gameui.screen(*v, bag_at=None, world=on_board(ODD)) for v in VIEWS},
+    "the sign is gone": lambda: gameui.screen(bag_at=None),
+    "another sign": lambda: gameui.screen(bag_at=None, world=on_board(ODD, text="%")),
+    "a real tile": lambda: tile_on(ODD),
+    "another game": lambda: gameui.screen(bag_at=None, world=without((21, 23), on_board(ODD))),
+    "another game, a real tile": lambda: tile_on(ODD, without((21, 23), gameui.board())),
+}
+
+
+def shown(game, frame):
+    """What the session asks and takes for each square that it knows."""
+    game.frame = frame
+    asks, snap = game.look(), game.session.snapshot
+    rows, cols = range(snap.board.height), range(snap.board.width)
+    known = {(r, c): game.tile((r, c)) for r in rows for c in cols}
+    return asks, snap.status, {sq: tile for sq, tile in known.items() if tile != "wall"}
+
+
+@pytest.mark.parametrize(
+    "tile, picture",
+    [
+        *((BLANK_E, picture) for picture in LATER),
+        (BLANK_Q, f"view {VIEWS[1]}"),
+        (BLANK_Q, "another game"),
+        (("E", False), f"view {VIEWS[2]}"),
+        (("E", False), "another sign"),
+        (("E", False), "a real tile"),
+    ],
+)
+def test_the_next_session_reads_as_the_session_of_the_answer(play, tile, picture):
+    """Whatever the game shows then. The answer counts for its tile in each view, and it ends
+    with the game. The first session knows more squares that are out of view, and no others."""
+    game = play(cell_screen())
+    in_the_panel(game, tile)
+    later = play(cell_screen())
+    frame = LATER[picture]()
+    then, now = shown(game, frame), shown(later, frame)
+    assert now[:2] == then[:2]
+    assert len(now[2]) > 100 and now[2].items() <= then[2].items()
+    if picture == "the same" or picture.startswith("view"):
+        assert (then[0], then[2][ODD]) == ([], tile)
+        assert shown(later, cell_screen())[2][ODD] == shown(later, frame)[2][ODD] == tile
+    if picture.startswith("another game"):
+        assert then[2][ODD] != BLANK_E
+
+
+@pytest.mark.parametrize("then", [None, quit_, new_words], ids=["a look that saves", *ENDS_IDS[:2]])
+@pytest.mark.parametrize("tile", [BLANK_E, ("Z", False)])
+def test_what_a_square_was_named_leaves_the_file_with_its_game(play, writes, tile, then):
+    game = play(cell_screen())
+    writes.clear()
+    in_the_panel(game, tile)
+    game.look(3, save_due=True)
+    assert writes == [game.file]  # for the answer, and none for a look after it
+    kept = Calibration.load(game.file)
+    assert list(kept.board_fixes) == [ODD] and ODD in kept.known_tiles
+    game.frame = LATER["another game"]()
+    game.look()
+    assert writes == [game.file]
+    if then is None:
+        game.look(3, save_due=True)
+    else:
+        then(game.session)
+    assert writes == [game.file] * 2
+    kept = Calibration.load(game.file)
+    assert not kept.board_fixes and not kept.known_tiles
+    later = play(cell_screen())
+    assert later.look() == [] and later.tile(ODD) == (tile[0], False)
 
 
 @pytest.mark.parametrize("save_due", [False, True])
@@ -1054,12 +1262,14 @@ def test_a_reader_that_was_changed_for_another_is_saved_when_the_session_ends(
     assert (tmp_path / "cal.json").read_text() == reader.cal.to_json()
 
 
-def test_corrections_of_the_check_window_are_in_the_file_at_once(qapp, calibration, tmp_path):
+def test_corrections_of_the_check_window_are_in_the_file_at_once(
+    qapp, calibration, tmp_path, writes
+):
     letter = min(t.letter for t in FakeGame(seed=5).position()[0].tiles() if not t.blank)
     lacking = copy.deepcopy(calibration)
     lacking.templates.pop(letter)
     lacking.rack_templates.pop(letter, None)
-    session, game, _, _ = make(qapp, lacking, tmp_path)
+    session, game, frame, _ = make(qapp, lacking, tmp_path)
     session.controller.soft = False  # each unclear tile goes to the check window
     session._saved_at = float("inf")
     reading = until(qapp, session, (Status.CHECK,)).reading
@@ -1067,8 +1277,22 @@ def test_corrections_of_the_check_window_are_in_the_file_at_once(qapp, calibrati
     fixes = {square: game.board.get(*square) for square in reading.uncertain_cells}
     rack = [tile for tile in game.rack if tile is not None]
     rack_fixes = {i: rack[i] for i, tile in enumerate(reading.rack) if tile.uncertain}
+    writes.clear()
     assert fixes and session.controller.apply_corrections(fixes, rack_fixes=rack_fixes)
-    cal = session.recognizer.cal
+    cal, file = session.recognizer.cal, tmp_path / "cal.json"
     assert cal.templates[letter]
-    assert (tmp_path / "cal.json").read_text() == cal.to_json()
-    session.stop()
+    assert writes == [file] and file.read_text() == cal.to_json()
+    # the next start, with the reader of a calibration by hand: it knows the tiles of this game
+    later = LiveSession(
+        Settings(calibration=str(file)),
+        source=CallableSource(lambda: frame["img"]),
+        region_provider=session.region_provider,
+        use_process=False,
+    )
+    assert later.start() and later.controller.memory.tiles == session.controller.memory.tiles
+    assert fixes.keys() <= later.controller.memory.tiles.keys()
+    snap = until(qapp, later)
+    assert snap.status == Status.READY and snap.board == session.snapshot.board
+    assert later.controller.memory.tiles.keys() == session.controller.memory.tiles.keys()
+    for each in (later, session):
+        each.stop()

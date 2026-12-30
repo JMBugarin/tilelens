@@ -166,6 +166,18 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   confirmed reading keeps that letter (played tiles never change). An unclear square's guess
   is not part of the position's signature, so a guess that changes from frame to frame does
   not restart the reading.
+- **A named square after a restart.** The calibration keeps the tiles that were known on the
+  board at the last answer for a square, with the tiles that the player named. The reader for
+  automatic calibrations also keeps each of these answers with its shape: the square, the
+  letter and whether the tile is a blank. After a restart TileLens knows those tiles again. It
+  then reads the named square as before, also if the picture does not show that the tile is a
+  blank. If those squares show other tiles, the board is another game, and the answers end with
+  the old game. Rescan does not delete them. A new calibration by hand does, and a new
+  automatic calibration keeps them. At a zoom where the shape on the named square cannot be
+  read, a new session leaves that square out of the suggestions until a view shows it in the
+  size of the answer. The reader for a calibration by hand keeps no shape with the answer. It
+  knows a blank only by its look. So there the answer "blank" for a tile that looks normal does
+  not hold, in the session of the answer and after a restart.
 - **Not a tile.** The answer is kept with the calibration: the shape, its color, the color
   under it, its square and its place on the screen. The same picture is then left out when the
   board moves, at another zoom and in the next game. A picture that clearly matches a letter is
@@ -173,7 +185,8 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   answers.
 - **When the calibration file is written.** Each answer in the panel or in the correction grid
   goes to the file at once, and so does a Rescan. What TileLens learns from play goes there at
-  most every 5 seconds, and when TileLens quits or loads another profile or word list.
+  most every 5 seconds, and when TileLens quits or loads another profile or word list. The end
+  of a game, which takes the named squares away, goes there in the same way.
 - **The game's own icons.** A shape counts as a rack tile only if it fills its box like a tile
   and has the size of the rack tiles that were seen before. A row of played tiles is not the
   rack if another row is there. On the board, a color that runs across the edge of a square

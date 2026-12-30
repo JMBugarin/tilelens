@@ -570,6 +570,8 @@ class LiveSession(QObject):
             sum(len(v) for v in cal.empty_glyphs.values()),
             [n.spot for n in cal.no_tiles],
             len(cal.blanks),
+            [(square, len(fixes)) for square, fixes in cal.board_fixes.items()],
+            list(cal.known_tiles),
         )
         if mark != self._saved_mark and self._save_calibration():
             self._saved_mark = mark
