@@ -361,14 +361,15 @@ class Placer:
     def _steps(self, view: View | None = None) -> Iterator[float]:
         """The newest look and what is left to do. Effects of the game can hide or change a
         square for a moment, so a reason to stop must stay."""
-        until = self.clock() + STAYS
+        since = None
         while True:
             if view is None:
                 view = yield from self._settled()
             try:
                 return view, self._plan(view)
             except CannotPlace:
-                if self.clock() >= until:
+                since = self.clock() if since is None else since
+                if self.clock() >= since + STAYS:
                     raise
             view = None
 
@@ -468,8 +469,10 @@ class Placer:
                 with contextlib.suppress(CannotPlace):
                     return self._plan(view)
             # a clicked tile stays in the rack: the tile at its place is no other one
-            rest = (t for t in view.rack if not _near(self._from, t.at, t.width / 2))
-            self._plan(replace(view, rack=tuple(rest)))
+            rest = tuple(t for t in view.rack if not _near(self._from, t.at, t.width / 2))
+            # or it lies under a cover, if the rack still has as many tiles as at the pickup
+            under = len(rest) + view.covered == len(self._seen.rack) + self._seen.covered
+            self._plan(replace(view, rack=rest, covered=view.covered - under))
 
         while True:
             yield from self._glide(at)

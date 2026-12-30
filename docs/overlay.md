@@ -147,7 +147,8 @@ rack that closes its gaps, two equal letters or a tile of the play that you laid
 special care. A tile counts as laid only when a look shows it out of the rack and on its square. A
 shorter rack alone is no proof. A letter on the square alone is no proof either: if more letters
 of the play show on their squares than tiles left the rack, TileLens waits half a second for a
-look that agrees, and then it stops. The game's outlines, puffs, speech bubble and growing play
+look that agrees, and then it stops. A rack tile that something covers in part is still in the
+rack, also if TileLens cannot read it. The game's outlines, puffs, speech bubble and growing play
 button can hide the square: TileLens waits up to 2 seconds for it. If the square is still hidden
 then, TileLens stops, and the panel asks you to check that square in the game. It does not say
 that the word is on the board. A tile that a look showed on its square stays laid if something

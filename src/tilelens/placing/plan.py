@@ -120,7 +120,7 @@ def plan(
     _same_board(own, board, view)
     seen = Counter(t.letter for t in view.rack if t.letter != UNCLEAR)
     gone, missing = rack - seen, rack.total() + unread + covered - len(view.rack)
-    out = missing - min(covered, view.covered)  # so many can lie on the board
+    out = missing - view.covered  # so many can lie on the board
     todo, lying, unclear = [], Counter(), []
     for square, tile in own.items():
         name = square_name(*square)
@@ -142,11 +142,11 @@ def plan(
         if gone[_kind(tile)] <= lying[_kind(tile)] or lying.total() >= out:
             raise CannotPlace(f"Square {square_name(tile.row, tile.col)} is hard to read")
         lying[_kind(tile)] += 1
-    if (seen + lying - rack).total() > unread + covered:
+    if (seen + lying - rack).total() > unread + covered or out < 0:
         raise CannotPlace("The rack has changed")
     if lying.total() > out:
         raise CannotPlace(MORE_LIE)
-    if (loose := missing - view.covered - lying.total()) > 0:
+    if (loose := out - lying.total()) > 0:
         raise CannotPlace(
             "A tile of your rack lies on another square. Take it back"
             if loose == 1

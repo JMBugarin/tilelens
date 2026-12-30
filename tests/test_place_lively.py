@@ -7,6 +7,7 @@ import copy
 import time
 from functools import lru_cache
 
+import cv2
 import numpy as np
 import pytest
 
@@ -505,3 +506,30 @@ def test_a_cover_that_comes_or_goes_on_an_unused_rack_tile_does_not_stop_the_han
     p.place(next(i for i, m in enumerate(p.moves) if p.in_view(m) and len(m.tiles) > 2
                  and unused not in {t.letter for t in m.tiles}))  # fmt: skip
     assert len(p.game.tentative) > 2 and p.game.tentative == wants(p.session.placer.play)
+
+
+@pytest.mark.parametrize("theme, turned", [("apricot", True), ("meadow", False)])
+def test_a_covered_tile_of_the_play_does_not_lie_where_a_tile_shows(begin, theme, turned):
+    """While the last tile is in the rack, something hides its upper edge, and its square shows a
+    picture of it, or a tile with no letter that can be read. The word is not on the board then."""
+    p = begin(theme=theme, rack="STONEAR")
+    play = next(m for m in p.some(across, down) if len({t.letter for t in m.tiles}) > 2)
+    slots = {(t.row, t.col): p.game.rack.index(t.letter) for t in play.tiles}
+
+    def picture():
+        img = p.window.current_frame()
+        if len(p.game.tentative) == len(play.tiles) - 1 and not p.hand.down:
+            square = next(sq for sq in slots if sq not in p.game.tentative)
+            x, y, w, h = p.game.geometry.rack_slots[slots[square]]
+            cx, cy, cw, ch = (round(v) for v in p.game.geometry.cell_rect(*square))
+            tile = img[y : y + h, x : x + w][:: -1 if turned else 1, :: -1 if turned else 1]
+            img[cy + 1 : cy + ch - 1, cx + 1 : cx + cw - 1] = cv2.resize(tile, (cw - 2, ch - 2))
+            img[y - 6 : y + round(0.12 * h), x - 3 : x + w + 3] = 60
+        return img
+
+    p.ctrl.source = p.session._custom_source = CallableSource(picture)
+    said = []
+    p.session.toast = lambda text, *a, **k: said.append(text)
+    p.place(next(i for i, m in enumerate(p.moves) if wants(m) == wants(play)))
+    assert len(p.game.tentative) == len(play.tiles) - 1 and not said
+    assert p.note

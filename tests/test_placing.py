@@ -199,6 +199,23 @@ def test_a_rack_tile_that_something_covers_or_uncovers_is_not_gone(before, now, 
             steps(rack, "XSE?" + "Q" * (not now))
 
 
+@pytest.mark.parametrize("before", [0, 1])
+@pytest.mark.parametrize("hides", ["S", "E", "?", "SE", "SE?"])
+@pytest.mark.parametrize("shows", ["", "letter", BLANK])
+def test_a_covered_rack_tile_of_the_play_is_still_in_the_rack(before, hides, shows):
+    """Something hides these rack tiles in part, and their squares show a tile. `before`: Q was
+    hidden when the play was found, and it is still."""
+    letters = {"S": ((4, 3), "S"), "E": ((5, 3), "E"), "?": ((6, 3), "e")}
+    tiles = {letters[ch][0]: letters[ch][1] if shows == "letter" else shows for ch in hides}
+    rack = "".join(ch for ch in "XSE?" if ch not in hides)
+    look = replace(view(rack_of(rack), tiles), covered=len(hides) + before)
+    with pytest.raises(CannotPlace, match=rf"{MORE_LIE}|hard to read"):
+        plan(SEES, CAT, Counter("XSE?"), look, covered=before)
+    # the same look without the covers: these tiles left the rack
+    left = plan(SEES, CAT, Counter("XSE?"), replace(look, covered=before), covered=before)
+    assert len(left) == 3 - len(hides)
+
+
 def test_a_blank_without_a_letter_lies_on_its_square():
     shown = view(rack_of("X"), {(4, 3): "S", (5, 3): "E", (6, 3): BLANK})
     assert plan(SEES, CAT, Counter("XSE?"), shown) == []
@@ -316,6 +333,24 @@ def test_a_cover_on_a_rack_tile_that_the_play_leaves_does_not_stop_the_hand(when
     table.see = see
     assert table.run(*SEAT_BLANK, covered="C" if when in ("goes", "stays") else "") == ""
     assert table.game.tentative == {(r, c): (ch, bool(b)) for r, c, ch, *b in SEAT_BLANK}
+
+
+@pytest.mark.parametrize("tiles", [[(6, 6, "S")], [(6, 5, "E"), (6, 6, "S"), (6, 7, "E")]])
+@pytest.mark.parametrize("nth", [0, 1, 2])
+def test_a_cover_on_the_tile_that_the_game_holds_selected_does_not_stop_the_hand(nth, tiles):
+    """It comes after the click on that rack tile, and it goes when the tile lies."""
+    table = Table(way=Placing(tiles="click"))
+
+    def see():
+        seen, game = truth(table.game), table.game
+        if not game.picked or len(game.tentative) != nth % len(tiles):
+            return seen
+        left = tuple(tile for tile in seen.rack if tile.at != seen.picked)
+        return replace(seen, rack=left, covered=1)
+
+    table.see = see
+    assert table.run(*tiles) == ""
+    assert table.game.tentative == wanted(tiles)
 
 
 @pytest.mark.parametrize("closes", [False, True])

@@ -6,6 +6,7 @@ against what the placer believes."""
 
 import math
 from collections import Counter, deque
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import NamedTuple
 
@@ -13,6 +14,7 @@ import pytest
 from test_placing import PICKER, PLAYER, Table, play, player_does, rack_on_top, shown_now, wanted
 
 from tilelens.placing.placer import LATE, SHAKE, STILL_SELECTED
+from tilelens.placing.plan import UNCLEAR
 from tilelens.rules.profile import BLANK, Placing
 from tilelens.state.names import square_name
 
@@ -552,6 +554,37 @@ def a_tile_appears(right, down, letter="Q", far=None):
     return Fault(fault)
 
 
+def a_cover_and_a_shape(shape=None, looks=None):
+    """For so many looks, or for good, something hides the rack tile of the next step in part, and
+    its square shows this shape, or its letter. The tile is still in the rack."""
+
+    def fault(table):
+        game, to, see, left = table.game, target(table), table.see, [looks]
+        slots = [n for n, tile in enumerate(game.rack) if to and tile == kind_of(table.want[to])]
+        if not slots:
+            return
+        slot, letter = slots[0], table.want[to][0]
+        x, y, w, h = game.geometry.rack_slots[slot]
+
+        def seen():
+            view = see()
+            if view is None or game.rack[slot] is None or to in game.tentative or left[0] == 0:
+                return view
+            left[0] = left[0] and left[0] - 1
+            table.seen.changed = True
+            rack = tuple(tile for tile in view.rack if tile.at != (x + w / 2, y + h / 2))
+            tiles = view.tiles | {to: letter if shape is None else shape}
+            return replace(view, rack=rack, covered=1, tiles=tiles)
+
+        table.see = seen
+        shown_now(table)
+
+    def short(table):
+        return looks is not None and looks * table.each_look < 0.45
+
+    return Fault(fault, goes_on=short)
+
+
 def the_game_lays_it_elsewhere(right=0, down=0, times=1):
     """From here on the game lays so many tiles that are let go on the board beside that place,
     or it puts them back in the rack. The hand tries a tile once more."""
@@ -627,6 +660,7 @@ FAULTS = {
     "the game drops the tile on the next square": the_game_lays_it_elsewhere(right=1),
     "the game puts the tile back in the rack": the_game_lays_it_elsewhere(),
     "the game shows no letter list": Fault(no_letter_list, "Choose"),
+    "a cover on the rack tile and a shape on its square": a_cover_and_a_shape(UNCLEAR),
     **{
         f"hand.{kind} raises {'once' if times else 'each time'}": the_system_refuses(kind, times)
         for times in (1, None)
@@ -643,6 +677,14 @@ MORE = {
     "a tile appears far from the play": a_tile_appears(0, 0, "Z", far=(1, 12)),
     "a tile with the letter of the next tile appears on its square": a_tile_appears(0, 0, None),
     "a tile with the letter of the next tile appears beside it": a_tile_appears(1, 0, None),
+    "a cover on the rack tile and its letter on its square": a_cover_and_a_shape(),
+    "a cover on the rack tile and a blank on its square": a_cover_and_a_shape(BLANK),
+    **{
+        f"a cover on the rack tile and a shape on its square for {looks} looks": (
+            a_cover_and_a_shape(UNCLEAR, looks)
+        )
+        for looks in (3, 8, 12)
+    },
     "the game puts each tile back in the rack": the_game_lays_it_elsewhere(times=None),
     "the game takes no letter": Fault(the_game_takes_no_letter, "Choose"),
     **{
