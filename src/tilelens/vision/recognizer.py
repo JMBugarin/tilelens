@@ -212,6 +212,16 @@ class Calibration:
     tile_backgrounds: list[np.ndarray] = field(default_factory=list)
     no_tiles: list[NoTile] = field(default_factory=list)
     blanks: list[np.ndarray] = field(default_factory=list)  # rack tiles that the player named so
+    # what the player said that a square shows, each with the shape that it was said of: the
+    # letter (None: no tile lies there) and whether the tile is a blank
+    board_fixes: dict[tuple[int, int], list[tuple[np.ndarray, str | None, bool]]] = field(
+        default_factory=dict
+    )
+    # the tiles of the board at the last of these answers: letter, blank, pixels per square and
+    # how well the letter matched (None: the player named it). They tell that game from another.
+    known_tiles: dict[tuple[int, int], tuple[str, bool, float, float | None]] = field(
+        default_factory=dict
+    )
     version: int = 1
 
     def add_tile_background(self, lab: np.ndarray, close: float = 10.0) -> bool:
@@ -307,6 +317,15 @@ class Calibration:
                 None if self.blank_value_ink is None else self.blank_value_ink.tolist()
             ),
             "value_ink": None if self.value_ink is None else self.value_ink.tolist(),
+            "board_fixes": [
+                [int(r), int(c), enc(vec), letter, bool(blank)]
+                for (r, c), fixes in self.board_fixes.items()
+                for vec, letter, blank in fixes
+            ],
+            "known_tiles": [
+                [int(r), int(c), letter, bool(blank), float(size), score]
+                for (r, c), (letter, blank, size, score) in self.known_tiles.items()
+            ],
         }
         return json.dumps(data)
 
@@ -327,6 +346,9 @@ class Calibration:
             v = img.ravel() - img.mean()
             return (v / max(np.linalg.norm(v), 1e-6)).astype(np.float32)
 
+        board_fixes: dict = {}
+        for r, c, vec, letter, blank in d.get("board_fixes", []):
+            board_fixes.setdefault((r, c), []).append((dec(vec), letter, blank))
         return cls(
             profile_fingerprint=d["profile_fingerprint"],
             image_size=tuple(d["image_size"]),
@@ -364,6 +386,11 @@ class Calibration:
             value_ink=(
                 None if d.get("value_ink") is None else np.array(d["value_ink"], np.float32)
             ),
+            board_fixes=board_fixes,
+            known_tiles={
+                (r, c): (letter, blank, size, score)
+                for r, c, letter, blank, size, score in d.get("known_tiles", [])
+            },
             version=int(d.get("version", 1)),
         )
 

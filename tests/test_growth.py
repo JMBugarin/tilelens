@@ -33,7 +33,7 @@ from tilelens.synth.themes import THEMES
 from tilelens.synth.views import ViewSpec, random_view, render_view, with_appearance
 from tilelens.vision.autoread import ViewReader
 from tilelens.vision.lexfix import drop_isolated
-from tilelens.vision.locate import BoardHint, BoardNotFound, locate_board
+from tilelens.vision.locate import BoardHint, BoardNotFound, _register, locate_board
 from tilelens.vision.recognizer import Calibration
 
 FIXTURES = Path(__file__).parent / "fixtures" / "discord"
@@ -537,6 +537,37 @@ def test_a_packed_board_stays_where_it_was_behind_a_window(
     view = reader.locate(window_around(grid, img, r0, c0, rows, cols))
     squares = [(r, c) for r in range(r0, r0 + rows) for c in range(c0, c0 + cols)]
     assert same_squares(view, grid, squares)
+
+
+@pytest.fixture
+def noisy_correlations(monkeypatch):
+    """Float32 template matches can fall just short of a whole number on x86."""
+    match = cv2.matchTemplate
+
+    def slightly_low(*args, **kwargs):
+        return match(*args, **kwargs) * (1 - 1e-6)
+
+    monkeypatch.setattr(cv2, "matchTemplate", slightly_low)
+
+
+def test_three_of_five_hits_survive_roundoff(grown_profile, grown, noisy_correlations):
+    with pytest.raises(BoardNotFound, match="too few board squares"):
+        locate_board(packed(*grown, 0.7, "d", 94), grown_profile)
+
+    grid, img = grown
+    img = with_tiles(grid, img, 0.4, 57)
+    reader = new_reader(grown_profile)
+    reader.read(img)
+    view = reader.locate(window_around(grid, img, 17, 19, 8, 7))
+    assert same_squares(view, grid, [(r, c) for r in range(17, 25) for c in range(19, 26)])
+
+
+def test_a_quarter_margin_survives_roundoff(noisy_correlations):
+    # Four premiums score 12. Three premiums, one miss and three plain squares score 9.
+    lattice = np.array([[0, 0, 0, 1, 1, 1, 1]])
+    layout = np.array([[1, 1, 1, 1, 0, 0, 0, 1, 1, 1, 2]])
+    _, hits, total, margin = _register(lattice, layout, plain=0, n_classes=3)
+    assert (hits, total, margin) == (4, 4, 0.25)
 
 
 # right and down

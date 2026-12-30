@@ -63,6 +63,27 @@ class BoardMemory:
         self.tiles: dict[tuple[int, int], KnownTile] = {}
         self.unclear: dict[tuple[int, int], set[str]] = {}  # square: what its tile can be
 
+    def kept(self) -> dict[tuple[int, int], tuple[str, bool, float, float | None]]:
+        """The tiles as a calibration keeps them: without their numbers, which are read again."""
+        return {
+            square: (t.letter, t.blank, float(t.size), None if t.score == NAMED else float(t.score))
+            for square, t in self.tiles.items()
+        }
+
+    def recall(
+        self,
+        kept: Mapping[tuple[int, int], tuple[str, bool, float, float | None]],
+        rows: int,
+        cols: int,
+    ) -> None:
+        """Know the tiles that a calibration kept, as if this memory had seen them. The profile
+        can give the board another size since then: a square that it does not have is left out."""
+        self.tiles = {
+            (r, c): KnownTile(letter, blank, size, NAMED if score is None else score)
+            for (r, c), (letter, blank, size, score) in kept.items()
+            if 0 <= r < rows and 0 <= c < cols
+        }
+
     def shift(self, down: int, across: int, rows: int, cols: int) -> None:
         """The view before was placed wrongly: its tiles move to their squares. Which other
         squares it showed does not count."""
