@@ -1,4 +1,5 @@
 import dataclasses
+import math
 import os
 import string
 from itertools import pairwise, product
@@ -703,7 +704,7 @@ def test_only_a_click_on_the_word_of_the_compact_bar_places(mouse, scale, select
         counts[inside] += 1
         m.placed.clear()
         m.panel.set_compact(True)  # an arrow at the end opens the full panel
-    assert counts[True] > 300 and counts[False] > 3 * counts[True]
+    assert counts[True] > 200 and counts[False] > 3 * counts[True]
     for x, y, inside in (
         (rect.left(), rect.top(), True),
         (rect.right(), rect.bottom(), True),
@@ -757,6 +758,45 @@ def test_a_click_on_the_compact_bar_starts_and_ends_on_the_word(mouse, scale):
     m.press(top)
     m.release(top + QPoint(1, 1))
     assert m.placed == [2]
+
+
+WORDS = ["AX", "QI", "WORDA", "JUKEBOX", "COMPREHENSIVELY", "W" * 15]
+
+
+@pytest.mark.parametrize("scale", [0.85, 1.0, 1.25, 1.5])
+@pytest.mark.parametrize("word", WORDS)
+@pytest.mark.parametrize("settled", [True, False])
+def test_the_room_beside_the_word_places_nothing(mouse, scale, word, settled):
+    m = mouse("word", selected=1, scale=scale)
+    for text in ("AX" if len(word) > 5 else "W" * 15, word):  # the word before, then this one
+        moves = [dataclasses.replace(move, word=text) for move in m.moves]
+        if settled:
+            m.show(moves)
+        else:
+            m.panel.show_snapshot(snap(moves, len(moves), pid="a"), 1, 0.1)
+    bar, label = m.panel._bar, m.panel._bar.word
+    letters = QFontMetricsF(label.font()).horizontalAdvance(word)
+    start = m.on(label, QPoint(0, 0))
+    cell = m.on(bar, bar.center.geometry().bottomRight()).x()
+    score = m.on(bar.points, QPoint(0, 0)).x()
+    assert start.x() < cell < score
+    fits = start.x() + letters <= cell
+    assert fits if len(word) < 8 else not fits or word != "W" * 15
+    counts = {True: 0, False: 0}
+    for y in (start.y(), start.y() + label.height() // 2, start.y() + label.height() - 1):
+        for x in range(start.x() - 8, score + 1):
+            m.click(QPoint(x, y))
+            placed, m.placed[:] = list(m.placed), []
+            if start.x() <= x <= min(start.x() + math.floor(letters) - 1, cell):
+                assert placed == [1], (x, y, "on the letters")
+            elif x < start.x() or x > min(start.x() + math.ceil(letters) + 1, cell):
+                assert placed == [], (x, y, "beside the letters")
+            counts[bool(placed)] += 1
+    assert counts[True] >= 3 * math.floor(min(letters, cell - start.x()))
+    if fits:
+        assert counts[False] >= 3 * (score - start.x() - math.ceil(letters) - 2)
+        assert score - start.x() - letters > 40 * scale or len(word) > 7
+        assert label.width() <= math.ceil(letters) + 1, "the label is as wide as its letters"
 
 
 @pytest.mark.parametrize("target", TARGETS)

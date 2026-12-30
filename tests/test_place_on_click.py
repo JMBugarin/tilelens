@@ -1,6 +1,7 @@
 """A click on a card, from the pointer over the panel to the tiles on the fake game's board."""
 
 import copy
+import math
 import re
 import time
 from collections import Counter
@@ -14,7 +15,7 @@ pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
 
 from fakehand import FakeHand  # noqa: E402
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
-from PySide6.QtGui import QEnterEvent, QKeyEvent, QMouseEvent  # noqa: E402
+from PySide6.QtGui import QEnterEvent, QFontMetricsF, QKeyEvent, QMouseEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QDialog  # noqa: E402
 
@@ -469,6 +470,13 @@ class Pointer:
         self.press(at, button)
         self.release(at, button)
 
+    def beside_the_word(self, by):
+        """A point in the row of the word, that far right of its last letter."""
+        letters = QFontMetricsF(self.word.font()).horizontalAdvance(self.word.text())
+        at = self.on(self.word, QPoint(math.ceil(letters) + by, self.word.height() // 2))
+        assert at.x() < self.on(self.panel._bar.points, QPoint(0, 0)).x()
+        return at
+
     def under_the_button(self, change):
         self.press()
         change()
@@ -600,6 +608,16 @@ NO_CLICK_ON_THE_BAR = {
         None,
     ),
     "the line below the word": (lambda m: m.click(m.on(m.panel._bar.where)), None),
+    "the room close beside the word": (lambda m: m.click(m.beside_the_word(3)), None),
+    "the room far beside the word": (lambda m: m.click(m.beside_the_word(30)), None),
+    "a press beside the word": (
+        lambda m: (m.press(m.beside_the_word(1)), m.release(m.beside_the_word(-1))),
+        None,
+    ),
+    "a release beside the word": (
+        lambda m: (m.press(m.beside_the_word(-1)), m.release(m.beside_the_word(1))),
+        None,
+    ),
     "the score": (lambda m: m.click(m.on(m.panel._bar.points)), None),
     "a press above the word": (
         lambda m: (m.press(m.on(m.word, QPoint(40, -1))), m.release(m.on(m.word, QPoint(40, 0)))),

@@ -995,7 +995,7 @@ class CompactBar(QWidget):
         self.center.setContentsMargins(0, 0, 0, 0)
         self.center.setSpacing(0)
         self.center.addStretch(1)
-        self.center.addWidget(self.word)
+        self.center.addWidget(self.word, 0, Qt.AlignmentFlag.AlignLeft)
         self.center.addWidget(self.where)
         self.center.addWidget(self.status)
         self.center.addStretch(1)
@@ -1046,7 +1046,11 @@ class CompactBar(QWidget):
         self.setAccessibleName(f"Play {position} of {total}: {move.word}, {move.score} points")
 
     def on_word(self, at: QPoint) -> bool:
-        return not self.word.isHidden() and self.word.geometry().contains(at)
+        """On the letters of the word. The room beside them is where the player takes the bar
+        to move it."""
+        word = self.word.geometry()
+        word.setWidth(min(word.width(), self.word.sizeHint().width()))
+        return not self.word.isHidden() and word.contains(at)
 
     def show_status(self, text: str, tone: str, working: bool = False) -> None:
         self.shown = None

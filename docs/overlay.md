@@ -97,14 +97,14 @@ game's play button, and it confirms nothing except the letter of a blank. Shortc
 show and hold a play. They never move a tile, and they change nothing while tiles move.
 
 **What counts as a click.** The left button alone goes down and comes up on the same card. In the
-compact view both happen on the word itself: the rest of the bar places nothing. When the button
-comes up, the card must still show the same play of the same position. If the card got another play
-in between, also for a moment, nothing is placed. The same applies if the panel moved away from
-under the pointer or went out of view, and while the menu or a dialog of TileLens is open. If a
-dialog takes the release, that click is over: a button that then goes down on an arrow or on
-another part of the panel places nothing, wherever it comes up. The right and the middle button
-place nothing. A key on a card (Space, Return or Enter) shows and holds its play as a shortcut
-does.
+compact view both happen on the letters of the word. The free room beside the word, the line below
+it and the rest of the bar place nothing: there you take the bar to move it. When the button comes
+up, the card must still show the same play of the same position. If the card got another play in
+between, also for a moment, nothing is placed. The same applies if the panel moved away from under
+the pointer or went out of view, and while the menu or a dialog of TileLens is open. If a dialog
+takes the release, that click is over: a button that then goes down on an arrow or on another part
+of the panel places nothing, wherever it comes up. The right and the middle button place nothing.
+A key on a card (Space, Return or Enter) shows and holds its play as a shortcut does.
 
 The first tile moves 0.25 seconds after the click. Until then the panel takes a second click, so a
 double-click does not reach the game. A click on another card in that time chooses that play.
