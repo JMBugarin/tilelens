@@ -22,6 +22,7 @@ from tilelens.capture.source import CallableSource  # noqa: E402
 from tilelens.placing.hand import Hand  # noqa: E402
 from tilelens.platforms.base import Region  # noqa: E402
 from tilelens.rules.board import Tile  # noqa: E402
+from tilelens.rules.profile import Placing  # noqa: E402
 from tilelens.state.controller import Status  # noqa: E402
 from tilelens.synth.game import FakeGame, calibration_samples  # noqa: E402
 from tilelens.ui.fakegame import FakeGameWindow  # noqa: E402
@@ -473,6 +474,21 @@ def test_the_hand_watches_the_player_from_the_click_to_the_end(start):
     assert p.hand.watching
     p.wait_for_hand()
     assert p.laid() == wants(p.moves[1]) and not p.hand.watching
+
+
+def test_a_stop_after_a_click_on_a_rack_tile_asks_the_player_to_click_it_back(start):
+    p = start(rack="STONEAR")
+    p.click(p.panel.cards[0])
+    p.session.placer.way = Placing(tiles="click")
+    p.until(lambda: p.game.picked)
+    sent, tile = len(p.hand.log), p.game.rack[p.game.taken]
+    p.hand.player = "You pressed Escape"
+    p.wait_for_hand()
+    assert len(p.hand.log) == sent == 2 and p.game.picked and not p.hand.down
+    assert p.panel.banner.text() == (
+        f"You pressed Escape. The {tile} of your rack is still selected in the game. "
+        "Click that tile once to put it back. Click the play again to go on."
+    )
 
 
 def apart(p):

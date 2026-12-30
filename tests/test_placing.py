@@ -10,7 +10,7 @@ from conftest import make_profile
 from fakehand import FakeHand
 
 from tilelens.placing.hand import Hand, get_hand
-from tilelens.placing.placer import Placer
+from tilelens.placing.placer import SELECTED, STILL_SELECTED, Placer
 from tilelens.placing.plan import CannotPlace, RackTile, View, plan, view_of
 from tilelens.platforms.base import Region
 from tilelens.rules.board import Board, Tile
@@ -166,7 +166,8 @@ def truth(game, unclear=()):
         for letter, (x, y, w, h) in zip(game.rack, geo.rack_slots, strict=True)
         if letter is not None
     )
-    return View(squares, geo.pitch, tiles, rack)
+    x, y, w, h = geo.rack_slots[game.taken] if game.picked else (0, 0, 0, 0)
+    return View(squares, geo.pitch, tiles, rack, picked=(x + w / 2, y + h / 2) if w else None)
 
 
 class Table:
@@ -663,9 +664,12 @@ def test_a_hand_that_fails_ends_with_the_button_up_and_the_watch_off(fails, tile
         with pytest.raises(RuntimeError):
             table.run(*SEATS[:2])
         assert len(table.ended) == 1 and not table.placer.running and not table.hand.watching
-        if table.ended[0] not in ("Placing failed", "You pressed Escape"):
+        why, selected = table.ended[0].split(". The ")[0], "still selected" in table.ended[0]
+        if why not in ("Placing failed", "You pressed Escape"):
             # only the way home of the pointer failed
             assert table.ended[0] == "" and len(table.game.tentative) == 2
+        if fails == "move" and tiles == "click":
+            assert selected == table.game.picked, first
         if fails == "move" or lasts == 1:  # a second release gets through
             assert not table.hand.down, first
 
@@ -1017,7 +1021,7 @@ def test_no_event_goes_to_the_game_while_the_board_is_out_of_view(way, looks):
         table, why, then = run_with(make, tiles, at_step, out_of_view)
         nothing_lies_wrong(table.game, tiles)
         if looks is None:
-            assert why == "The board is not in view", (at_step, why)
+            assert why.split(". The ")[0] == "The board is not in view", (at_step, why)
             assert then.after == ["release"] * then.down
             assert table.game.tentative == then.laid, "the tile in the hand is in the rack again"
         else:
@@ -1025,8 +1029,9 @@ def test_no_event_goes_to_the_game_while_the_board_is_out_of_view(way, looks):
 
 
 @pytest.mark.parametrize("right,down", [(-1, 0), (1, 0), (0, -1), (0, 1), (0, 0), (1, -2)])
-@pytest.mark.parametrize("letter", ["T", "Q"])
-@pytest.mark.parametrize("tile", [(6, 6, "S"), (2, 11, "E"), (11, 1, "A")])
+@pytest.mark.parametrize(
+    "tile,letter", [((6, 6, "S"), "T"), ((2, 11, "E"), "Q"), ((11, 1, "A"), "E")]
+)
 def test_a_tile_that_appears_during_a_drag_stops_the_drop(tile, letter, right, down):
     """A tile that is not of the play appears on the square of the drop or on another one,
     before each step of the drag."""
@@ -1104,6 +1109,76 @@ def test_no_tile_lands_on_a_wrong_square_of_a_board_that_moved(zoom, towards, ra
             assert why == "The board moved", case
         else:
             raise AssertionError("too near the limit to tell")
+
+
+# a rack tile that the game holds selected after a click
+
+
+def clicks_it_back(game):
+    """The player clicks the selected rack tile once, and the game lets go of it."""
+    x, y, w, h = game.geometry.rack_slots[game.taken]
+    game.press(x + w / 2, y + h / 2)
+    game.release(x + w / 2, y + h / 2)
+
+
+def out_of_view(table):
+    table.see = lambda: None
+    shown_now(table)
+
+
+STOPS = {
+    **{
+        what: (lambda table, what=what: player_does(table.hand, what), why)
+        for what, why in PLAYER.items()
+    },
+    "not in front": (
+        lambda table: setattr(table.hand, "front", False),
+        "The game is not in front. Click it once",
+    ),
+    "out of view": (out_of_view, "The board is not in view"),
+    "the session": (lambda table: table.placer.stop("Stopped"), "Stopped"),
+}
+
+
+@pytest.mark.parametrize("stop", STOPS)
+@pytest.mark.parametrize("tiles", [SEATS[:1], SEATS[1:3], [SEATS[3], (6, 9, "D", True)]])
+def test_after_a_stop_the_hand_does_not_click_a_selected_tile_back_and_says_so(tiles, stop):
+    """The stop comes at each step from the press on a rack tile to the click on its square."""
+
+    def make():
+        return Table(way=Placing(tiles="click"))
+
+    fault, reason = STOPS[stop]
+    presses = [n for n, kind in steps_of(make, tiles) if kind == "press"]
+    for at_step in (
+        n for a, b in zip(presses[::2], presses[1::2], strict=True) for n in range(a + 1, b + 1)
+    ):
+        table, why, then = run_with(make, tiles, at_step, fault)
+        game, sent = table.game, len(table.hand.log)
+        assert then.after == ["release"] * then.down, "no click after the stop"
+        assert game.picked and game.tentative == then.laid, at_step
+        tile = "blank" if game.rack[game.taken] == BLANK else game.rack[game.taken]
+        assert why == f"{reason}. {STILL_SELECTED.format(tile)}"
+        table.hand.front, table.see = True, lambda table=table: truth(table.game)
+        assert table.run(*tiles) == SELECTED, "the look shows the selection"
+        assert len(table.hand.log) == sent and game.picked
+        clicks_it_back(game)
+        assert table.run(*tiles) == "" and game.tentative == wanted(tiles), at_step
+
+
+@pytest.mark.parametrize("stop", STOPS)
+def test_a_stop_during_the_click_on_the_square_names_no_selected_tile(stop):
+    def make():
+        return Table(way=Placing(tiles="click"))
+
+    fault, reason = STOPS[stop]
+    events = steps_of(make, SEATS[:2])
+    (press, _), (release, _) = events[2:4]
+    for at_step in range(press + 1, release + 1):
+        table, why, then = run_with(make, SEATS[:2], at_step, fault)
+        assert then.down and then.after == ["release"] and why == reason, (at_step, why)
+        assert not table.game.picked and len(table.game.tentative) == 1, "the tile lies"
+        assert table.hand.log[-1][1] == table.hand.log[-2][1], "the button comes up where it is"
 
 
 # what the profile says

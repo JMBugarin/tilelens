@@ -41,6 +41,8 @@ class View:
     rack: tuple[RackTile, ...] = ()
     # the best letter for an unclear tile: a tile of an open turn has a colour of its own
     guesses: dict[Square, str] = field(default_factory=dict, compare=False)
+    # the middle of a rack tile that the game holds selected after a click, if a look can tell
+    picked: Point | None = None
 
 
 @dataclass(frozen=True)

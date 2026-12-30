@@ -32,6 +32,10 @@ LANDS = 2.0  # how long a tile may take to show on its square
 SHAKE = 8.0  # points in about half a second: a finger that leaves the mouse moves it less
 AIM = 0.25  # of a square or a rack tile: so far from its middle the pointer is still on it
 TRIES = 2
+STILL_SELECTED = (
+    "The {} of your rack is still selected in the game. Click that tile once to put it back"
+)
+SELECTED = "A tile of your rack is selected in the game. Click that tile once to put it back"
 
 
 class Placer:
@@ -57,12 +61,13 @@ class Placer:
         self.covered = covered  # TileLens hides this point, though a click would go through
         self.running = False
         self.left = 0  # tiles that still have to move
+        self.picked: Step | None = None  # the game holds this tile selected after a click on it
         self._view: View | None = None
         self._before: View | None = None
         self._looks = 0
         self._fixed: View | None = None
         self._window: int | None = None
-        self._down = self._watching = False
+        self._down = self._holds = self._watching = False
 
     def watch(self) -> None:
         """The player clicked the play. What the player does from here on stops the hand, and
@@ -82,7 +87,8 @@ class Placer:
         self._own = {(t.row, t.col) for t in play.tiles}
         self._lies: set[Square] = set()  # these have their tile, also if something hides it
         self._view = self._before = self._seen = self._fixed = self._window = self._why = None
-        self._down = self._went = False
+        self.picked = None
+        self._down = self._holds = self._went = False
         self._work = self._place_all()
 
     def look(self, view: View | None) -> None:
@@ -112,7 +118,7 @@ class Placer:
         if not self.running:
             self._unwatch()  # of a click that the hand did not start to act on
             return
-        if self._down and not now:
+        if self._down and self._holds and not now:
             if self._why is None:
                 self._why, self._work = why, self._bring_back()
             return
@@ -126,15 +132,23 @@ class Placer:
         """The button comes up now, whatever fails: over the rack if a tile is in the hand."""
         at = self._from
         try:
-            with contextlib.suppress(Exception):
-                at = self._back(tell=True)
-            self.hand.move(at)
+            if self._holds:
+                with contextlib.suppress(Exception):
+                    at = self._back(tell=True)
+                self.hand.move(at)
         finally:
             self._down = False
-            self.hand.release(at)
+            try:
+                self.hand.release(at)
+            except Exception:
+                self.hand.release(at)
+                raise
 
     def _end(self, why: str) -> None:
         self.running = False
+        if why and self.picked is not None:
+            what = "blank" if self.picked.blank else self.picked.letter
+            why = f"{why}. {STILL_SELECTED.format(what)}"
         try:
             try:
                 self._unwatch()
@@ -290,6 +304,8 @@ class Placer:
                     raise
 
     def _plan(self, view: View) -> list[Step]:
+        if view.picked is not None and self.picked is None:
+            raise CannotPlace(SELECTED)
         return plan(self.play, self.board, self.rack, self._known(view), self.unread)
 
     # the work
@@ -412,7 +428,7 @@ class Placer:
         self._gate(at, "your rack")
         self._seen = view
         if self.way.tiles == "click":
-            yield from self._click(at)
+            yield from self._click(at, step)
         else:
             self._press(at)
         return True
@@ -516,19 +532,22 @@ class Placer:
             part = t * t * (3 - 2 * t)
             self._put(self.hand.move, (x + (to[0] - x) * part, y + (to[1] - y) * part))
 
-    def _press(self, at: Point) -> None:
+    def _press(self, at: Point, holds: bool = True) -> None:
+        """`holds`: the press takes a tile into the hand, and a stop brings it back."""
         self._stayed: bool | None = None
         self._aside: Point | None = None
         self._frame = self.hand.frame_of(self._window)
-        self._down, self._from = True, at
+        self._down, self._holds, self._from = True, holds, at
         self._put(self.hand.press, at)
 
     def _release(self, at: Point) -> None:
         self._put(self.hand.release, at)
         self._down = False
 
-    def _click(self, at: Point) -> Iterator[float]:
-        self._press(at)
+    def _click(self, at: Point, picks: Step | None = None) -> Iterator[float]:
+        """`picks`: the game holds this tile selected from this click to the next one."""
+        self._press(at, holds=False)
+        self.picked = picks
         yield REST
         self._release(at)
         yield REST
