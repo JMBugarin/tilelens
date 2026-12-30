@@ -173,11 +173,12 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   then reads the named square as before, also if the picture does not show that the tile is a
   blank. If those squares show other tiles, the board is another game, and the answers end with
   the old game. Rescan does not delete them. A new calibration by hand does, and a new
-  automatic calibration keeps them. At a zoom where the shape on the named square cannot be
-  read, a new session leaves that square out of the suggestions until a view shows it in the
-  size of the answer. The reader for a calibration by hand keeps no shape with the answer. It
-  knows a blank only by its look. So there the answer "blank" for a tile that looks normal does
-  not hold, in the session of the answer and after a restart.
+  automatic calibration keeps them. In some views the reader takes a shape that is no letter
+  for something that lies over the square. A new session then leaves the named square out of
+  the suggestions, as it does with each square that it did not see yet. The answer counts in the
+  first view that shows the square. The reader for a calibration by hand keeps no shape with
+  the answer. It knows a blank only by its look. So there the answer "blank" for a tile that
+  looks normal does not hold, in the session of the answer and after a restart.
 - **Not a tile.** The answer is kept with the calibration: the shape, its color, the color
   under it, its square and its place on the screen. The same picture is then left out when the
   board moves, at another zoom and in the next game. A picture that clearly matches a letter is

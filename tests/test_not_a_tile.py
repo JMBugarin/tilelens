@@ -25,6 +25,7 @@ SIDE = (22, 25)  # the one before its first letter
 PITCH = 51.1454
 BOARD_AT = (-361.85, -383.59 - gameui.TOP)  # the first square on the picture of the board
 VIEW = (1.0, 0, gameui.TOP)  # of gameui.screen, if no other is given
+SMALLER = (0.9, 30, 150)
 
 
 class Game:
@@ -254,6 +255,7 @@ def as_tile(answer):
         (ODD, "q", (1.4, -300, -200)),
         (ODD, "E", (1.0, 60, 90)),
         (ODD, "Z", (0.8, 60, 250)),
+        (ODD, "q", SMALLER),
         (SIDE, "q", VIEW),
         ((23, 27), "e", (1.0, 60, 90)),
         ((21, 31), "x", (0.8, 60, 250)),
@@ -276,10 +278,10 @@ def test_what_a_square_was_named_is_kept_with_the_calibration(square, answer, vi
     for loop in (game, later):
         assert loop.show(first) == [] and loop.at(square) == tile
         assert loop.show(frame) == [] and loop.at(square) == tile
-    # a sign looks different in each size: a loop that never saw it in the size of the answer
-    # does not know the square, and it does not take another tile for it
+    # in some views the reader takes the sign for something that lies over the square: a loop
+    # that never saw the square does not know it then, and it does not take another tile for it
     assert new.show(frame) == [] and new.at(square) in (tile, "wall")
-    assert new.at(square) == tile or view != VIEW
+    assert new.at(square) == tile or view not in (VIEW, SMALLER)
 
 
 @pytest.mark.parametrize(
