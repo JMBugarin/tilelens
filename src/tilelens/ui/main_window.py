@@ -1157,6 +1157,8 @@ class MainWindow(GlassWindow):
         if snap is None or snap.status != Status.READY or snap.result is None:
             return ""
         if not moves:
+            if not snap.result.complete:
+                return "Search incomplete"
             return snap.detail or "No legal placement"
         label = snap.result.label.capitalize()
         if snap.coverage == Coverage.PARTIAL:

@@ -1508,6 +1508,8 @@ class LiveController:
         if fatal and (self._snapshot.status == Status.SOLVING or self._refining is not None):
             self._refining = None
             self._set(Status.CHECK, f"Solver stopped: {fatal}", **self._keep(self._snapshot))
+        elif fatal and self._showing() and self._snapshot.result.more:
+            self._no_later_plays(fatal)
         for outcome in outcomes:
             res = outcome.result
             ahead = outcome.pid == self._searching
@@ -1538,7 +1540,7 @@ class LiveController:
                     continue
             if self._showing() and outcome.pid == snap.pid and snap.result.more:
                 if res is None:
-                    self.event(f"no later plays: {outcome.error}")
+                    self._no_later_plays(outcome.error)
                 elif not res.more:
                     self._publish(replace(snap, result=res))
                 continue
@@ -1559,6 +1561,12 @@ class LiveController:
             telemetry.emit(
                 "publish", cached=False, solve_ms=round(res.elapsed * 1000, 2), moves=len(res.moves)
             )
+
+    def _no_later_plays(self, why: str) -> None:
+        """The first plays stay, and the views say that the list is not complete."""
+        self.event(f"no later plays: {why}")
+        snap = self._snapshot
+        self._publish(replace(snap, result=replace(snap.result, complete=False, more=False)))
 
     @staticmethod
     def _keep(snap: Snapshot) -> dict:

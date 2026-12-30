@@ -3,6 +3,8 @@
 import contextlib
 import socket
 import time
+from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
@@ -12,7 +14,9 @@ pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
 from test_later_plays import TwoSteps  # noqa: E402
 from test_place_on_click import calibration, qapp, start  # noqa: E402, F401
 
-from tilelens.state.controller import Status  # noqa: E402
+from tilelens.solver.movegen import SearchResult  # noqa: E402
+from tilelens.state.controller import Coverage, Status  # noqa: E402
+from tilelens.ui.main_window import MainWindow  # noqa: E402
 from tilelens.ui.session import FAILED_FOR, FAILED_LOOKS  # noqa: E402
 
 
@@ -140,3 +144,13 @@ def test_a_session_ends_although_an_event_of_the_hand_fails(later, end, what, ti
         assert not p.session.timer.isActive() and not p.panel.isVisible()
     if times == 1:
         assert not p.hand.down
+
+
+@pytest.mark.parametrize("detail", ["", "Updating"])
+@pytest.mark.parametrize("coverage", list(Coverage))
+def test_the_window_says_that_an_empty_list_is_not_complete(detail, coverage):
+    result = SearchResult([], False, 0, 0.0)
+    snap = SimpleNamespace(status=Status.READY, result=result, coverage=coverage, detail=detail)
+    assert MainWindow._preview_label(snap, []) == "Search incomplete"
+    snap.result = replace(result, complete=True)
+    assert MainWindow._preview_label(snap, []) == (detail or "No legal placement")

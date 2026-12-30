@@ -147,6 +147,10 @@ the end of the longer search to an enabled next arrow was 0.82 ms with the wake 
 85.82 ms without it. The slowest wake took 1.03 ms in [20 pairs](../benchmarks/results/panel-delivery-pipe.json)
 on one unchanged offscreen board. These times exclude display refresh.
 
+The wake needs the first three plays on show. The search starts one frame before a position is
+confirmed, so on a fast board the longer list is often ready first. It then waits for the look
+that confirms the position, at most one interval of the loop (125 ms at 8 Hz) and that look.
+
 ### Reproduce the paired runs
 
 Run each command separately on a quiet machine. The driver loads each revision from its
