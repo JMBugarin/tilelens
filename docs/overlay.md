@@ -128,6 +128,9 @@ pointer, and no panel of TileLens lies over it. A look at the game that is newer
 movement of the pointer must show the position of the play. For a pickup it must show the letter of
 this tile under the pointer. For a drop it must show the square of this tile under the pointer. The
 pointer is on a tile or a square if it is not farther from the middle than a quarter of its width.
+A letter that the look shows on that square is another tile, and TileLens stops. The exception is
+a drag of a tile with that letter: the look shows the tile in the hand there, so TileLens cannot
+see a second tile with the same letter under it. The game then puts the tile back in the rack.
 If the rack changed its order, the pointer goes to the new place of the tile. If the board moved a
 little, the pointer goes to the new place of the square. A little is at most a fifth of a square
 and at most 3 % in size, measured at the first square in view and against the first look of this
@@ -156,7 +159,11 @@ panel says why. A reason that lasts less than half a second is an effect of the 
 nothing. Click the card again to go on with the tiles that are left.
 
 **You stop it** when you move the mouse, press Escape or press a mouse button, and when the board
-moves. A tile in the air goes back to its place in the rack first, which takes about 0.7 seconds.
+moves. TileLens knows a move of the mouse from the place of the pointer: it stops when the pointer
+is more than 8 points from where TileLens put it. A finger that leaves the mouse moves it less.
+While the pointer travels, its two places before count too, because the system can show the
+pointer late. Before each press, drop, click and letter key only the last place counts.
+A tile in the air goes back to its place in the rack first, which takes about 0.7 seconds.
 If the rack moved too, the other rack tiles or the board tell where that place is now. The last
 tile has no others beside it. If the board lies under its old place now, TileLens holds the tile
 over the middle of the board for half a second and looks at that place. A square in view there
