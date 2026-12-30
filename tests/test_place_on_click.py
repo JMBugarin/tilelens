@@ -3,6 +3,7 @@
 import copy
 import time
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -14,7 +15,7 @@ from fakehand import FakeHand  # noqa: E402
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QEnterEvent, QKeyEvent, QMouseEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDialog  # noqa: E402
 
 from tilelens.capture.source import CallableSource  # noqa: E402
 from tilelens.placing.hand import Hand  # noqa: E402
@@ -432,6 +433,201 @@ def test_the_compact_view_places_the_play_that_is_clicked_not_the_ones_passed(st
     QTest.mouseClick(p.panel, Qt.MouseButton.LeftButton, pos=at)
     p.wait_for_hand()
     assert p.session.controller.hold.index == 1 and p.laid() == wants(p.moves[1])
+
+
+LEFT, RIGHT, MIDDLE = (
+    Qt.MouseButton.LeftButton,
+    Qt.MouseButton.RightButton,
+    Qt.MouseButton.MiddleButton,
+)
+NO_KEYS = Qt.KeyboardModifier.NoModifier
+
+
+class Pointer:
+    """The player's mouse over the panel. Its events go through the window as real ones do: to
+    the widget under the pointer, or to the widget that the button went down on."""
+
+    def __init__(self, p):
+        self.p, self.panel, self.window = p, p.panel, p.panel.windowHandle()
+        bar = self.panel._bar
+        self.card, self.word = self.panel.cards[1], bar.word
+        self.target = self.word if self.panel.is_compact() else self.card
+        self.at = self.on(self.target)
+        p.session._place_panel = lambda: None  # the panel stays where the pointer is
+
+    def on(self, widget, at=None):
+        return widget.mapTo(self.panel, widget.rect().center() if at is None else at)
+
+    def press(self, at=None, button=LEFT):
+        QTest.mousePress(self.window, button, NO_KEYS, self.at if at is None else at)
+
+    def release(self, at=None, button=LEFT):
+        QTest.mouseRelease(self.window, button, NO_KEYS, self.at if at is None else at)
+
+    def click(self, at=None, button=LEFT):
+        self.press(at, button)
+        self.release(at, button)
+
+    def under_the_button(self, change):
+        self.press()
+        change()
+        self.p.qapp.processEvents()
+        self.release()
+
+    def another_position(self):
+        snap = self.p.session.snapshot
+        result = replace(snap.result, moves=snap.result.moves[::-1])
+        self.p.session.controller._publish(replace(snap, pid="another", result=result))
+
+    def a_new_rack(self):
+        p, before = self.p, self.p.session.snapshot.pid
+        p.game.rack = list("STONEAR")
+        p.window.redraw()
+        p.until(lambda: p.session.snapshot.pid != before and p.session.snapshot.result)
+
+    def out_of_view_and_back(self):
+        self.panel.hide()
+        self.p.qapp.processEvents()
+        self.panel.show()
+
+    def with_a_dialog(self):
+        dialog = QDialog()
+        dialog.setModal(True)
+        dialog.show()
+        self.p.qapp.processEvents()
+        self.click()
+        QTest.mouseClick(self.target, LEFT)
+        dialog.close()
+
+    def with_the_menu(self):
+        self.panel.menu.show()
+        self.p.qapp.processEvents()
+        assert QApplication.activePopupWidget() is self.panel.menu
+        QTest.mouseClick(self.target, LEFT)
+        self.click()
+        assert not self.panel.menu.isVisible()
+
+
+def moved(m, by):
+    m.panel.move(m.panel.pos() + by)
+    m.p.qapp.processEvents()
+    m.release(m.at - by)
+
+
+def pages(m):
+    m.panel.pager.next.click()
+    m.panel.pager.prev.click()
+
+
+NO_CLICK = {  # what the player does, and the play that is held after it
+    "the right button": (lambda m: m.click(button=RIGHT), None),
+    "the middle button": (lambda m: m.click(button=MIDDLE), None),
+    "the right button while the left one is down": (
+        lambda m: m.under_the_button(lambda: m.click(button=RIGHT)),
+        None,
+    ),
+    "the left button while the right one is down": (
+        lambda m: (m.press(button=RIGHT), m.click(), m.release(button=RIGHT)),
+        None,
+    ),
+    "a release without a press": (lambda m: QTest.mouseRelease(m.target, LEFT), None),
+    "another position under the button": (
+        lambda m: m.under_the_button(m.another_position),
+        None,
+    ),
+    "a new rack under the button": (lambda m: m.under_the_button(m.a_new_rack), None),
+    "a panel that goes out of view under the button": (
+        lambda m: m.under_the_button(m.out_of_view_and_back),
+        None,
+    ),
+    "a click while a dialog is open": (Pointer.with_a_dialog, None),
+    "a click while the menu is open": (Pointer.with_the_menu, None),
+}
+NO_CLICK_ON_A_CARD = {
+    "a press on the title": (lambda m: (m.press(m.on(m.panel.title)), m.release()), None),
+    "a press on another card": (lambda m: (m.press(m.on(m.panel.cards[0])), m.release()), None),
+    "a release on another card": (
+        lambda m: (m.press(), m.release(m.on(m.panel.cards[2]))),
+        None,
+    ),
+    "a release on the title": (lambda m: (m.press(), m.release(m.on(m.panel.title))), None),
+    "another page under the button": (
+        lambda m: m.under_the_button(m.panel.pager.next.click),
+        None,
+    ),
+    "another page and back under the button": (
+        lambda m: m.under_the_button(lambda: pages(m)),
+        None,
+    ),
+    "a panel that moves under the button": (lambda m: (m.press(), moved(m, QPoint(0, 120))), None),
+    "the arrows above the cards": (pages, None),
+    "the space key on a card": (lambda m: QTest.keyClick(m.card, Qt.Key.Key_Space), 1),
+    "the return key on a card": (lambda m: QTest.keyClick(m.card, Qt.Key.Key_Return), 1),
+    "the enter key on a card": (lambda m: QTest.keyClick(m.card, Qt.Key.Key_Enter), 1),
+    "a click that no pointer made": (lambda m: m.card.click(), 1),
+}
+NO_CLICK_ON_THE_BAR = {
+    "the top edge of the bar": (
+        lambda m: m.click(QPoint(m.at.x(), m.on(m.panel._bar, QPoint(0, 2)).y())),
+        None,
+    ),
+    "the line below the word": (lambda m: m.click(m.on(m.panel._bar.where)), None),
+    "the score": (lambda m: m.click(m.on(m.panel._bar.points)), None),
+    "a press above the word": (
+        lambda m: (m.press(m.on(m.word, QPoint(40, -1))), m.release(m.on(m.word, QPoint(40, 0)))),
+        None,
+    ),
+    "a release above the word": (
+        lambda m: (m.press(m.on(m.word, QPoint(40, 0))), m.release(m.on(m.word, QPoint(40, -1)))),
+        None,
+    ),
+    "the next play under the button": (
+        lambda m: m.under_the_button(lambda: m.p.session.select(1, hold=False)),
+        None,
+    ),
+    "an arrow of the bar": (lambda m: m.panel._bar.next.click(), 1),
+    "an arrow of the bar under the button": (
+        lambda m: m.under_the_button(m.panel._bar.next.click),
+        1,
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "compact, what",
+    [
+        *((False, what) for what in (*NO_CLICK, *NO_CLICK_ON_A_CARD)),
+        *((True, what) for what in (*NO_CLICK, *NO_CLICK_ON_THE_BAR)),
+    ],
+)
+def test_what_is_no_click_on_a_play_moves_no_tile(start, compact, what):
+    p = start(panel_compact=compact)
+    m = Pointer(p)
+    before = p.hand.position()
+    act, held = {**NO_CLICK, **NO_CLICK_ON_A_CARD, **NO_CLICK_ON_THE_BAR}[what]
+    act(m)
+    assert not p.session.placing
+    p.pause(0.4)
+    assert not p.session.placing and not p.hand.log and not p.hand.through and not p.laid()
+    assert p.hand.position() == before
+    hold = p.session.controller.hold
+    assert (hold and hold.index) == held
+
+
+@pytest.mark.parametrize("compact", [False, True])
+@pytest.mark.parametrize("clicks", [1, 2])
+def test_a_click_on_a_play_moves_the_tiles_of_that_play(start, compact, clicks):
+    p = start(panel_compact=compact)
+    m = Pointer(p)
+    move = p.moves[0 if compact else 1]
+    if clicks == 2:
+        QTest.mouseDClick(m.window, LEFT, NO_KEYS, m.at)
+    else:
+        m.click()
+    assert p.session.placing
+    p.wait_for_hand()
+    assert p.laid() == wants(move)
+    assert [kind for kind, _ in p.hand.log].count("press") == len(move.tiles)
 
 
 def test_a_shortcut_shows_and_holds_and_a_click_then_places(start):
