@@ -41,6 +41,7 @@ class View:
     # A look that cannot tell a blank with a letter from another tile shows a capital letter
     tiles: dict[Square, str] = field(default_factory=dict)
     rack: tuple[RackTile, ...] = ()
+    covered: int = 0  # more rack tiles, which something hides in part
     # the best letter for an unclear tile: a tile of an open turn has a colour of its own
     guesses: dict[Square, str] = field(default_factory=dict, compare=False)
     # the middle of a rack tile that the game holds selected after a click, if a look can tell
@@ -98,23 +99,28 @@ def view_of(
         letter = UNCLEAR if tile.uncertain else BLANK if tile.blank else tile.letter or UNCLEAR
         at = (region.x + (x + w / 2) * sx, region.y + (y + h / 2) * sy)
         rack.append(RackTile(letter, at, w * sx))
-    return View(squares, reading.grid.pitch_x * sx, tiles, tuple(rack), guesses)
+    pitch = reading.grid.pitch_x * sx
+    return View(squares, pitch, tiles, tuple(rack), reading.rack_covered, guesses)
 
 
-def plan(play: Move, board: Board, rack: Counter, view: View, unread: int = 0) -> list[Step]:
+def plan(
+    play: Move, board: Board, rack: Counter, view: View, unread: int = 0, covered: int = 0
+) -> list[Step]:
     """The tiles of the play that are not on their squares yet, with the way for each one.
 
     Blanks come last, because the game then asks for their letter. The others are taken from the
     right end of the rack: a rack that closes its gaps to the left keeps the rest in place. For a
     rack that moves in another way, make the plan again from the next look and use its first step.
 
-    `unread` is how many rack tiles were unclear when the play was found. Raises CannotPlace if
-    the view does not show the position of the play.
+    `unread` and `covered` are how many rack tiles were unclear or hidden in part when the play was
+    found: `rack` does not have them. Raises CannotPlace if the view does not show the position of
+    the play.
     """
     own = {(t.row, t.col): t for t in play.tiles}
     _same_board(own, board, view)
     seen = Counter(t.letter for t in view.rack if t.letter != UNCLEAR)
-    gone, out = rack - seen, rack.total() + unread - len(view.rack)
+    gone, missing = rack - seen, rack.total() + unread + covered - len(view.rack)
+    out = missing - min(covered, view.covered)  # so many can lie on the board
     todo, lying, unclear = [], Counter(), []
     for square, tile in own.items():
         name = square_name(*square)
@@ -136,11 +142,11 @@ def plan(play: Move, board: Board, rack: Counter, view: View, unread: int = 0) -
         if gone[_kind(tile)] <= lying[_kind(tile)] or lying.total() >= out:
             raise CannotPlace(f"Square {square_name(tile.row, tile.col)} is hard to read")
         lying[_kind(tile)] += 1
-    if (seen + lying - rack).total() > unread:
+    if (seen + lying - rack).total() > unread + covered:
         raise CannotPlace("The rack has changed")
     if lying.total() > out:
         raise CannotPlace(MORE_LIE)
-    if (loose := out - lying.total()) > 0:
+    if (loose := missing - view.covered - lying.total()) > 0:
         raise CannotPlace(
             "A tile of your rack lies on another square. Take it back"
             if loose == 1

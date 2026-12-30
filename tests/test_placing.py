@@ -178,6 +178,27 @@ def test_a_rack_tile_that_was_unclear_before_may_have_a_letter_now():
     assert len(plan(SEES, CAT, Counter("XSE?"), shown, unread=1)) == 3
 
 
+@pytest.mark.parametrize("before", [0, 1])
+@pytest.mark.parametrize("now", [0, 1])
+@pytest.mark.parametrize("laid", ["", "S", "SE", "SEe"])
+def test_a_rack_tile_that_something_covers_or_uncovers_is_not_gone(before, now, laid):
+    """Q is not in the play. A cover hid it when the play was found, or hides it now."""
+    tiles = dict(zip([(4, 3), (5, 3), (6, 3)], laid, strict=False))
+    rack = Counter("XSE?" + "Q" * (not before))
+    left = "X" + "SE?"[len(laid) :] + "Q" * (not now)
+
+    def steps(rack, left):
+        look = replace(view(rack_of(left), tiles), covered=now)
+        return plan(SEES, CAT, rack, look, covered=before)
+
+    assert len(steps(rack, left)) == 3 - len(laid)
+    with pytest.raises(CannotPlace, match=r"other squares|another square"):
+        steps(rack + Counter("ZV"), left)
+    if laid:  # these letters are still in the rack
+        with pytest.raises(CannotPlace, match=rf"{MORE_LIE}|has changed"):
+            steps(rack, "XSE?" + "Q" * (not now))
+
+
 def test_a_blank_without_a_letter_lies_on_its_square():
     shown = view(rack_of("X"), {(4, 3): "S", (5, 3): "E", (6, 3): BLANK})
     assert plan(SEES, CAT, Counter("XSE?"), shown) == []
@@ -253,10 +274,11 @@ class Table:
         self.see = lambda: truth(self.game)
         self.each_step = lambda: None
 
-    def run(self, *tiles, limit=60.0, rests=(5.0, 5.0)):
+    def run(self, *tiles, limit=60.0, rests=(5.0, 5.0), covered=""):
         rack = Counter(t for t in self.game.rack if t is not None)
         rack += Counter(BLANK if b else ch for ch, b in self.game.tentative.values())
-        self.placer.start(play(*tiles), self.game.board, rack)
+        rack -= Counter(covered)
+        self.placer.start(play(*tiles), self.game.board, rack, covered=len(covered))
         look_at = 0.0
         while self.placer.running and self.now < limit:
             if self.now >= look_at:
@@ -271,6 +293,29 @@ class Table:
 
 SEATS = [(6, 4, "S"), (6, 5, "E"), (6, 6, "A"), (6, 7, "T"), (6, 8, "E")]
 SEAT_BLANK = [*SEATS, (6, 9, "D", True)]
+
+
+@pytest.mark.parametrize("tiles", ["drag", "click"])
+@pytest.mark.parametrize("closes", [False, True])
+@pytest.mark.parametrize("when", ["comes", "goes", "stays", "flickers"])
+def test_a_cover_on_a_rack_tile_that_the_play_leaves_does_not_stop_the_hand(when, closes, tiles):
+    table = Table(closes_gaps=closes, way=Placing(tiles=tiles))
+
+    def see():
+        seen, laid = truth(table.game), len(table.game.tentative)
+        hides = {
+            "comes": laid >= 2,
+            "goes": laid < 2,
+            "stays": True,
+            "flickers": table.now % 1.4 < 0.7,
+        }
+        if not hides[when]:
+            return seen
+        return replace(seen, rack=tuple(t for t in seen.rack if t.letter != "C"), covered=1)
+
+    table.see = see
+    assert table.run(*SEAT_BLANK, covered="C" if when in ("goes", "stays") else "") == ""
+    assert table.game.tentative == {(r, c): (ch, bool(b)) for r, c, ch, *b in SEAT_BLANK}
 
 
 @pytest.mark.parametrize("closes", [False, True])

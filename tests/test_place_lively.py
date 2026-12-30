@@ -484,3 +484,24 @@ def test_a_click_lays_the_whole_first_word(begin, theme):
     assert len(plays) > 1
     for play in plays:
         check(begin(theme=theme, rack="WHISTLE", first=True), play)
+
+
+@pytest.mark.parametrize("covers", [lambda laid: laid > 0, lambda laid: not laid])
+def test_a_cover_that_comes_or_goes_on_an_unused_rack_tile_does_not_stop_the_hand(begin, covers):
+    p = begin(rack="STONEAR")
+    x, y, w, h = p.game.geometry.rack_slots[6]
+
+    def picture():
+        img = p.window.current_frame()
+        if covers(len(p.game.tentative)):
+            img[y - 6 : y + round(0.12 * h), x - 3 : x + w + 3] = 60
+        return img
+
+    p.ctrl.source = p.session._custom_source = CallableSource(picture)
+    p.ctrl.rescan()
+    p.wait(1)
+    p.ready()
+    unused = p.game.rack[6]
+    p.place(next(i for i, m in enumerate(p.moves) if p.in_view(m) and len(m.tiles) > 2
+                 and unused not in {t.letter for t in m.tiles}))  # fmt: skip
+    assert len(p.game.tentative) > 2 and p.game.tentative == wants(p.session.placer.play)

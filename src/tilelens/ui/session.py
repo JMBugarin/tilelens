@@ -921,7 +921,7 @@ class LiveSession(QObject):
         unread = sum(1 for kind, *_ in snap.unsure if kind == "rack")
         self._keep_rack(self.controller.last_reading)
         self.hand.let_through(int(self.panel.winId()), True)
-        self.placer.start(play, board, rack, unread)
+        self.placer.start(play, board, rack, unread, self.controller.rack_covered)
         self._hand_timer.start(0)
         self.wake()
 

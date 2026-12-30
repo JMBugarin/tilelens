@@ -88,12 +88,15 @@ class Placer:
         self.hand.watch()
         self._watching = True
 
-    def start(self, play: Move, board: Board, rack: Counter, unread: int = 0) -> None:
+    def start(
+        self, play: Move, board: Board, rack: Counter, unread: int = 0, covered: int = 0
+    ) -> None:
         if not self._watching:
             self.watch()
         self.running = True
         self.left = len(play.tiles)
-        self.play, self.board, self.rack, self.unread = play, board, rack, unread
+        self.play, self.board, self.rack = play, board, rack
+        self.unread, self.hidden = unread, covered
         self._own = {(t.row, t.col) for t in play.tiles}
         self._lies: set[Square] = set()  # a look showed the tile there after its drop
         self._view = self._before = self._seen = self._fixed = self._window = self._why = None
@@ -318,7 +321,8 @@ class Placer:
     def _plan(self, view: View) -> list[Step]:
         if view.picked is not None and self.picked is None:
             raise CannotPlace(SELECTED)
-        return plan(self.play, self.board, self.rack, self._known(view), self.unread)
+        known = self._known(view)
+        return plan(self.play, self.board, self.rack, known, self.unread, self.hidden)
 
     # the work
 
@@ -336,7 +340,7 @@ class Placer:
             self._check_front()
             view = None
             if (yield from self._take(step)):
-                held = len(self._seen.rack)
+                held = len(self._seen.rack) + self._seen.covered
                 yield from self._drop(step)
                 tries[step.square] += 1
                 dropped = self._looks
@@ -407,7 +411,8 @@ class Placer:
         what = named(step)
         while self.clock() < start + LANDS:
             view = yield from self._settled(dropped)
-            shown, out = view.tiles.get(step.square), len(view.rack) < held
+            shown = view.tiles.get(step.square)
+            out = len(view.rack) + view.covered < held
             # a tile of another letter on the square is not the tile of this step
             if out and shown is not None and shown.upper() in (UNCLEAR, BLANK, step.letter):
                 return view

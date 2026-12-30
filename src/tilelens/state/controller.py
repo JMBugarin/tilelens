@@ -294,6 +294,7 @@ class LiveController:
         self.notice = ""
         self._walled: list = []
         self.unsure: tuple = ()
+        self.rack_covered = 0  # rack tiles that the plays leave out, as something covers them
         self._unclear_rack: list[set] = []  # what each of its unclear rack tiles can be
         self.hold: HeldPlay | None = None
         self._asked: tuple[Reading, np.ndarray] | None = None
@@ -973,7 +974,8 @@ class LiveController:
             self._assumed, self._guessing = (notice, self.clock()), True
         elif self._assumed is not None and self.clock() - self._assumed[1] < ASSUMED_SHOWN:
             notice = self._assumed[0]
-        if n := reading.rack_covered:
+        self.rack_covered = n = reading.rack_covered
+        if n:
             some = "A rack tile is" if n == 1 else f"{n} rack tiles are"
             covered = f"{some} partly covered; plays leave {'it' if n == 1 else 'them'} out."
             notice = f"{covered} {notice}".rstrip()
