@@ -22,13 +22,17 @@ board** once it was dragged, and **Compact view** (a single play with arrows) is
   card click [places the play](#a-click-places-the-play) and **holds** it: nothing is recomputed
   until the turn is over, and tracking resumes by itself when your rack refills. Click the held
   card again, or press Resume tracking, to let go early. The arrows of the compact view hold the
-  next play and place nothing; a click on its word places it.
+  next play and place nothing; a click on its word places it. Discord forbids automation of a
+  normal account and can ban it for this. To keep a click from moving tiles, turn off **Place the
+  play that you click** in the settings.
 - **More plays:** the arrows above the cards replace the three cards with the next or the previous
   three plays by score, up to play 30. The text between them says which plays are on show, for
   example `4 to 6`. An arrow is off when there is no page on its side. The board then shows the
   first play of the new page. A held play stays held and on the board while you look at other
   pages, and a click on another play places and holds that one. A new position starts at the
   first page. The arrows of the compact view step through the same list, one play at a time.
+  Placing is automation: Discord forbids automation of a normal account and can ban it for this.
+  With **Place the play that you click** off in the settings, a click only holds.
 - **One banner at a time** for what needs you: an unsure tile, a partial view, a hold, a
   calibration problem, or no Screen Recording permission. The action is a button on the banner.
 - **Unsure tile:** the cards stay live and the banner names the tile. Up to five letter keys
@@ -54,9 +58,10 @@ yet.
 The overlay is a frameless, transparent, always-on-top window exactly over the capture region.
 It ignores all input (`WindowTransparentForInput` and transparent mouse events). A play that it
 shows is not on the game's board: only a click on the play's card
-[moves tiles](#a-click-places-the-play). The overlay stays visible when another app (the game) is
-clicked: macOS normally hides an app's tool windows when the app is not frontmost, and TileLens
-turns that off.
+[moves tiles](#a-click-places-the-play). Discord forbids automation of a normal account and can ban
+it for this. To keep a click from moving tiles, turn off **Place the play that you click** in the
+settings. The overlay stays visible when another app (the game) is clicked: macOS normally hides an
+app's tool windows when the app is not frontmost, and TileLens turns that off.
 
 It draws only what the suggested play adds:
 

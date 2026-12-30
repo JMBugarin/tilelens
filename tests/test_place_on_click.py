@@ -1,6 +1,7 @@
 """A click on a card, from the pointer over the panel to the tiles on the fake game's board."""
 
 import copy
+import re
 import time
 from collections import Counter
 from dataclasses import replace
@@ -817,6 +818,110 @@ def test_the_readme_warns_in_the_step_that_places():
     step = " ".join(readme.split("7. **Place.**")[1].split("\n\n")[0].split())
     assert "Discord forbids" in step and "ban" in step
     assert "you press the game's play button" in step and "only in our test game" in step
+
+
+PLACES = re.compile(  # a text that tells how a click, or TileLens, gets tiles on the board
+    r"a-click-places-the-play\)"
+    r"|\b(click|TileLens)\b[^.|]*\bmoves? [^.|]{0,20}\btiles\b"
+    r"|\bplaces (the play|it|and holds)\b|\bto place it\b"
+    r"|`placing\.|\[placing\b"
+    r"|\b(presses the key of|clicks) the letter\b|\bclicks it in the game",
+    re.IGNORECASE,
+)
+ITEM = re.compile(r"(-|\d+\.) ")
+
+
+def warns(text):
+    off = "Place the play that you click" in text or "setting turns it off" in text
+    return "Discord forbids automation" in text and re.search(r"\bban\b", text) and off
+
+
+def pieces(text):
+    """What a reader takes in at once, with the first piece under the same heading: a
+    paragraph, a row of a table, or a list item with all that is indented below it. A block of
+    code goes with the text above it."""
+    out, lines, first, gap, fenced = [], [], "", False, False
+
+    def end():
+        nonlocal first, lines
+        if lines:
+            piece = " ".join(" ".join(lines).split())
+            first = piece if first is None else first
+            out.append((piece, first))
+        lines = []
+
+    for line in text.splitlines():
+        if fenced or line.startswith("```"):
+            fenced ^= line.startswith("```")
+        elif not line.strip():
+            gap = True
+            continue
+        elif line.startswith("#"):
+            end()
+            first = None
+            continue
+        elif line.startswith("|") or ITEM.match(line) or (gap and not line.startswith(" ")):
+            end()
+        lines.append(line)
+        gap = False
+    end()
+    return out
+
+
+def unwarned(text):
+    """The pieces that tell how tiles get on the board with no warning beside them. A warning
+    at the start of a section is beside each piece of that section."""
+    return [
+        piece
+        for piece, first in pieces(text)
+        if PLACES.search(piece) and not warns(piece) and not warns(first)
+    ]
+
+
+WARNING = (
+    "Discord forbids automation of a normal account and can ban it for this. "
+    "Turn off **Place the play that you click**."
+)
+HOW = "A click on a card moves its tiles from the rack to the board."
+CODE = '```toml\n[placing]\nblank = "click"\n```'
+TEXTS = {
+    "in the paragraph": (f"{HOW}\n{WARNING}\n", 0),
+    "in the next paragraph": (f"{HOW}\n\n{WARNING}\n", 1),
+    "at the start of a text without a heading": (f"{WARNING}\n\nOther.\n\n{HOW}\n", 1),
+    "at the start of the section": (f"## Placing\n\n{WARNING}\n\nOther.\n\n{HOW}\n", 0),
+    "later in the section": (f"## Placing\n\nOther.\n\n{WARNING}\n\nOther.\n\n{HOW}\n", 1),
+    "at the start of the section before": (f"## Placing\n\n{WARNING}\n\n## Next\n\n{HOW}\n", 1),
+    "in the next item of the list": (f"- One.\n- {HOW}\n- {WARNING}\n", 1),
+    "in the second paragraph of the item": (f"1. {HOW}\n   More.\n\n   {WARNING}\n2. Two.\n", 0),
+    "below the list": (f"1. One.\n2. {HOW}\n\n{WARNING}\n", 1),
+    "in the next row": (f"| `placing.tiles` | how |\n| other | {WARNING} |\n", 1),
+    "in each row": (f"| `placing.tiles` | {WARNING} |\n| `placing.blank` | {WARNING} |\n", 0),
+    "without the ban": (f"{HOW} Discord forbids automation of a normal account.\n", 1),
+    "without the setting": (f"{HOW} Discord forbids automation and can ban it.\n", 1),
+    "below a link": (f"See [the hand](overlay.md#a-click-places-the-play).\n\n{WARNING}\n", 1),
+    "a profile alone": (f"{CODE}\n", 1),
+    "above a profile": (f"## Blanks\n\n{WARNING}\n\n{CODE}\n", 0),
+    "a key for a blank": ("TileLens presses the key of the letter.\n", 1),
+    "no word about placing": ("A look that fails stops the hand. The loop goes on.\n", 0),
+}
+
+
+@pytest.mark.parametrize("case", TEXTS)
+def test_a_text_about_placing_needs_the_warning_beside_it(case):
+    text, missing = TEXTS[case]
+    assert len(unwarned(text)) == missing
+
+
+def test_each_document_warns_beside_what_it_says_about_placing():
+    root = Path(__file__).parents[1]
+    texts = [root / "README.md", *sorted((root / "docs").glob("*.md"))]
+    told = {
+        path.name: [piece for piece, _ in pieces(path.read_text()) if PLACES.search(piece)]
+        for path in texts
+    }
+    for name in ("README.md", "overlay.md", "profile-format.md", "manual-verification.md"):
+        assert len(told[name]) >= 2, name
+    assert not {path.name: bare for path in texts if (bare := unwarned(path.read_text()))}
 
 
 def test_the_setting_is_saved_and_repaired(tmp_path):

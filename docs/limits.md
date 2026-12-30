@@ -85,7 +85,8 @@
   tile in Letter League yet. How the game asks for the letter of a blank was not seen; the
   [list for the first real game](manual-verification.md#the-first-game-with-placing) says what to
   check. A click on a play moves the tiles on macOS only, and you submit the turn. Discord forbids
-  automation of a normal account and can ban it for this.
+  automation of a normal account and can ban it for this. The setting **Place the play that you
+  click** turns placing off.
 - **A blank under the game's speech bubble** gets no letter from TileLens, because it cannot see
   that the blank landed. The panel asks you to choose the letter.
 - **The end of a game.** When the bag is empty, the rack does not refill after your move. With
