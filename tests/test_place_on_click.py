@@ -3,6 +3,7 @@
 import copy
 import time
 from collections import Counter
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -15,10 +16,12 @@ from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QEnterEvent, QKeyEvent, QMouseEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
+from test_placing import PLAYER, player_does  # noqa: E402
 
 from tilelens.capture.source import CallableSource  # noqa: E402
 from tilelens.placing.hand import Hand  # noqa: E402
 from tilelens.platforms.base import Region  # noqa: E402
+from tilelens.rules.board import Tile  # noqa: E402
 from tilelens.state.controller import Status  # noqa: E402
 from tilelens.synth.game import FakeGame, calibration_samples  # noqa: E402
 from tilelens.ui.fakegame import FakeGameWindow  # noqa: E402
@@ -384,6 +387,73 @@ def test_a_click_on_another_card_before_the_hand_starts_chooses_that_one(start):
     assert p.session.controller.hold.index == 1
     p.wait_for_hand()
     assert p.laid() == wants(p.moves[1])
+
+
+def count_moves(hand):
+    moves, move = [], hand.move
+    hand.move = lambda at: (moves.append(at), move(at))
+    return moves
+
+
+@pytest.mark.parametrize("after", [0.0, 0.12])
+@pytest.mark.parametrize("what", PLAYER)
+def test_what_the_player_does_right_after_the_click_stops_the_hand_before_it_moves(
+    start, what, after
+):
+    p = start()
+    moves = count_moves(p.hand)
+    p.click(p.panel.cards[0])
+    p.pause(after)
+    player_does(p.hand, what)
+    left_at = p.hand.at
+    p.wait_for_hand()
+    assert not moves and not p.hand.log and not p.laid()
+    assert p.hand.at == left_at and not p.hand.watching and not p.hand.through
+    assert p.panel.banner.text() == f"{PLAYER[what]}. Click the play again to go on."
+    p.click(p.panel.cards[0])
+    p.wait_for_hand()
+    assert p.laid() == wants(p.moves[0])
+
+
+@pytest.mark.parametrize(
+    "change", ["another play there", "the rack", "the board", "another held play", "no hold"]
+)
+def test_the_hand_does_not_start_if_the_plays_changed_since_the_click(start, monkeypatch, change):
+    p = start()
+    ctrl, moves = p.session.controller, count_moves(p.hand)
+    p.click(p.panel.cards[1])
+    snap = ctrl.snapshot
+    first, clicked, third, *rest = snap.result.moves
+    if change == "another play there":
+        snap = replace(snap, result=replace(snap.result, moves=[first, third, clicked, *rest]))
+    elif change == "the rack":
+        snap = replace(snap, rack=snap.rack + Counter("Q"))
+    elif change == "the board":
+        snap = replace(snap, board=snap.board.with_tiles([Tile(0, 0, "Q")]))
+    elif change == "another held play":
+        ctrl.hold.index = 2
+    else:
+        ctrl.release_hold()
+    monkeypatch.setattr(type(ctrl), "snapshot", property(lambda self: snap))
+    p.wait_for_hand()
+    p.pause(0.2)
+    assert not moves and not p.hand.log and not p.laid() and not p.hand.watching
+    if change != "no hold":
+        assert p.panel.banner.text() == "The plays changed after your click. Click the play again."
+
+
+def test_the_hand_watches_the_player_from_the_click_to_the_end(start):
+    p = start()
+    p.click(p.panel.cards[0])
+    assert p.session.placing and p.hand.watching and not p.hand.log
+    p.click(p.panel.cards[1])
+    assert p.session.placing and p.hand.watching
+    p.session.stop_placing("TileLens is closing", now=True)
+    assert not p.session.placing and not p.hand.watching
+    p.click(p.panel.cards[1])
+    assert p.hand.watching
+    p.wait_for_hand()
+    assert p.laid() == wants(p.moves[1]) and not p.hand.watching
 
 
 def apart(p):

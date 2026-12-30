@@ -77,6 +77,7 @@ class LiveSession(QObject):
         self.hand = hand
         self.placer: Placer | None = None
         self._starting = False  # a play was clicked, and the hand waits for a second click
+        self._clicked = None  # that play, and the position that it is for
         self._done_play: int | None = None  # the held play that the hand is done with
         self._told_why_not = False
         self._noted = False  # the panel's note is about placing
@@ -769,7 +770,7 @@ class LiveSession(QObject):
         held = hold is not None and hold.index == index == self.selected
         if self._starting and held:
             return
-        self._starting = False
+        self.stop_placing("")  # another click counts now
         if not held or index == self._done_play or not self._can_place():
             self.select(index)
         hold = self.controller.hold if self.controller is not None else None
@@ -789,19 +790,10 @@ class LiveSession(QObject):
         if not self.hand.available or not self.hand.allowed():
             self._tell_why_not()
             return
-        self._starting = True
-        self._hand_timer.start(DOUBLE_CLICK_MS)
-
-    def _start_hand(self) -> None:
-        self._starting = False
         snap, hold = self.snapshot, self.controller.hold
-        if hold is None or snap.result is None:
+        if hold is None or snap is None or snap.result is None:
             return
-        play = snap.result.moves[hold.index]
-        if strays := self._strays(play):
-            self._say(f"{astray(strays[0])}. Click the play again to go on.")
-            return
-        unread = sum(1 for kind, *_ in snap.unsure if kind == "rack")
+        self._clicked = (snap.result.moves[hold.index], snap.board, snap.rack)
         self.placer = Placer(
             self.hand,
             self.profile.placing,
@@ -809,9 +801,30 @@ class LiveSession(QObject):
             clock=self.controller.clock,
             covered=self._panel_covers,
         )
+        self.placer.watch()  # Escape, a mouse button or a moved mouse stop it from here on
+        self._starting = True
+        self._hand_timer.start(DOUBLE_CLICK_MS)
+
+    def _start_hand(self) -> None:
+        self._starting = False
+        snap, hold = self.snapshot, self.controller.hold
+        play, board, rack = self._clicked
+        if hold is None or snap.result is None:
+            self.placer.stop("")
+            return
+        held = snap.result.moves[hold.index : hold.index + 1]
+        if held != [play] or snap.board != board or snap.rack != rack:
+            self.placer.stop("")
+            self._say("The plays changed after your click. Click the play again.")
+            return
+        if strays := self._strays(play):
+            self.placer.stop("")
+            self._say(f"{astray(strays[0])}. Click the play again to go on.")
+            return
+        unread = sum(1 for kind, *_ in snap.unsure if kind == "rack")
         self._keep_rack(self.controller.last_reading)
         self.hand.let_through(int(self.panel.winId()), True)
-        self.placer.start(play, snap.board, snap.rack, unread)
+        self.placer.start(play, board, rack, unread)
         self._hand_timer.start(0)
         self.wake()
 

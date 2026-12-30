@@ -132,6 +132,8 @@ class MacHand(Hand):
     # the player
 
     def watch(self) -> None:
+        if self._monitor is not None:
+            return  # what the player did since the first call still counts
         self._touched = ""
         mask = (
             AppKit.NSEventMaskLeftMouseDown

@@ -13,13 +13,24 @@ class FakeHand(Hand):
         self.down = False
         self.trusted = True
         self.front = True
-        self.player = ""  # what the player pressed
+        self.watching = False
+        self.player = ""
         self.covers = lambda at: 1
         self.frame = None  # of the window
         self.log: list[tuple] = []
         self.asked = self.opened = 0
-        self.watching = self.through = False
+        self.through = False
         self.hovers = False  # the game also hears of a pointer without a button
+
+    @property
+    def player(self):
+        """What the player pressed. As with the real hand, a press counts only while it watches."""
+        return self._player
+
+    @player.setter
+    def player(self, pressed):
+        if self.watching or not pressed:
+            self._player = pressed
 
     def allowed(self):
         return self.trusted
@@ -68,7 +79,8 @@ class FakeHand(Hand):
         return self.front
 
     def watch(self):
-        self.watching, self.player = True, ""
+        if not self.watching:
+            self.watching, self.player = True, ""
 
     def unwatch(self):
         self.watching = False

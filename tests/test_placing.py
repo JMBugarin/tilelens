@@ -183,7 +183,7 @@ class Table:
         self.see = lambda: truth(self.game)
         self.each_step = lambda: None
 
-    def run(self, *tiles, limit=60.0):
+    def run(self, *tiles, limit=60.0, rests=(5.0, 5.0)):
         rack = Counter(t for t in self.game.rack if t is not None)
         rack += Counter(BLANK if b else ch for ch, b in self.game.tentative.values())
         self.placer.start(play(*tiles), self.game.board, rack)
@@ -195,7 +195,7 @@ class Table:
             self.each_step()
             self.now += self.placer.step()
         assert not self.placer.running and not self.hand.down and not self.hand.watching
-        assert self.hand.at == (5.0, 5.0)
+        assert self.hand.at == rests
         return self.ended[-1]
 
 
@@ -319,6 +319,59 @@ def test_a_pointer_that_lags_behind_the_events_is_not_the_player():
         placer.look(truth(table.game))
         table.now += placer.step()
     assert "moved" not in "".join(table.ended)
+
+
+PLAYER = {
+    "Escape": "You pressed Escape",
+    "a mouse button": "You pressed a mouse button",
+    "the mouse": "You moved the mouse",
+}
+
+
+def player_does(hand, what, by=(40.0, 0.0)):
+    if what == "the mouse":
+        hand.at = (hand.at[0] + by[0], hand.at[1] + by[1])
+    else:
+        hand.player = PLAYER[what]
+
+
+@pytest.mark.parametrize("by", [(40.0, 0.0), (0.0, -9.0), (-200.0, 300.0)])
+@pytest.mark.parametrize("what", PLAYER)
+@pytest.mark.parametrize("tiles", ["drag", "click"])
+def test_what_the_player_does_between_the_click_and_the_start_stops_the_hand(tiles, what, by):
+    table = Table(way=Placing(tiles=tiles))
+    moves = []
+    table.hand.move = moves.append
+    table.placer.watch()
+    assert table.hand.watching
+    player_does(table.hand, what, by)
+    left_at = table.hand.at
+    assert table.run(*SEATS, rests=left_at) == PLAYER[what]
+    assert not table.hand.log and not moves and not table.game.tentative
+    assert len(table.ended) == 1
+
+
+def test_a_small_move_of_the_mouse_after_the_click_does_not_stop_the_hand():
+    table = Table()
+    table.placer.watch()
+    table.hand.at = (8.0, 9.0)
+    assert table.run(*SEATS) == "", "the pointer goes back to where the click was"
+
+
+def test_what_the_player_did_before_the_click_does_not_count():
+    table = Table()
+    table.hand.player = "You pressed a mouse button"
+    table.placer.watch()
+    assert table.run(*SEATS) == ""
+
+
+def test_a_click_that_the_hand_does_not_act_on_ends_the_watch():
+    table = Table()
+    table.placer.watch()
+    table.placer.stop("")
+    assert not table.hand.watching and not table.ended
+    table.hand.player = "You pressed Escape"
+    assert table.run(*SEATS) == "", "the next click starts a watch of its own"
 
 
 def test_a_board_that_moves_stops_the_hand():
@@ -859,3 +912,36 @@ def test_the_mac_hand_marks_its_events_and_notices_the_players(monkeypatch):
             AppKit.NSEvent.eventWithCGEvent_(Quartz.CGEventCreateKeyboardEvent(None, code, True))
         )
         assert hand._touched == text
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="AppKit events")
+def test_the_mac_hand_keeps_one_watch_and_what_it_saw_until_the_end(monkeypatch):
+    import AppKit
+    import Quartz
+
+    from tilelens.placing import macos
+
+    press = Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventOtherMouseDown, (1, 1), 2)
+    key = Quartz.CGEventCreateKeyboardEvent(None, macos.ESCAPE, True)
+    monitors = []
+    events = SimpleNamespace(
+        addGlobalMonitorForEventsMatchingMask_handler_=lambda mask, saw: (
+            monitors.append(saw) or saw
+        ),
+        removeMonitor_=monitors.remove,
+    )
+    for event, text in ((press, "You pressed a mouse button"), (key, "You pressed Escape")):
+        event = AppKit.NSEvent.eventWithCGEvent_(event)
+        hand = get_hand("darwin")
+        with monkeypatch.context() as patch:
+            patch.setattr(macos.AppKit, "NSEvent", events)
+            hand.watch()  # at the click
+            monitors[0](event)
+            hand.watch()  # at the start, a moment later
+            assert hand._touched == text and len(monitors) == 1
+            hand.unwatch()
+            hand.unwatch()
+            assert not monitors
+            hand.watch()
+            assert hand._touched == "" and len(monitors) == 1
+            hand.unwatch()

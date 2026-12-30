@@ -58,20 +58,27 @@ class Placer:
         self._looks = 0
         self._fixed: View | None = None
         self._window: int | None = None
-        self._down = False
+        self._down = self._watching = False
+
+    def watch(self) -> None:
+        """The player clicked the play. What the player does from here on stops the hand, and
+        the pointer goes back to this place at the end."""
+        self._home = self.hand.position()
+        self._trail = deque([self._home], maxlen=3)
+        self._shaken = 0.0
+        self.hand.watch()
+        self._watching = True
 
     def start(self, play: Move, board: Board, rack: Counter, unread: int = 0) -> None:
+        if not self._watching:
+            self.watch()
         self.running = True
         self.left = len(play.tiles)
         self.play, self.board, self.rack, self.unread = play, board, rack, unread
         self._own = {(t.row, t.col) for t in play.tiles}
         self._lies: set[Square] = set()  # these have their tile, also if something hides it
         self._view = self._before = self._seen = self._fixed = self._window = self._why = None
-        self._down = False
-        self._home = self.hand.position()
-        self._trail = deque([self._home], maxlen=3)
-        self._shaken = 0.0
-        self.hand.watch()
+        self._down = self._went = False
         self._work = self._place_all()
 
     def look(self, view: View | None) -> None:
@@ -99,6 +106,7 @@ class Placer:
     def stop(self, why: str, now: bool = False) -> None:
         """A tile in the hand goes back to the rack first. `now` leaves no time for that."""
         if not self.running:
+            self._unwatch()  # of a click that the hand did not start to act on
             return
         if self._down and not now:
             if self._why is None:
@@ -125,11 +133,17 @@ class Placer:
         self.running = False
         try:
             try:
-                self.hand.unwatch()
+                self._unwatch()
             finally:
-                self.hand.move(self._home)
+                if self._went:
+                    self.hand.move(self._home)
         finally:
             self.finished(why)
+
+    def _unwatch(self) -> None:
+        if self._watching:
+            self._watching = False
+            self.hand.unwatch()
 
     def _bring_back(self) -> Iterator[float]:
         self._trail.append(self.hand.position())
@@ -426,6 +440,7 @@ class Placer:
 
     def _put(self, act: Callable[[Point], None], at: Point) -> None:
         self._trail.append(at)
+        self._went = True
         act(at)
 
 

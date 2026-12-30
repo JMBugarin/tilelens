@@ -93,6 +93,10 @@ show and hold a play. They never move a tile, and they change nothing while tile
 
 The first tile moves 0.25 seconds after the click. Until then the panel takes a second click, so a
 double-click does not reach the game. A click on another card in that time chooses that play.
+TileLens watches you from the click on, not from the first tile: if you press Escape, press a
+mouse button outside TileLens or move the mouse in that time, no tile moves and the pointer stays
+where you left it. If the plays, the board or the rack change in that time, no tile moves either,
+and the panel asks you to click the play again.
 
 **Before the first tile** the newest frame must show the position that the play was found for. A
 square counts as unchanged if it looks the same to the reader as it did then, also if TileLens

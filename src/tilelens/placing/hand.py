@@ -57,7 +57,7 @@ class Hand:
         raise NotImplementedError
 
     def watch(self) -> None:
-        """Start to notice what the player does."""
+        """Start to notice what the player does. A second call before unwatch() changes nothing."""
 
     def unwatch(self) -> None:
         """Stop noticing it."""
