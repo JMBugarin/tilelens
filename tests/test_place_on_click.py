@@ -508,6 +508,25 @@ class Pointer:
         self.click()
         assert not self.panel.menu.isVisible()
 
+    def after_a_lost_release(self, down, up=None):
+        """The button goes down on the play, and a dialog takes the release. Some looks later
+        the button goes down on another widget and comes up on the play."""
+        self.press()
+        dialog = QDialog()
+        dialog.setModal(True)
+        dialog.show()
+        self.p.qapp.processEvents()
+        self.release()
+        dialog.close()
+        self.p.pause(0.3)
+        assert not self.p.session.placing and self.p.session.controller.hold is None
+        if up is None:
+            self.press(self.on(down))
+            self.release()
+        else:
+            QTest.mousePress(down, LEFT)
+            QTest.mouseRelease(up, LEFT)
+
 
 def moved(m, by):
     m.panel.move(m.panel.pos() + by)
@@ -566,6 +585,14 @@ NO_CLICK_ON_A_CARD = {
     "the return key on a card": (lambda m: QTest.keyClick(m.card, Qt.Key.Key_Return), 1),
     "the enter key on a card": (lambda m: QTest.keyClick(m.card, Qt.Key.Key_Enter), 1),
     "a click that no pointer made": (lambda m: m.card.click(), 1),
+    "a press on an arrow after a lost release": (
+        lambda m: m.after_a_lost_release(m.panel.pager.next, m.card),
+        None,
+    ),
+    "a press on the pause button after a lost release": (
+        lambda m: m.after_a_lost_release(m.panel.pause_btn, m.card),
+        None,
+    ),
 }
 NO_CLICK_ON_THE_BAR = {
     "the top edge of the bar": (
@@ -584,6 +611,18 @@ NO_CLICK_ON_THE_BAR = {
     ),
     "the next play under the button": (
         lambda m: m.under_the_button(lambda: m.p.session.select(1, hold=False)),
+        None,
+    ),
+    "a press on the next arrow after a lost release": (
+        lambda m: m.after_a_lost_release(m.panel._bar.next),
+        None,
+    ),
+    "a press on the previous arrow after a lost release": (
+        lambda m: m.after_a_lost_release(m.panel._bar.prev),
+        None,
+    ),
+    "a press on the arrow that opens the panel after a lost release": (
+        lambda m: m.after_a_lost_release(m.panel._bar.expand),
         None,
     ),
     "an arrow of the bar": (lambda m: m.panel._bar.next.click(), 1),

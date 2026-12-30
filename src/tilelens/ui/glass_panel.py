@@ -7,7 +7,7 @@ import math
 from dataclasses import dataclass
 from itertools import accumulate
 
-from PySide6.QtCore import QMetaMethod, QPoint, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QMetaMethod, QPoint, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QFontMetricsF, QGuiApplication, QKeySequence, QPainter
 from PySide6.QtWidgets import (
     QAbstractButton,
@@ -1085,13 +1085,17 @@ def _left_alone(event) -> bool:
     return event.button() == left and event.buttons() == left
 
 
+PRESSES = (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick)
+
+
 class GlassPanel(GlassWindow):
     """Shows the best plays, three at a time. The board shows the play under the pointer, and a
     click on it places it.
 
     A click is a press and a release of the left button alone, both on one card or both on the
     word of the compact bar, while that shows the same play of the same position. Nothing else
-    emits card_clicked.
+    emits card_clicked. Each press on a widget of the panel starts anew, also a press that the
+    panel does not get itself: a release can go astray, and the next one is not its other half.
 
     Each index is the place of a play in the whole list, on every page.
     """
@@ -1454,7 +1458,7 @@ class GlassPanel(GlassWindow):
         finally:
             self.setUpdatesEnabled(True)
         if self._aim is not None and self._aim != self._play_at(self._aim[0]):
-            self._aim = None
+            self._set_aim(None)
         self._fit()
         self.update()
         self._tell_hover()
@@ -1624,10 +1628,34 @@ class GlassPanel(GlassWindow):
 
     def _aim_at(self, target: QWidget | None) -> None:
         """A button went down. Only the left one alone on a play counts."""
-        self._aim = None if target is None else self._play_at(target)
+        self._set_aim(None if target is None else self._play_at(target))
+
+    def _set_aim(self, aim: tuple | None) -> None:
+        """While an aim stands, the panel watches each event of the application for the next
+        press."""
+        self._aim = aim
+        app = QApplication.instance()
+        if aim is None:
+            app.removeEventFilter(self)
+        else:
+            app.installEventFilter(self)
+
+    def _take_aim(self) -> tuple | None:
+        aim = self._aim
+        self._set_aim(None)
+        return aim
+
+    def eventFilter(self, obj, event) -> bool:
+        if (
+            event.type() in PRESSES
+            and isinstance(obj, QWidget)
+            and (obj is self or self.isAncestorOf(obj))
+        ):
+            self._set_aim(None)
+        return super().eventFilter(obj, event)
 
     def _card(self, card: PanelCard) -> None:
-        aim, self._aim = self._aim, None
+        aim = self._take_aim()
         shown = self._play_at(card)
         if shown is None:
             return
@@ -1658,7 +1686,7 @@ class GlassPanel(GlassWindow):
         super().mousePressEvent(event)
 
     def mouseReleaseEvent(self, event) -> None:
-        aim, self._aim = self._aim, None
+        aim = self._take_aim()
         dragged = self._dragging
         super().mouseReleaseEvent(event)
         if aim is None or dragged or event.button() != Qt.MouseButton.LeftButton:
@@ -1820,7 +1848,7 @@ class GlassPanel(GlassWindow):
 
     def hideEvent(self, event) -> None:
         self.menu.hide()
-        self._aim = None
+        self._set_aim(None)
         super().hideEvent(event)
 
 

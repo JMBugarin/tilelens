@@ -978,6 +978,77 @@ def test_a_menu_or_a_dialog_that_opens_under_the_button_places_nothing(qapp, mou
     assert m.placed == [m.index(target)]
 
 
+def lose_the_release(qapp, m, target, to):
+    """The button goes down on a play, and the panel never gets the release."""
+    if to == "nowhere":
+        if target == "word":
+            QTest.mousePress(m.panel, LEFT, pos=m.on(target))
+        else:
+            QTest.mousePress(m.target(target), LEFT)
+        return
+    over = m.panel.menu
+    if to == "a dialog":
+        over = QDialog()
+        over.setModal(True)
+    m.press(m.on(target))
+    over.show()
+    qapp.processEvents()
+    m.release(m.on(target))
+    over.hide()
+    qapp.processEvents()
+
+
+def other_widgets(m, target):
+    """Where the button can go down beside the play: the controls first, then what is no control."""
+    panel, bar = m.panel, m.panel._bar
+    if target == "word":
+        return [bar.next, bar.prev, bar.expand, bar.where, bar.points, bar.dot]
+    rest = [card for card in panel.cards if card is not panel.cards[target]]
+    return [panel.pager.next, panel.pause_btn, panel.more_btn, *rest, panel.title, panel.updated]
+
+
+@pytest.mark.parametrize("target", TARGETS)
+@pytest.mark.parametrize("to", ["a dialog", "the menu", "nowhere"])
+@pytest.mark.parametrize("looks", [0, 3])
+@pytest.mark.parametrize("button", [LEFT, RIGHT])
+def test_a_release_that_the_panel_does_not_get_ends_the_click(
+    qapp, mouse, target, to, looks, button
+):
+    m = mouse(target, selected=1)
+    at, index, widget = m.on(target), m.index(target), m.target(target)
+    releases = (
+        lambda: m.release(at),
+        lambda: QTest.mouseRelease(m.panel, LEFT, pos=at),
+        lambda: QTest.mouseRelease(widget, LEFT),
+    )
+    for other in other_widgets(m, target):
+        assert other.isVisible()
+        m.press(m.on(other))
+        m.release(at)
+        assert not m.placed and not m.held, "without a release that went astray"
+        for release in releases:
+            for direct in (False, True):
+                lose_the_release(qapp, m, target, to)
+                assert not m.placed
+                for _ in range(looks):  # the same position again, and the result gets older
+                    m.show()
+                    m.panel.set_age(3.0)
+                if direct:
+                    QTest.mousePress(other, button)
+                else:
+                    m.press(m.on(other), button)
+                release()
+                m.release(at, button)
+                assert not m.placed, (other, "the button went down beside the play")
+                assert not m.held and m.panel.is_compact() == (target == "word")
+                m.panel.menu.hide()
+                m.panel.set_compact(target == "word")
+                m.show(selected=1)
+                assert m.index(target) == index and m.on(target) == at
+    m.click(at)
+    assert m.placed == [index]
+
+
 @pytest.mark.parametrize("target", TARGETS)
 def test_a_panel_that_goes_out_of_view_under_the_button_places_nothing(qapp, mouse, target):
     m = mouse(target, selected=1)
