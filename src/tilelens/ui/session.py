@@ -474,31 +474,40 @@ class LiveSession(QObject):
     # loop
 
     def _tick(self) -> None:
-        if self.controller is None:
+        controller = self.controller
+        if controller is None or self.solver is None:
             return
         started = time.monotonic()
         try:
             self._look()
         finally:  # an error in one look does not stop the loop
-            # Count capture and recognition toward the frame period, but after a slow frame still
-            # leave this thread free for painting and clicks.
-            spent = time.monotonic() - started
-            pause = max(self.controller.interval() - spent, spent * MIN_REST)
-            if self._later is not None:
-                if getattr(self.solver, "fatal", None):
-                    self._stop_watching()
-                else:
-                    self._later.setEnabled(True)
-            elif self.snapshot.result and self.snapshot.result.more and self.solver.busy:
-                pause = min(pause, SOLVE_INTERVAL)
-            self.timer.start(max(1, round(pause * 1000)))
+            if self.controller is controller and self.solver is not None:
+                self._schedule_look(started)
+
+    def _schedule_look(self, started: float) -> None:
+        # Count capture and recognition toward the frame period, but after a slow frame still
+        # leave this thread free for painting and clicks.
+        spent = time.monotonic() - started
+        pause = max(self.controller.interval() - spent, spent * MIN_REST)
+        if self._later is not None:
+            if getattr(self.solver, "fatal", None):
+                self._stop_watching()
+            else:
+                self._later.setEnabled(True)
+        elif self.snapshot.result and self.snapshot.result.more and self.solver.busy:
+            pause = min(pause, SOLVE_INTERVAL)
+        self.timer.start(max(1, round(pause * 1000)))
 
     def _look(self) -> None:
+        controller = self.controller
         try:
-            self.controller.tick()
+            controller.tick()
         except Exception:
-            self.controller.rescan()  # the frame counts as seen, but nothing read it
+            if self.controller is controller and self.solver is not None:
+                controller.rescan()  # the frame counts as seen, but nothing read it
             raise
+        if self.controller is not controller or self.solver is None:
+            return
         self._sample_backdrop()
         self._check_values()
         self._check_words()

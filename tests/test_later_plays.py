@@ -257,3 +257,46 @@ def test_later_plays_wake_the_panel_before_the_next_look(live, changed, delay):
         session.stop()
         reader.close()
         writer.close()
+
+
+@pytest.mark.parametrize("rack", [None, "AEINR??", "TONES"])
+def test_closed_solver_has_no_results_or_descriptor(rack):
+    solver = ProcessSolver(PROFILE)
+    try:
+        assert solver.wait_ready(60)
+        if rack:
+            solver.submit("a", EMPTY, rack)
+    finally:
+        solver.close()
+    for _ in range(2):
+        assert solver.poll() == []
+        assert solver.result_fd is None
+        assert not solver.busy
+        solver.close()
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("action", ["stop", "reload"])
+def test_closing_during_a_look_does_not_resume_the_old_solver(live, action, monkeypatch, tmp_path):
+    widgets = pytest.importorskip("PySide6.QtWidgets")
+    from tilelens.ui.session import LiveSession
+    from tilelens.ui.settings import Settings
+
+    app = widgets.QApplication.instance() or widgets.QApplication([])
+    session = LiveSession(Settings(calibration=str(tmp_path / "missing.json")))
+    first = live.settle()
+    solver = ProcessSolver(PROFILE)
+    session.controller = live.ctrl
+    session.solver = live.ctrl.solver = solver
+    try:
+        assert solver.wait_ready(60)
+        session._watch_later(first)
+        monkeypatch.setattr(live.ctrl, "_observe", lambda now: getattr(session, action)())
+        monkeypatch.setattr(solver, "poll", lambda: pytest.fail("polled after close"))
+        session._tick()
+        assert session._later is None and not session.timer.isActive()
+        session._tick()
+        assert session._later is None and not session.timer.isActive()
+    finally:
+        session.stop()
+        app.processEvents()

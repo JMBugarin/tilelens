@@ -393,7 +393,8 @@ class LiveController:
         if the newest frame still shows the position it was computed for."""
         now = self.clock()
         self._observe(now)
-        self._drain(self.clock())
+        if not getattr(self.solver, "closed", False):
+            self._drain(self.clock())
 
     def _read_frame(self, frame) -> Reading:
         reading = self.recognizer.read(frame)

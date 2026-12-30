@@ -158,14 +158,20 @@ class ProcessSolver:
         return self._running is not None or self._pending is not None
 
     @property
+    def closed(self) -> bool:
+        return self._results.closed
+
+    @property
     def result_fd(self) -> int | None:
-        return self._results.fileno() if sys.platform != "win32" else None
+        return self._results.fileno() if not self.closed and sys.platform != "win32" else None
 
     def _send(self, pid, rows, rack, stamps, bounds) -> None:
         self._running = pid
         self._jobs.put((self._generation.value, pid, rows, rack, stamps, bounds))
 
     def submit(self, pid: str, rows: list[str], rack: str, stamps=(), bounds=None) -> None:
+        if self.closed:
+            return
         stamps = tuple(stamps)
         if self._running is not None:
             with self._generation.get_lock():
@@ -181,6 +187,8 @@ class ProcessSolver:
                 self._generation.value += 1
 
     def poll(self) -> list[SolveOutcome]:
+        if self.closed:
+            return []
         out: list[SolveOutcome] = []
         while not self.fatal and self._results.poll():
             try:
@@ -221,6 +229,8 @@ class ProcessSolver:
         return out
 
     def wait_ready(self, timeout: float = 30.0) -> bool:
+        if self.closed:
+            return False
         end = time.monotonic() + timeout
         while time.monotonic() < end and not self.ready and not self.fatal:
             if not self._results.poll(0.05):
@@ -237,6 +247,8 @@ class ProcessSolver:
         return self.ready
 
     def close(self) -> None:
+        if self.closed:
+            return
         self.cancel()
         with contextlib.suppress(OSError, ValueError):
             self._jobs.put(None)
@@ -245,3 +257,5 @@ class ProcessSolver:
             self._proc.terminate()
             self._proc.join(timeout=2)
         self._results.close()
+        self._running = None
+        self.ready = False
