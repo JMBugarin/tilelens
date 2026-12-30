@@ -30,6 +30,7 @@ LOOK = 0.03
 STAYS = 0.5  # what a look shows for this long is no effect of the game
 LANDS = 2.0  # how long a tile may take to show on its square
 SHAKE = 8.0  # points in about half a second: a finger that leaves the mouse moves it less
+LATE = 2  # checks: so long the system can take to show the pointer where the hand sent it
 AIM = 0.25  # of a square or a rack tile: so far from its middle the pointer is still on it
 TRIES = 2
 STILL_SELECTED = (
@@ -73,8 +74,8 @@ class Placer:
     def watch(self) -> None:
         """The player clicked the play. What the player does from here on stops the hand, and
         the pointer goes back to this place at the end."""
-        self._home = self.hand.position()
-        self._trail = deque([self._home], maxlen=3)
+        self._home = self._sent = self._shown = self.hand.position()
+        self._trail = deque([self._home], maxlen=LATE + 1)
         self._shaken = 0.0
         self.hand.watch()
         self._watching = True
@@ -165,7 +166,7 @@ class Placer:
             self.hand.unwatch()
 
     def _bring_back(self) -> Iterator[float]:
-        self._trail.append(self.hand.position())
+        self._sent = self.hand.position()
         end, follows = self.clock() + LANDS, 0.0
         while follows < FOLLOWS and self.clock() < end:
             yield from self._glide(at := self._back())
@@ -244,16 +245,19 @@ class Placer:
 
     # what can end it
 
-    def _mind_the_player(self) -> None:
+    def _mind_the_player(self, rests: bool = False) -> None:
+        """`rests`: the pointer had the time to come to where the hand sent it last."""
         if touched := self.hand.touched():
             raise CannotPlace(touched)
-        # the pointer can still be on its way to where it was sent last
         now = self.hand.position()
-        off = min(math.dist(now, at) for at in self._trail)
-        self._shaken = 0.97 * self._shaken + off
-        if off:
-            self._trail.append(now)
-        if self._shaken > SHAKE:
+        self._trail.append(self._sent)
+        # on its way the pointer can still show at a place where the hand had it before
+        places = [self._sent] if rests else self._trail
+        away = min(math.dist(now, at) for at in places)
+        # a pointer that stays where the player left it did not move again
+        self._shaken = 0.97 * self._shaken + min(away, math.dist(now, self._shown))
+        self._shown = now
+        if max(away, self._shaken) > SHAKE:
             raise CannotPlace("You moved the mouse")
 
     def _moved(self, view: View | None) -> bool:
@@ -274,7 +278,7 @@ class Placer:
 
     def _gate(self, at: Point | None, what: str = "") -> None:
         """The last checks before an event that the game acts on. No yield may follow."""
-        self._mind_the_player()
+        self._mind_the_player(rests=True)
         self._check_front()
         if at is not None:
             self._check_window(at, what)
@@ -551,7 +555,7 @@ class Placer:
     # movements
 
     def _glide(self, to: Point) -> Iterator[float]:
-        (x, y), start, t = self._trail[-1], self.clock(), 0.0
+        (x, y), start, t = self._sent, self.clock(), 0.0
         while t < 1 and to != (x, y):
             yield FRAME
             # a slow look at the game must not stretch the way, nor turn it into one jump
@@ -581,7 +585,7 @@ class Placer:
         yield REST
 
     def _put(self, act: Callable[[Point], None], at: Point) -> None:
-        self._trail.append(at)
+        self._sent = at
         self._went = True
         act(at)
 

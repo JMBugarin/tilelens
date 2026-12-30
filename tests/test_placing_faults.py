@@ -4,14 +4,15 @@ The fake game knows where each tile is. Each event of the hand is held against t
 at the moment the hand sends it, and the end of each run is held against the game too: not
 against what the placer believes."""
 
-from collections import Counter
+import math
+from collections import Counter, deque
 from types import SimpleNamespace
 from typing import NamedTuple
 
 import pytest
 from test_placing import PICKER, PLAYER, Table, play, player_does, rack_on_top, shown_now, wanted
 
-from tilelens.placing.placer import STILL_SELECTED
+from tilelens.placing.placer import LATE, SHAKE, STILL_SELECTED
 from tilelens.rules.profile import BLANK, Placing
 from tilelens.state.names import square_name
 
@@ -79,6 +80,8 @@ def closed(table, at):
             return "TileLens covers the point"
         if hand.covers(at) != 1:
             return "another window is at the point"
+    if math.dist(hand.at, seen.sent) > SHAKE:
+        return "the pointer is not where the hand sent it"
     if seen.look is None or not seen.look.squares:
         return "the last look does not show the board"
     if seen.moves:
@@ -147,6 +150,8 @@ def watched(way, name, each_look=0.1, closes=False, told=False):
         step=0,
         look=None,
         moves=0,  # of the hand since the last look
+        sent=table.hand.at,  # where the hand sent the pointer last
+        was=deque(maxlen=LATE + 1),  # where the pointer was at the start of the last steps
         barred="",  # from here on the game may get no event at all, and why
         changed=False,  # the fault changed something for the play
         bad=[],
@@ -170,6 +175,8 @@ def watched(way, name, each_look=0.1, closes=False, told=False):
                 seen.moves += 1
             elif why := forbidden(table, kind, arg):
                 seen.bad.append(f"step {seen.step}: {kind} at {arg}: {why}")
+            if kind != "type":
+                seen.sent = arg
             left = seen.refused.get(kind, 0)
             if left != 0:
                 seen.refused[kind] = left and left - 1
@@ -208,6 +215,7 @@ def run(table, at_step=None, fault=None, limit=60.0):
                 placer.look(table.see())
                 look_at = table.now + table.each_look
             seen.step += 1
+            seen.was.append(table.hand.at)
             if seen.step == at_step:
                 fault(table)
             table.now += placer.step()
@@ -295,9 +303,17 @@ def nothing(table):
 
 
 def the_player(what, by=(40.0, 0.0)):
+    """The system can show the pointer some steps late. A move of the mouse that puts the
+    pointer where it was at one of these steps looks the same as a late pointer: the hand may
+    stop or go on then, but it sends no event while the pointer is still at that place."""
+
     def fault(table):
+        seen = table.seen
         player_does(table.hand, what, by)
-        changes(table, PLAYER[what])
+        if what == "the mouse" and min(math.dist(table.hand.at, at) for at in seen.was) <= SHAKE:
+            seen.nudged = seen.changed = True
+        else:
+            changes(table, PLAYER[what])
 
     return Fault(fault, PLAYER[what])
 
@@ -555,7 +571,7 @@ FAULTS = {
     "nothing changes": Fault(nothing),
     "the player presses Escape": the_player("Escape"),
     "the player clicks": the_player("a mouse button"),
-    "the player moves the mouse": the_player("the mouse"),
+    "the player moves the mouse": the_player("the mouse", (0.0, -9.0)),
     "the game is not in front": Fault(not_in_front, "The game is not in front"),
     "the panel of TileLens hides the point": Fault(the_panel_hides_the_game, "TileLens covers"),
     "the window moves": the_window_moves(30, -20),
@@ -593,6 +609,13 @@ MORE = {
     "a tile appears far from the play": a_tile_appears(0, 0, "Z", far=(1, 12)),
     "the game puts each tile back in the rack": the_game_lays_it_elsewhere(times=None),
     "the game takes no letter": Fault(the_game_takes_no_letter, "Choose"),
+    **{
+        f"the player moves the mouse {where} by {by} points": (
+            the_player("the mouse", (float(x * by), float(y * by)))
+        )
+        for where, (x, y) in DIRECTIONS.items()
+        for by in (9, 14, 40)
+    },
     "the player moves the mouse far": the_player("the mouse", (-200.0, 300.0)),
     "a finger leaves the mouse": a_finger_leaves_the_mouse((3.0, -2.0)),
     "another window is over the board": a_window(2, over_the_board),

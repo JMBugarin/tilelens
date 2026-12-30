@@ -981,6 +981,48 @@ def test_no_event_goes_to_a_game_that_is_not_in_front_or_not_at_the_pointer(way,
         assert why.startswith(why_not) or (why == "" and table.game.tentative == wanted(tiles))
 
 
+@pytest.mark.parametrize("back", [1, 2, 3])
+@pytest.mark.parametrize("tiles", [SEATS[:1], [SEATS[3], SEATS[0]], [SEATS[2], (6, 9, "D", True)]])
+@pytest.mark.parametrize("way", ["drag", "click", "letter list"])
+def test_a_pointer_that_stays_on_its_way_is_not_a_late_pointer(way, tiles, back):
+    """The system can show the pointer late, at a place where the hand had it before. Here the
+    player puts the pointer back to such a place, so many movements before the last one, and it
+    stays there. This is done at each step between the end of a movement and the event that
+    follows it."""
+
+    def make():
+        return Table(**WAYS[way])
+
+    clean, n, sent = make(), [0], []
+    clean.each_step = lambda: n.__setitem__(0, n[0] + 1)
+
+    def noted(kind, send):
+        return lambda arg: (sent.append((n[0], kind, arg)), send(arg))
+
+    for kind in ("move", "press", "release", "type"):
+        setattr(clean.hand, kind, noted(kind, getattr(clean.hand, kind)))
+    assert clean.run(*tiles) == ""
+    cases = 0
+    for i, (step, kind, _) in enumerate(sent):
+        last = sent[i - 1]
+        if kind == "move" or last[1] != "move":
+            continue  # the release of a click follows its press
+        rests, before = last[2], sent[i - 1 - back]
+        if before[1] != "move" or math.dist(before[2], rests) <= 8:
+            continue
+        for at_step in range(last[0] + 1, step + 1):
+            table, why, then = run_with(
+                make, tiles, at_step, lambda table, to=before[2]: setattr(table.hand, "at", to)
+            )
+            case = (kind, step, at_step, then.after, why)
+            assert why.startswith("You moved the mouse"), case
+            assert ("still selected" in why) == table.game.picked, case
+            assert then.after == ["release"] * then.down, case
+            assert table.game.tentative == then.laid and table.game.drag is None, case
+            cases += 1
+    assert cases >= len(tiles) * 3
+
+
 def turned_round(rack):
     return rack[::-1]
 

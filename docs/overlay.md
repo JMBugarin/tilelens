@@ -140,7 +140,11 @@ panel says why. A reason that lasts less than half a second is an effect of the 
 nothing. Click the card again to go on with the tiles that are left.
 
 **You stop it** when you move the mouse, press Escape or press a mouse button, and when the board
-moves. A tile in the air goes back to its place in the rack first, which takes about 0.7 seconds.
+moves. TileLens knows a move of the mouse from the place of the pointer: it stops when the pointer
+is more than 8 points from where TileLens put it. A finger that leaves the mouse moves it less.
+While the pointer travels, its two places before count too, because the system can show the
+pointer late. Before each press, drop, click and letter key only the last place counts.
+A tile in the air goes back to its place in the rack first, which takes about 0.7 seconds.
 If the rack moved too, the other rack tiles or the board tell where that place is now. The last
 tile has no others beside it. If the board lies under its old place now, TileLens holds the tile
 over the middle of the board for half a second and looks at that place. A square in view there
