@@ -23,7 +23,7 @@ from tilelens.state.controller import Status  # noqa: E402
 from tilelens.synth.game import FakeGame, calibration_samples  # noqa: E402
 from tilelens.ui.fakegame import FakeGameWindow  # noqa: E402
 from tilelens.ui.main_window import MainWindow  # noqa: E402
-from tilelens.ui.session import LiveSession  # noqa: E402
+from tilelens.ui.session import FAILED_LOOKS, LiveSession  # noqa: E402
 from tilelens.ui.settings import Settings  # noqa: E402
 from tilelens.vision.recognizer import calibrate  # noqa: E402
 
@@ -307,6 +307,100 @@ def test_changes_that_the_hand_makes_do_not_count_against_the_hold(start, monkey
     monkeypatch.setattr(p.session.controller, "tick", lambda: None)
     p.session._look()
     assert hold.other_frames == hold.clear_frames == 0
+
+
+class BrokenLooks:
+    """Makes looks of the session raise: in the controller ("tick"), while the view for the hand
+    is made ("view") or in the hand ("hand"). Each look uses up the first entry of `plan`, and
+    "." is a look that works. The loop goes on, and `errors` keeps what it met."""
+
+    def __init__(self, p, monkeypatch):
+        self.plan, self.errors = [], []
+        session = p.session
+        places = {
+            "tick": (session.controller, "tick"),
+            "view": (session, "_game_view"),
+            "hand": (session.placer, "look"),
+        }
+        for what, (owner, name) in places.items():
+            monkeypatch.setattr(owner, name, self._breaks(what, getattr(owner, name)))
+        monkeypatch.setattr(session, "_look", self._keeps(session._look))
+
+    def _breaks(self, what, real):
+        def run(*args):
+            if self.plan[:1] == [what]:
+                raise RuntimeError(f"the {what} broke")
+            return real(*args)
+
+        return run
+
+    def _keeps(self, look):
+        def run():
+            try:
+                look()
+            except RuntimeError as exc:
+                self.errors.append(exc)
+            finally:
+                del self.plan[:1]
+
+        return run
+
+
+MOMENTS = {
+    "before the first tile": lambda p: p.session._hand_works and not p.hand.log,
+    "the first tile in the air": lambda p: p.hand.down and not p.laid(),
+    "between two tiles": lambda p: len(p.laid()) == 1 and not p.hand.down,
+    "the second tile in the air": lambda p: len(p.laid()) == 1 and p.hand.down,
+}
+
+
+@pytest.mark.parametrize(
+    "moment, what, times",
+    [(moment, what, 1) for moment in MOMENTS for what in ("tick", "view", "hand")]
+    + [("the first tile in the air", what, 1000) for what in ("tick", "view", "hand")]
+    + [("between two tiles", "view", 3)],
+)
+def test_the_first_look_that_fails_stops_the_hand(start, monkeypatch, moment, what, times):
+    p = start(rack="STONEAR")
+    letters = sorted(p.game.rack)
+    p.click(p.panel.cards[0])
+    p.until(lambda: MOMENTS[moment](p))
+    laid, sent, in_the_air = dict(p.laid()), len(p.hand.log), p.hand.down
+    looks = BrokenLooks(p, monkeypatch)
+    looks.plan += [what] * times
+    p.session._tick()
+    assert len(looks.errors) == 1
+    p.wait_for_hand()
+    assert p.laid() == laid and not p.hand.down
+    assert [kind for kind, _ in p.hand.log[sent:]] == ["release"] * in_the_air
+    assert sorted([t for t in p.game.rack if t] + [t for t, _ in laid.values()]) == letters
+    ended = [text for _, text in p.session.controller.events if text.startswith("placing ended")]
+    assert ended == ["placing ended: A look at the game failed"]
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        "view " * 6,
+        "hand " * 6,
+        "tick view " * 3,
+        "view hand tick tick hand view",
+        "view view view view view . hand hand tick view view tick",
+        "tick . view . hand . " + "hand " * 6,
+    ],
+)
+def test_failed_looks_of_each_kind_count_in_a_row(start, monkeypatch, row):
+    p = start(rack="STONEAR")
+    p.click(p.panel.cards[0])
+    p.until(lambda: p.hand.down)
+    looks, in_a_row = BrokenLooks(p, monkeypatch), 0
+    for what in row.split():
+        assert p.session.controller.hold is not None
+        looks.plan.append(what)
+        p.session._look()
+        in_a_row = 0 if what == "." else in_a_row + 1
+        assert (p.session.controller.hold is None) == (in_a_row > FAILED_LOOKS), (what, in_a_row)
+    assert in_a_row == FAILED_LOOKS + 1
 
 
 def test_a_panel_over_a_square_is_named(start):

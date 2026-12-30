@@ -517,16 +517,18 @@ class LiveSession(QObject):
             hold.other_frames = hold.clear_frames = 0  # the hand checks the position itself
         try:
             self.controller.tick()
+            if self._hand_works:
+                self.placer.look(self._game_view())
         except Exception:
             self._failed += 1
-            if self.controller.hold is None or self._failed > FAILED_LOOKS:
-                self.controller.rescan()  # the frame counts as seen, but nothing read it
-            elif self._hand_works:  # before it starts, it waits for the next good look
-                self.stop_placing("A look at the game failed")
+            try:
+                if self._hand_works:  # before it starts, it waits for the next good look
+                    self.stop_placing("A look at the game failed")
+            finally:
+                if self.controller.hold is None or self._failed > FAILED_LOOKS:
+                    self.controller.rescan()  # the frame counts as seen, but nothing read it
             raise
         self._failed = 0
-        if self._hand_works:
-            self.placer.look(self._game_view())
         self._sample_backdrop()
         self._check_values()
         self._check_words()
