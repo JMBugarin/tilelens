@@ -52,8 +52,10 @@ When a tile is unclear the loop works in this order before it asks anything:
 Clicking a card selects it and holds it (`LiveController.hold_move`). While held, the loop only
 follows the board's position so the ghost tiles stay aligned; it does not recompute.
 
-The hold ends when the view shows another position for three looks in a row. A picture that does
-not change counts as a new look each time. These things show another position:
+The hold ends after at least three looks in a row show a change. At least two of those looks
+must show a clear change, or the change must last 5 seconds. A look that fits the held position
+starts both counts over. A picture that does not change counts as a new look each time.
+These things show another position:
 
 - The rack is full and has a new letter. If the rack was never seen short, it must have two new
   letters, because one can be a misread. An unclear rack tile proves nothing here, and it does
@@ -130,8 +132,8 @@ Every start and release is written, with its reason, to `events.log` in the data
      rack. If only the blank status or color is in doubt, a tile beside another shape can
      come only from that letter or a blank. The reader's other guesses do not count.
      A blank, a tile with an unclear letter on the board, and a rack tile that was unclear
-     in the confirmed position can be any letter. That rack tile is still the same one if an unclear
-     tile in the rack can be it. Other unclear tiles in the rack prove nothing, because your hand
+     in the confirmed position can be any letter. That rack tile is still the same one if an
+     unclear tile in the rack can be it. Other unclear tiles in the rack prove nothing, because your hand
      can cover a part of them. A new tile that does not match is someone else's move, so the old
      plays go on that same frame.
    - The tile in your hand can lie over 2 x 2 squares. If the letter on one of them is unclear,
