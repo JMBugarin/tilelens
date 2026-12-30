@@ -657,8 +657,7 @@ def _covered_by(grid, rows: int, cols: int, rects) -> np.ndarray:
         return np.zeros((rows, cols), bool)
     xs = [x for x, _, w, _ in rects] + [x + w for x, _, w, _ in rects]
     ys = [y for _, y, _, h in rects] + [y + h for _, y, _, h in rects]
-    pad = 0.25 * float(np.median([h for *_, h in rects]))
-    x0, x1, y0, y1 = min(xs) - pad, max(xs) + pad, min(ys) - pad, max(ys) + pad
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
     xs_, ys_, w, h = grid.axes(rows, cols)
     cx, cy = np.array(xs_), np.array(ys_)
     across = (cx < x1) & (x0 < cx + w)

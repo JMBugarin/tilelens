@@ -130,3 +130,15 @@ def test_played_tiles_level_with_the_rack_are_left_out():
     scene.rack = list("AEIRTSN")
     img, _ = render_view(scene, random_view(rng, size))
     assert rack_of(scanned("slate").read(img)) == "AEIRTSN"
+
+
+@pytest.mark.parametrize("height", [0.11, 0.105])
+def test_a_square_just_above_the_rack_stays_in_view(height):
+    scene = random_scene(41, theme="slate", cell=40, tentative=False)
+    spec = ViewSpec(zoom=1.8, center=(0.7, 0.4), rack_height=height)
+    img, labels = render_view(scene, spec)
+    assert labels["view"]["visible"][7][8]
+    _, loop = watch(scanned("slate"), [img] * 18)
+    cell = loop.last_reading.cells[7][8]
+    assert cell.letter == "A" and not cell.uncertain
+    assert loop.snapshot.board.get(7, 8) == ("A", False)
