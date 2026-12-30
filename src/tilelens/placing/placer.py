@@ -557,7 +557,8 @@ class Placer:
             # a slow look at the game must not stretch the way, nor turn it into one jump
             t = min(1.0, t + LONGEST_STEP, (self.clock() - start) / GLIDE)
             part = t * t * (3 - 2 * t)
-            self._put(self.hand.move, (x + (to[0] - x) * part, y + (to[1] - y) * part))
+            at = (x + (to[0] - x) * part, y + (to[1] - y) * part)
+            self._put(self.hand.move, at if t < 1 else to)
 
     def _press(self, at: Point, holds: bool = True) -> None:
         """`holds`: the press takes a tile into the hand, and a stop brings it back."""

@@ -1179,6 +1179,35 @@ def test_no_tile_lands_on_a_wrong_square_of_a_board_that_moved(zoom, towards, ra
             raise AssertionError("too near the limit to tell")
 
 
+@pytest.mark.parametrize(
+    "right,down", [(0.0, 0.0), (0.0, 0.1), (0.1, -0.1), (1 / 3, 0.0), (-0.17, 0.07), (0.0, -0.3)]
+)
+@pytest.mark.parametrize("way", ["drag", "click", "letter list"])
+def test_the_pointer_rests_at_the_place_of_each_press_and_release(way, right, down):
+    """The board lies so many squares beside its place from the start, so the middle of a square
+    is no round number. The look shows what is under the pointer, and the event goes there. One
+    tile and a blank, on squares all over the board."""
+    beside = []
+    for row in range(1, 12):
+        table = Table(**WAYS[way])
+        table.game.geometry = moved_game(table.game, 0.0, right, down, rack_too=False)
+
+        def checked(kind, send, hand=table.hand):
+            def sent(at):
+                if at != hand.at:
+                    beside.append((kind, at, hand.at))
+                    hand.at = at
+                send(at)
+
+            return sent
+
+        for kind in ("press", "release"):
+            setattr(table.hand, kind, checked(kind, getattr(table.hand, kind)))
+        tiles = [(row, row * 4 % 13, "S"), (row, (row * 4 + 6) % 13, "D", True)]
+        assert table.run(*tiles) == "" and table.game.tentative == wanted(tiles)
+    assert not beside
+
+
 # a rack tile that the game holds selected after a click
 
 
