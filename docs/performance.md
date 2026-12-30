@@ -1,7 +1,9 @@
 # Performance
 
 All numbers in this file were measured on one machine, and other hardware will give
-different results. The raw JSON output lives in `benchmarks/results/`.
+different results. The raw JSON output of the runs in the tables lives in `benchmarks/results/`.
+The raw output of some second runs and of some runs of older versions was not kept: the text gives
+their numbers and names no file.
 
 Hardware: Apple M5 Pro, 24 GB, macOS 26.6, Python 3.13.16.
 
