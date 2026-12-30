@@ -22,8 +22,9 @@ from test_placing import PLAYER, player_does  # noqa: E402
 
 from tilelens.capture.source import CallableSource  # noqa: E402
 from tilelens.placing.hand import Hand  # noqa: E402
+from tilelens.placing.placer import MAYBE_SELECTED  # noqa: E402
 from tilelens.platforms.base import Region  # noqa: E402
-from tilelens.rules.board import Tile  # noqa: E402
+from tilelens.rules.board import Board, Tile  # noqa: E402
 from tilelens.rules.profile import Placing  # noqa: E402
 from tilelens.state.controller import Status  # noqa: E402
 from tilelens.synth.game import FakeGame, calibration_samples  # noqa: E402
@@ -928,6 +929,37 @@ def test_a_stop_after_a_click_on_a_rack_tile_asks_the_player_to_click_it_back(st
         f"You pressed Escape. The {tile} of your rack is still selected in the game. "
         "Click that tile once to put it back. Click the play again to go on."
     )
+
+
+@pytest.mark.parametrize("card", [0, 1])
+def test_the_next_click_after_a_tile_stayed_selected_moves_nothing(start, card):
+    p = start(rack="STONEAR")
+    p.session.profile = replace(p.session.profile, placing=Placing(tiles="click"))
+    p.click(p.panel.cards[0])
+    p.until(lambda: p.game.picked)
+    tile, at = p.game.rack[p.game.taken], p.hand.log[-1][1]
+    p.hand.player = "You pressed Escape"
+    p.wait_for_hand()
+    p.hand.player, sent = "", len(p.hand.log)
+    p.click(p.panel.cards[card])
+    p.pause()
+    assert not p.session.placing and len(p.hand.log) == sent and p.game.picked
+    assert p.session.controller.hold.index == card
+    assert p.panel.banner.text() == MAYBE_SELECTED.format(tile) + "."
+    p.hand.game.press(*at)  # the player clicks it back
+    p.hand.game.release(*at)
+    assert not p.game.picked
+    p.click(p.panel.cards[card])
+    assert p.session.placing
+    p.wait_for_hand()
+    assert p.laid() == wants(p.moves[card])
+
+
+def test_a_new_board_ends_the_question_about_a_selected_tile(start):
+    p = start(rack="STONEAR")
+    p.session._left_selected = "S", Board(3, 3)
+    p.click(p.panel.cards[0])
+    assert p.session.placing
 
 
 @pytest.mark.parametrize("times", [1, None], ids=["once", "each time"])

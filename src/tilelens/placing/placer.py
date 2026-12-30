@@ -36,8 +36,16 @@ TRIES = 2
 STILL_SELECTED = (
     "The {} of your rack is still selected in the game. Click that tile once to put it back"
 )
+MAYBE_SELECTED = (
+    "TileLens cannot see if the {} of your rack is still selected in the game. "
+    "If it is, click that tile once. Then click the play again"
+)
 NOT_SEEN = "TileLens cannot see square {}. Check that the {} lies there"
 SELECTED = "A tile of your rack is selected in the game. Click that tile once to put it back"
+
+
+def named(step: Step) -> str:
+    return "blank" if step.blank else step.letter
 
 
 class Placer:
@@ -149,8 +157,7 @@ class Placer:
     def _end(self, why: str) -> None:
         self.running = False
         if why and self.picked is not None:
-            what = "blank" if self.picked.blank else self.picked.letter
-            why = f"{why}. {STILL_SELECTED.format(what)}"
+            why = f"{why}. {STILL_SELECTED.format(named(self.picked))}"
         try:
             try:
                 self._unwatch()
@@ -397,7 +404,7 @@ class Placer:
         """Wait until a look shows the tile out of the rack and on its square. None if the game
         put it back in the rack and it may be tried again."""
         start, name = self.clock(), square_name(*step.square)
-        what = "blank" if step.blank else step.letter
+        what = named(step)
         while self.clock() < start + LANDS:
             view = yield from self._settled(dropped)
             shown, out = view.tiles.get(step.square), len(view.rack) < held

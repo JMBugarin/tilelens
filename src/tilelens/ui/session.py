@@ -13,7 +13,7 @@ from PySide6.QtGui import QGuiApplication
 from tilelens.capture.source import PermissionGate, ScreenSource
 from tilelens.paths import calibration_dir, debug_dump_dir
 from tilelens.placing.hand import Hand
-from tilelens.placing.placer import Placer
+from tilelens.placing.placer import MAYBE_SELECTED, Placer, named
 from tilelens.placing.plan import astray, view_of
 from tilelens.platforms import PlatformAdapter, Region
 from tilelens.rules.lexicon import Lexicon, WordListError, lexicon_for
@@ -80,6 +80,7 @@ class LiveSession(QObject):
         self._starting = False  # a play was clicked, and the hand waits for a second click
         self._clicked = None  # that play, and the position that it is for
         self._done_play: int | None = None  # the held play that the hand is done with
+        self._left_selected = None  # a rack tile the hand clicked last, and the board then
         self._told_why_not = False
         self._noted = False  # the panel's note is about placing
         self.hovered = -1
@@ -885,6 +886,10 @@ class LiveSession(QObject):
         snap, hold = self.snapshot, self.controller.hold
         if hold is None or snap is None or snap.result is None:
             return
+        left, self._left_selected = self._left_selected, None
+        if left is not None and left[1] == snap.board:
+            self._say(f"{MAYBE_SELECTED.format(left[0])}.")
+            return
         self._clicked = (snap.result.moves[hold.index], snap.board, snap.rack)
         self.placer = Placer(
             self.hand,
@@ -1015,7 +1020,9 @@ class LiveSession(QObject):
     def _placed(self, why: str) -> None:
         self._hand_timer.stop()
         self.hand.let_through(int(self.panel.winId()), False)
-        ctrl, left = self.controller, self.placer.left
+        ctrl, left, picked = self.controller, self.placer.left, self.placer.picked
+        if why and picked is not None:
+            self._left_selected = named(picked), self.placer.board
         if ctrl is not None:
             ctrl.event(f"placing ended: {why or 'every tile is on the board'}")
         if not why:
