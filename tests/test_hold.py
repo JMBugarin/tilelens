@@ -2095,3 +2095,19 @@ def test_a_k_of_an_unknown_color_cannot_be_the_lifted_o():
     rec.current.cells[6][5] = replace(of_another_color("K"), candidates=("K", "O"))
     tick()
     assert not ctrl.snapshot.showing_result
+
+
+@pytest.mark.parametrize("rack", ["CATSO", "CATXY"])
+def test_one_clear_change_after_a_doubt_does_not_end_a_hold(rack):
+    rec, ctrl, tick = make()
+    board = {(6, 6): "A", (6, 7): "T"}
+    rec.current = reading("CATSO", board)
+    tick(12)
+    assert ctrl.hold_move(0)
+    rec.current = reading("CATSX", board)
+    tick(10)
+    rec.current = reading(rack, {**board, (6, 5): "C"} if rack == "CATSO" else board)
+    tick()
+    rec.current = reading("CATSO", board)
+    tick(12)
+    assert ctrl.hold is not None

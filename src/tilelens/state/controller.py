@@ -175,6 +175,7 @@ class HeldPlay:
     short_frames: int = 0
     other: float | None = None  # another position is on the board: how long that must last
     other_frames: int = 0
+    clear_frames: int = 0
     other_since: float = 0.0
     unseen_since: float | None = None
 
@@ -580,7 +581,7 @@ class LiveController:
             hold.short = len(reading.rack) < hold.rack_size
             other = self._left_held_position(reading)
             if None in (other, hold.other):
-                hold.other_frames = 0
+                hold.other_frames = hold.clear_frames = 0
             hold.other = other
         elif hold.unseen_since is not None:
             self._held_unseen(now)
@@ -595,7 +596,11 @@ class LiveController:
         if not hold.other_frames:
             hold.other_since = now
         hold.other_frames += 1
-        if hold.other_frames >= self.stable_frames and now - hold.other_since >= hold.other:
+        if hold.other == 0:
+            hold.clear_frames += 1
+        if hold.other_frames >= self.stable_frames and (
+            hold.clear_frames >= 2 or now - hold.other_since >= HAND_AFTER
+        ):
             self.release_hold("another position is on the board")
 
     def _left_held_position(self, reading: Reading) -> float | None:
