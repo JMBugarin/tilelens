@@ -186,3 +186,20 @@ def test_an_answer_counts_for_a_picture_that_was_read_before_it():
     assert ctrl.apply_corrections({}, rack="TSCSS", asked=ctrl.snapshot.reading)
     game.show(12)
     assert ctrl.snapshot.rack == Counter("TSCSS") and not ctrl.snapshot.unsure
+
+
+@pytest.mark.parametrize("short", [False, True])
+def test_a_shuffle_replaces_the_check_window_before_teaching(short):
+    rec, ctrl, tick = make()
+    learned = []
+    rec.learn_from_corrections = lambda frame, reading, board, rack=None: learned.append(rack)
+    show = still(rec, ctrl, tick)
+    asked = show(odd()).reading
+    if short:
+        show(odd("CATS"), 1)
+    now = show(odd("OSTAC")).reading
+    assert not ctrl.apply_corrections({}, rack="CATSO", asked=asked)
+    assert learned == []
+    assert "".join(t.letter for t in now.rack) == "OSTAC"
+    assert ctrl.apply_corrections({}, rack="OSTAC", asked=now)
+    assert learned == [{}]

@@ -79,7 +79,7 @@ def _answers(cell: CellRead) -> tuple[str, tuple[str, ...]]:
 
 def _look(reading: Reading) -> tuple:
     """All of a reading that decides what the player is shown and asked."""
-    return reading.signature(), reading.guesses()
+    return reading.signature(), reading.guesses(), reading.rack_order()
 
 
 def _alone(some: list[set], others: list[set]) -> list[int]:
@@ -497,7 +497,13 @@ class LiveController:
         # an unclear tile can look different from frame to frame; only a look that lasts counts
         same_guesses = guesses == self._stable_guesses or self._guess_count < self.stable_frames
         shown = self._snapshot.status != Status.READING and not self._force
-        if sig == self._stable_sig and shown and same_guesses:
+        # Search ignores shuffles, but the check window teaches by rack slot.
+        shuffled = (
+            self._snapshot.status == Status.CHECK
+            and self._check_reading is not None
+            and reading.rack_order() != self._check_reading.rack_order()
+        )
+        if sig == self._stable_sig and shown and same_guesses and not shuffled:
             return
         if self._count >= self.stable_frames:
             self._force = False

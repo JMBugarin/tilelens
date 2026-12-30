@@ -426,6 +426,10 @@ class Reading:
                 out[t.letter] += 1
         return out
 
+    def rack_order(self) -> tuple:
+        """Rack slots for teaching, ignoring an unclear letter's best guess."""
+        return tuple(("?" if t.uncertain else t.letter or "", t.blank) for t in self.rack)
+
     def signature(self) -> tuple:
         """Two readings with the same signature give the same plays and the same questions."""
         # an unclear square's best guess can change from frame to frame; that is not a change
@@ -440,7 +444,7 @@ class Reading:
             )
             for row in self.cells
         )
-        rack = tuple(sorted(("?" if t.uncertain else t.letter or "", t.blank) for t in self.rack))
+        rack = tuple(sorted(self.rack_order()))
         # a shuffle changes nothing, unless it moves a tile that the panel asks about
         unclear = tuple(i for i, t in enumerate(self.rack) if t.uncertain)
         return (cells, rack, unclear, self.bounds)

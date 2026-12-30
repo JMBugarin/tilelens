@@ -11,7 +11,7 @@ older position is never shown.
 | Solving | The position is stable and confirmed; the search runs in the worker process. |
 | Ready | The cards show the top placements for exactly the position on screen. A **banner** under the cards says when a tile is unsure or a letter was settled by the word list; the cards stay live. |
 | Holding | You clicked a card (or chose it with Ctrl+Shift+1, 2 or 3). The suggestion and its ghost tiles stay frozen while you place your tiles. Tracking resumes by itself when the view shows another position, for example after the rack refills. |
-| Check tiles | Only for what cannot be worked around: a board size change, a rack tile with no readable letter, more clear copies of a letter than the set holds. The check dialog lists the squares that need an answer. The answers count only for the position that the dialog shows: if the position changed while it was open, nothing is applied. |
+| Check tiles | Only for what cannot be worked around: a board size change, a rack tile with no readable letter, more clear copies of a letter than the set holds. The check dialog lists the squares that need an answer. The answers count only for the position that the dialog shows: if the position or the order of the rack changed while it was open, nothing is applied. |
 | Paused | Capturing is stopped and the search is cancelled. |
 | Game not visible | Capture failed (often a missing permission) or the board is not in view. |
 
