@@ -399,3 +399,11 @@ def test_a_sign_returning_from_under_the_rack_keeps_its_answer(gap, under):
     game.show(hidden, 2)
     assert not settle(sign)
     assert game.at(ODD) is None
+
+
+@pytest.mark.parametrize("theme,col", [("meadow", 12), ("ember", 8), ("apricot", 8)])
+def test_a_tile_reaching_the_top_of_the_rack_stays_hidden(theme, col):
+    scene = random_scene(23, theme=theme, cell=48, tentative=False, min_turn=8)
+    img, labels = render_view(scene, random_view(random.Random(23), (1500, 1000)))
+    assert not labels["view"]["visible"][7][col]
+    assert scanned(theme).read(img).cells[7][col].state == UNSEEN

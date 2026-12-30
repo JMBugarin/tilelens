@@ -732,24 +732,28 @@ def _covered_by(img: np.ndarray, grid, rows: int, cols: int, rects) -> np.ndarra
     mask = down[:, None] & across[None, :]
 
     # Check for a tile face continuing across a misplaced grid line up to the backing.
-    def beside(frame, starts, size, other, span, lo, hi, a, b, result):
+    def beside(frame, origin, pitch, starts, size, other, span, lo, hi, a, b, result):
         for edge, offsets, direction in ((lo, lo - starts - size, -1), (hi, starts - hi, 1)):
             for i in np.flatnonzero((offsets >= 0) & (offsets < margin_of(size))):
                 for j in np.flatnonzero((other + span > a) & (other < b)):
                     u, v = sorted((edge, edge + direction * (offsets[i] + size // 5)))
                     lines = frame[
-                        max(0, a, other[j] + span // 4) : min(b, other[j] + 3 * span // 4),
+                        max(0, other[j] + span // 4) : other[j] + 3 * span // 4,
                         max(0, u) : v,
                     ]
-                    if (
-                        lines.size
-                        and (np.ptp(lines, axis=1).max(axis=1) <= SAME_PIXEL).mean() > 0.4
+                    if not lines.size:
+                        continue
+                    # A grid line may itself be cut off as its colour changes.
+                    end = lines[:, -2:] if direction < 0 else lines[:, :2]
+                    if (np.ptp(lines, axis=1).max(axis=1) <= SAME_PIXEL).mean() > 0.4 or (
+                        abs(origin + (i + (direction < 0)) * pitch - edge) < 1
+                        and (np.ptp(end, axis=1).max(axis=1) > SAME_PIXEL).mean() > 0.8
                     ):
                         result[j, i] = True
 
     if backing and min(w, h) > 10:
-        beside(img, cx, w, cy, h, x0, x1, y0, y1, mask)
-        beside(img.transpose(1, 0, 2), cy, h, cx, w, y0, y1, x0, x1, mask.T)
+        beside(img, grid.x0, grid.pitch_x, cx, w, cy, h, x0, x1, y0, y1, mask)
+        beside(img.transpose(1, 0, 2), grid.y0, grid.pitch_y, cy, h, cx, w, y0, y1, x0, x1, mask.T)
     return mask
 
 
