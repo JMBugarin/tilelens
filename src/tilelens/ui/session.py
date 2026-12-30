@@ -16,6 +16,7 @@ from tilelens.placing.hand import Hand
 from tilelens.placing.placer import MAYBE_SELECTED, Placer, named
 from tilelens.placing.plan import astray, view_of
 from tilelens.platforms import PlatformAdapter, Region
+from tilelens.rules.board import Board, Tile
 from tilelens.rules.lexicon import Lexicon, WordListError, lexicon_for
 from tilelens.rules.profile import Profile, ProfileError, demo_profile_dir, load_profile
 from tilelens.state.controller import SOLVE_INTERVAL, LiveController, Snapshot, Status
@@ -55,6 +56,15 @@ class SuppressingSource:
             self.overlay.end_capture()
 
 
+def _same_turn(board: Board, before: Board, laid: list[Tile]) -> bool:
+    """This is the board from before, also if some of these laid tiles count as a part of it: a
+    loop that starts again reads them so."""
+    if board == before:
+        return True
+    now, was = ({(t.row, t.col): t.letter for t in b.tiles()} for b in (board, before))
+    return was.items() <= now.items() <= was.items() | {((t.row, t.col), t.letter) for t in laid}
+
+
 class LiveSession(QObject):
     updated = Signal(object)
     message = Signal(str)
@@ -80,7 +90,9 @@ class LiveSession(QObject):
         self._starting = False  # a play was clicked, and the hand waits for a second click
         self._clicked = None  # that play, and the position that it is for
         self._done_play: int | None = None  # the held play that the hand is done with
-        self._left_selected = None  # a rack tile the hand clicked last, and the board then
+        # a rack tile the hand clicked last, the board then, and the other tiles of the play
+        self._left_selected = None
+        self._asked_at: float | None = None  # when the panel first asked about that tile
         self._told_why_not = False
         self._noted = False  # the panel's note is about placing
         self.hovered = -1
@@ -886,10 +898,13 @@ class LiveSession(QObject):
         snap, hold = self.snapshot, self.controller.hold
         if hold is None or snap is None or snap.result is None:
             return
-        left, self._left_selected = self._left_selected, None
-        if left is not None and left[1] == snap.board:
-            self._say(f"{MAYBE_SELECTED.format(left[0])}.")
-            return
+        if (left := self._left_selected) is not None and _same_turn(snap.board, *left[1:]):
+            now = time.monotonic()
+            self._asked_at = now if self._asked_at is None else self._asked_at
+            if (now - self._asked_at) * 1000 < DOUBLE_CLICK_MS:
+                self._say(f"{MAYBE_SELECTED.format(left[0])}.")
+                return
+        self._left_selected = None
         self._clicked = (snap.result.moves[hold.index], snap.board, snap.rack)
         self.placer = Placer(
             self.hand,
@@ -1022,7 +1037,8 @@ class LiveSession(QObject):
         self.hand.let_through(int(self.panel.winId()), False)
         ctrl, left, picked = self.controller, self.placer.left, self.placer.picked
         if why and picked is not None:
-            self._left_selected = named(picked), self.placer.board
+            others = [t for t in self.placer.play.tiles if (t.row, t.col) != picked.square]
+            self._left_selected, self._asked_at = (named(picked), self.placer.board, others), None
         if ctrl is not None:
             ctrl.event(f"placing ended: {why or 'every tile is on the board'}")
         if not why:

@@ -184,7 +184,9 @@ TileLens stops at that moment, it sends no second click: the panel names the til
 click it once in the game, which puts it back. TileLens cannot see that selection in a picture of
 the game: the test games draw a selected tile like each other tile, and how a real game marks it
 was not seen. So the next click on a card moves nothing: the panel asks you to look at that tile
-first. The click after that starts the work. A new position on the board ends this question.
+first. The click after that starts the work, if it comes at least 0.25 seconds later: the second
+half of a double-click answers nothing. A new position on the board ends this question. A change of
+the settings or the calibration does not.
 
 **A click on a held play** places it or goes on. It lets go of the play if every tile lies on the
 board, if you must choose the letter of a blank, or if placing is off or not possible.

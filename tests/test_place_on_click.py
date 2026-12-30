@@ -24,7 +24,7 @@ from tilelens.capture.source import CallableSource  # noqa: E402
 from tilelens.placing.hand import Hand  # noqa: E402
 from tilelens.placing.placer import MAYBE_SELECTED  # noqa: E402
 from tilelens.platforms.base import Region  # noqa: E402
-from tilelens.rules.board import Board, Tile  # noqa: E402
+from tilelens.rules.board import Tile  # noqa: E402
 from tilelens.rules.profile import Placing  # noqa: E402
 from tilelens.state.controller import Status  # noqa: E402
 from tilelens.synth.game import FakeGame, calibration_samples  # noqa: E402
@@ -955,9 +955,87 @@ def test_the_next_click_after_a_tile_stayed_selected_moves_nothing(start, card):
     assert p.laid() == wants(p.moves[card])
 
 
-def test_a_new_board_ends_the_question_about_a_selected_tile(start):
+def stopped_with_a_selected_tile(p, laid=0):
+    """The hand laid so many tiles and stopped after its click on the next rack tile."""
+    p.session.profile = replace(p.session.profile, placing=Placing(tiles="click"))
+    p.click(p.panel.cards[0])
+    p.until(lambda: p.game.picked and len(p.laid()) == laid)
+    tile = p.game.rack[p.game.taken]
+    p.hand.player = "You pressed Escape"
+    p.wait_for_hand()
+    p.hand.player = ""
+    assert p.game.picked
+    return MAYBE_SELECTED.format(tile) + "."
+
+
+@pytest.mark.parametrize(
+    "cards, how, laid",
+    [
+        ((0, 0), "a double click", 0),
+        ((1, 1), "a double click", 1),
+        ((0, 0), 0.0, 1),
+        ((0, 0), 0.2, 0),
+        ((1, 0), 0.1, 0),
+        ((0, 2), 0.2, 1),
+    ],
+)
+def test_two_fast_clicks_after_a_tile_stayed_selected_move_nothing(start, cards, how, laid):
+    """The second one cannot be the answer to a question that came with the first."""
     p = start(rack="STONEAR")
-    p.session._left_selected = "S", Board(3, 3)
+    question, (first, second) = stopped_with_a_selected_tile(p, laid), cards
+    sent = len(p.hand.log)
+    if how == "a double click":
+        p.point_at(p.panel.cards[first])
+        mouse = Pointer(p)
+        QTest.mouseDClick(mouse.window, LEFT, NO_KEYS, mouse.on(p.panel.cards[first]))
+    else:
+        p.click(p.panel.cards[first])
+        p.pause(how)
+        p.click(p.panel.cards[second])
+    assert p.panel.banner.text() == question and not p.session.placing
+    p.pause(0.3)
+    assert len(p.hand.log) == sent and p.session.controller.hold.index == second
+    p.click(p.panel.cards[second])
+    assert p.session.placing
+
+
+@pytest.mark.parametrize(
+    "how, laid",
+    [("reload", 0), ("reload", 1), ("reload", 2), ("calibration", 1), ("rescan", 1), ("pause", 0)],
+)
+def test_only_a_new_position_ends_the_question_about_a_selected_tile(start, calibration, how, laid):
+    """A session that starts again reads the tiles that the hand laid as a part of the board."""
+    p = start(rack="STONEAR")
+    question, session = stopped_with_a_selected_tile(p, laid), p.session
+    sent = len(p.hand.log)
+    {
+        "reload": session.reload,
+        "calibration": lambda: session.set_calibration(copy.deepcopy(calibration)),
+        "rescan": session.rescan,
+        "pause": lambda: (session.toggle_pause(), session.toggle_pause()),
+    }[how]()
+    p.pause(0.5)
+    if how != "reload":  # the loop waits for a full rack then
+        for _ in p.game.recall():
+            p.window.redraw()
+    p.until(lambda: session.snapshot.result is not None and session.snapshot.result.moves)
+    p.click(p.panel.cards[0])
+    p.pause(0.4)
+    assert p.panel.banner.text() == question and len(p.hand.log) == sent
+
+
+def test_a_new_position_ends_the_question_about_a_selected_tile(start):
+    p = start(rack="STONEAR")
+    move = p.moves[0]
+    stopped_with_a_selected_tile(p, laid=1)
+    p.game.taken, p.game.picked = None, False
+    for square, tile in wants(move).items():  # the player lays the rest and submits the turn
+        if square not in p.laid():
+            p.game.rack[p.game.rack.index(tile[0])] = None
+            p.laid()[square] = tile
+    for _ in p.game.submit():
+        p.window.redraw()
+    p.until(lambda: p.session.snapshot.board == p.game.board and p.session.snapshot.result)
     p.click(p.panel.cards[0])
     assert p.session.placing
 
