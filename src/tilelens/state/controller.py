@@ -135,8 +135,10 @@ def _looks(reading: Reading) -> tuple[Counter, list[set]]:
 
 def _shows(cell: CellRead) -> set:
     """What the tile on a square can be in the rack. A blank can show any letter."""
-    if cell.uncertain:
+    if cell.unclear_letter:
         return {BLANK, cell.letter, *cell.candidates}
+    if cell.only_blank or cell.only_color:
+        return {BLANK, cell.letter}
     return {BLANK} if cell.blank else {BLANK, cell.letter}
 
 
@@ -1154,7 +1156,9 @@ class LiveController:
                     # an unclear read of a known tile is fine; a new tile-like glyph is not
                     if was is None and cell.letter is not None:
                         news.unclear.add((r, c))
-                        if cell.only_color and self._touches_tile(reading, r, c, SHAPES):
+                        if not cell.unclear_letter and self._touches_tile(
+                            reading, r, c, SHAPES
+                        ):
                             news.shown[(r, c)] = _shows(cell)
                     elif was is not None and cell.is_other(was[0]) and not hand:
                         news.changed.add((r, c))
