@@ -269,3 +269,80 @@ def test_the_mask_follows_each_edge_of_the_backing(margin):
     grid = Grid(0, 0, 1, 1, 180, 640)
     mask = _covered_by(img, grid, 180, 640, tiles)
     assert np.array_equal(mask, img[:, :, 0] != 0)
+
+
+@pytest.mark.parametrize("theme", ["slate", "apricot", "meadow", "ember"])
+def test_a_small_drawn_tile_loses_one_edge(theme):
+    img, slots = drawn(theme, 5, range(7), (960, 640))
+    reader = scanned(theme)
+    first = reader.read(img)
+    for side in ("left", "right", "top", "bottom"):
+        for share in (0.05, 0.5, 0.95):
+            rack = reader._read_rack(covered(img, slots[3], side, share), first.view)
+            assert len(rack) == 6 and reader.last_rack_covered == 1, (side, share)
+
+
+def test_a_line_in_an_empty_slot_has_no_rounded_corners():
+    clean, at = places()
+    reader = new_reader()
+    reader.read(clean)
+    img = gameui.screen(taken=[3], bag_at=None)
+    x, y, w, h = at[3]
+    for thickness in (3, 5, 10, 20):
+        img[y : y + thickness, x : x + w] = clean[y + h // 2, x + 8]
+        reading = reader.read(img)
+        assert rack_of(reading) == "ANJIKW" and not reading.rack_covered
+
+
+def test_a_cover_can_change_a_corner_without_shortening_the_tile():
+    clean, at = places()
+    x, y, w, h = at[1]
+    for color in (60, clean[y + h // 2, x + 8]):
+        img = clean.copy()
+        img[y : y + 25, x : x + 25] = color
+        reading = new_reader().read(img)
+        assert rack_of(reading) == "AJAIKW" and reading.rack_covered == 1
+
+
+@pytest.mark.parametrize("count", [2, 3])
+def test_a_strip_across_several_tiles_leaves_the_rest_alone(count):
+    img, at = places()
+    x, y, w, h = at[1]
+    img[y - 20 : y + 5, x - 4 : at[count][0] + w + 4] = 60
+    reading = new_reader().read(img)
+    assert len(reading.rack) == 7 - count and reading.rack_covered == count
+
+
+def test_opposite_edges_leave_no_clear_letter():
+    clean, at = places()
+    img = covered(covered(clean, at[1], "left", 0.05), at[1], "right", 0.05)
+    assert rack_of(new_reader().read(img)) == "AJAIKW"
+
+
+@pytest.mark.parametrize(
+    "theme,strip,size,expected",
+    [
+        ("apricot", 26, (1100, 800), 7),
+        ("slate", 116, (1500, 1000), 3),
+        ("ember", 116, (1500, 1000), 3),
+        ("harbor", 125, (1500, 1000), 5),
+        ("meadow", 28, (1280, 720), 7),
+        ("mosaic", 30, (1280, 720), 7),
+    ],
+)
+def test_the_rack_keeps_only_its_own_tiles(theme, strip, size, expected):
+    scene = random_scene(400 + strip, theme=theme, cell=48, tentative=False, min_turn=8)
+    img, labels = render_view(
+        scene, ViewSpec(size, zoom=1.6, center=(0.5, 0.45), rack_height=strip / size[1])
+    )
+    assert sum(t is not None for t in labels["rack"]) == expected
+    reading = scanned(theme).read(img)
+    assert len(reading.rack) == expected and not reading.rack_covered
+
+
+def test_tile_coloured_cover_cannot_make_a_blank():
+    clean, at = places()
+    x, y, w, h = at[1]
+    clean[y : y + 80, x : x + w] = clean[y + h // 2, x + 8]
+    reading = new_reader().read(clean)
+    assert rack_of(reading) == "AJAIKW" and reading.rack_covered == 1

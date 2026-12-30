@@ -288,7 +288,7 @@ def find_rack(
         first = 0 < x0 >= x - 1 or 0 < y0 >= y - 1
         return first or W > x1 <= x + w + 1 or H > y1 <= y + h + 1
 
-    least = max(0.01 * H, 0.0 if view is None else RACK_LEAST * view.grid.pitch_x)
+    least = max(0.01 * H, 0.0 if view is None else round(RACK_LEAST * view.grid.pitch_x))
     blobs = find_tile_blobs(img, band, tile_lab, radius, (least, 0.14 * H), memo=memo)
     blobs = [
         b
@@ -401,7 +401,10 @@ def _without_played(rack: list[Blob], view: BoardView | None, most: int) -> list
     another size."""
     side = np.median([s for b in rack for s in b.rect[2:]])
     rack = [b for b in rack if max(b.rect[2:]) > PLAYED * side or not _on_board(b, view)]
-    whole = [b for b in rack if not _on_board(b, view) and min(b.rect[2:]) > WHOLE_SIDE * side]
+    free = [b for b in rack if not _on_board(b, view)]
+    if len(free) >= RACK_ROW and len(free) < len(rack):
+        side = np.median([s for b in free for s in b.rect[2:]])
+    whole = [b for b in free if min(b.rect[2:]) > WHOLE_SIDE * side]
     if view is not None and RACK_ROW <= len(whole) < len(rack):
         place = _place_of([b.rect for b in whole], (0, 0), view.grid)
         at = [place.holds(b) and place.reaches(b, most) for b in rack]
@@ -411,6 +414,9 @@ def _without_played(rack: list[Blob], view: BoardView | None, most: int) -> list
         step = np.median(gaps / np.maximum(1, np.round(gaps / (1.15 * side))))
         for end, gap in ((0, gaps[0]), (-1, gaps[-1])):
             places = gap / step
+            neighbour = rack[1 if end == 0 else -2]
+            if min(neighbour.rect[2:]) < WHOLE_SIDE * side:
+                continue
             if abs(places - round(places)) > 0.12 and _on_board(rack[end], view):
                 del rack[end]
                 break
@@ -648,6 +654,21 @@ def _without_line(raw: np.ndarray) -> bool:
     middle = np.median(raw.reshape(-1, 3), axis=0)
     sides = raw[0], raw[-1], raw[:, 0], raw[:, -1]
     return any(np.abs(side - middle).max(axis=1).mean() < 0.5 for side in sides)
+
+
+def _flat_corner(img, rect):
+    """A solid rectangle has replaced a rounded corner or runs along an entire edge."""
+    x, y, w, h = rect
+    tile = img[y : y + h, x : x + w]
+    n = max(4, round(min(w, h) * 0.09))
+    for row in (tile[:n], tile[-n:]):
+        for corner in (row[:, :n], row[:, -n:]):
+            if cv2.norm(corner[:-1, :-1], corner[1:, 1:], cv2.NORM_INF) == 0:
+                return True
+    for edge in (tile[0], tile[-1], tile[:, 0], tile[:, -1]):
+        if cv2.norm(edge[:-1], edge[1:], cv2.NORM_INF) == 0:
+            return True
+    return False
 
 
 def _rack_bounds(img: np.ndarray, rects):
@@ -1657,12 +1678,32 @@ class ViewReader:
                 and _same(max(width, height), row.side)
             ):
                 width, height = row.side, row.height
-            tolerance = max(2, RACK_SIZE * side)
-            blobs = [
-                b
-                for b in blobs
-                if b.rect[2] >= width - tolerance and b.rect[3] >= height - tolerance
-            ]
+            tolerance = max(2, round(RACK_SIZE * side))
+
+            def whole(b):
+                x, y, w, h = b.rect
+                if w < width - tolerance or h < height - tolerance:
+                    return False
+                if tolerance == 2 and (w < width or h < height):
+                    # A straight cut on a small tile can take only one or two pixels.
+                    for edge in (
+                        img[y - 3 : y, x : x + w],
+                        img[y + h : y + h + 3, x : x + w],
+                        img[y : y + h, x - 3 : x],
+                        img[y : y + h, x + w : x + w + 3],
+                    ):
+                        if edge.size and not np.ptp(edge, axis=(0, 1)).any():
+                            return False
+                return True
+
+            flat = (
+                [b for b in blobs if _flat_corner(img, b.rect)]
+                if len(blobs) >= RACK_ROW and side >= PATCH
+                else []
+            )
+            if len(flat) * 2 >= len(blobs):
+                flat = []
+            blobs = [b for b in blobs if whole(b) and b not in flat]
         for b in blobs:
             glyph = extract_glyph(b.crop, b.ring)
             self.last_rack_glyphs.append(None if glyph is None else glyph.vec)
@@ -1738,6 +1779,10 @@ class ViewReader:
             and -left < x < img.shape[1] + left
             and all(abs(x - other) > step / 2 for other in taken)
         ]
+        if places and rack:
+            lo, hi, _, _, backing = _rack_bounds(img, [t.rect for t in rack])
+            if backing:
+                places = [(x, y) for x, y in places if lo < x + left < hi]
         if not places:
             return 0
         ends = first - left, last - left
