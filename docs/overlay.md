@@ -169,19 +169,19 @@ moves. TileLens knows a move of the mouse from the place of the pointer: it stop
 is more than 8 points from where TileLens put it. A finger that leaves the mouse moves it less.
 While the pointer travels, its two places before count too, because the system can show the
 pointer late. Before each press, drop, click and letter key only the last place counts.
-A tile in the air goes back to its place in the rack first, which takes about 0.7 seconds.
-If the rack moved too, the other rack tiles or the board tell where that place is now. If no look
-shows the board any more, the last look that showed it tells the place. TileLens does not see a move
-of the board after that look: the tile then goes to a place where the rack was. The other tiles can change
+A tile in the air goes back to its place in the rack first, which takes about 0.7 seconds. If the
+rack moved too, the other rack tiles or the board tell where that place is now. If no look shows the
+board any more, the last look that showed it tells the place. TileLens does not see a move of the
+board after that look: the tile then goes to a place where the rack was. The other tiles can change
 their places at the same time, and a place that they tell can then lie on a square. So if that place
 is not between two rack tiles and the board can lie there, TileLens lets the tile go on the place of
-another rack tile: the rack is there. The last tile has no others beside it. If the board lies under its old place now, TileLens holds the tile
-over the middle of the board for half a second and looks at that place. A square in view there
-shows that the rack moved with the board. No square in view shows that the rack is still there.
-If TileLens cannot tell, it lets the tile go beside the board, and from there it goes back to the
-rack too.
-TileLens then looks for the rack where it was, because you can pan and zoom the board alone, and
-beside the board, because the whole window can move. So the next click goes on.
+another rack tile: the rack is there. The last tile has no others beside it. If the board lies under
+its old place now, TileLens holds the tile over the middle of the board for half a second and looks
+at that place. A square in view there shows that the rack moved with the board. No square in view
+shows that the rack is still there. If TileLens cannot tell, it lets the tile go beside the board,
+and from there it goes back to the rack too. TileLens then looks for the rack where it was, because
+you can pan and zoom the board alone, and beside the board, because the whole window can move. So
+the next click goes on.
 
 A game with `placing.tiles = "click"` holds a rack tile selected after the first click on it. If
 TileLens stops at that moment, it sends no second click: the panel names the tile and asks you to
