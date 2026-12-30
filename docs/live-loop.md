@@ -65,7 +65,8 @@ These things show another position:
   not hide a new clear one.
 - A tile left the board or changed, or the board has a new tile that you did not place.
 - The view was placed wrongly, because the pattern of the board repeats.
-- Something that is hard to read does not fit the held position. This must stay for 5 seconds:
+- Something that is hard to read does not fit the held position. This change is not clear. It must
+  stay for 5 seconds, unless two looks in the same row show a clear change:
   - an unclear new tile on the board
   - an unclear rack tile that cannot be the old one
   - one new letter in a rack that was never seen short
@@ -76,7 +77,8 @@ These things do not end it:
 
 - a shuffle, or tiles that you take back
 - a flicker of less than three looks
-- one new letter that lasts less than 5 seconds, in a rack that was never seen short
+- one new letter that lasts less than 5 seconds, in a rack that was never seen short, while no two
+  looks in the same row show a clear change
 - a hand or dragged tile that hides the board
 - a tile that you drag over a played one, or over up to four empty squares (2 x 2)
 - a label on the board that looks like a letter, in any color, while no tile is beside it. At the
@@ -369,6 +371,17 @@ placement keeping the suggestion, and corrections that stick.
 - While a tile is in your hand, a new lone shape that looks a little like a letter can be taken for
   that tile. The plays for all your tiles then stay until the tile is back in the rack or on the
   board.
+- The loop can confirm a rack while one of your tiles is out of it, for example in your hand beside
+  the window. If you then place that tile and its letter is unclear, the tile counts as a label. Its
+  square is a wall, and the plays for the rest of the rack stay until the letter is clear.
+- While a tile is out of your rack, an opponent's new tile that may be a blank, or that has an
+  unknown color, ends the old plays only if a tile beside it can be read. At the edge of a zoomed
+  view, or with your hand over that tile, the old plays stay until it can be read.
+- Two rack tiles can look the same to the reader, for example two unclear tiles with the same best
+  guess. If only these two change places while the check dialog is open, the loop does not see it.
+  The answers can then teach the wrong letter for both tiles.
+- If a warning is gone for one look in the same moment as a shuffle, the check goes away. The loop
+  shows plays for about a second and then asks again.
 - With more than two players, someone can play out of view after the move that you saw. The panel
   can then say "Partial view, tracking" although a square out of view changed.
 - The cursor is not part of macOS screen captures. If it ever is, hovering over a square for
