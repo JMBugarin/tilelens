@@ -220,6 +220,7 @@ class LiveController:
         self.soft = soft
         self.on_misaligned: Callable[[], None] | None = None
         self.on_event: Callable[[str], None] | None = None
+        self.on_answers: Callable[[], None] | None = None  # the reader learned or forgot one
         self.events: list[tuple[float, str]] = []
         self.source = source
         self.recognizer = recognizer
@@ -345,12 +346,17 @@ class LiveController:
         forget = getattr(self.recognizer, "forget_no_tiles", None)
         if take_back and forget is not None:
             forget()
+            self._answers_changed()
         if self.hold is not None:
             self.event("hold released: rescan")
         self.hold = None
         self._reset_stability()
         self._force = True
         self._set(Status.READING, "Reading")
+
+    def _answers_changed(self) -> None:
+        if self.on_answers is not None:
+            self.on_answers()
 
     def set_recognizer(self, recognizer: Recognizer) -> None:
         self.recognizer = recognizer
@@ -976,6 +982,7 @@ class LiveController:
             tile = None if answer == NO_TILE else (answer.upper(), answer.islower())
             self.recognizer.learn_from_corrections(frame, reading, {where: tile})
             self.memory.remember(*where, tile, reading.grid.pitch_x)
+        self._answers_changed()
         still = self.hold is None and self._candidate_sig == self._stable_sig is not None
         self.rescan()
         self._answered = still
@@ -1541,6 +1548,7 @@ class LiveController:
         consolidate = getattr(self.recognizer, "consolidate", None)
         if consolidate is not None:
             consolidate(reading, confirmed=True)
+        self._answers_changed()
         fixes = {k: as_fix(v) for k, v in board_fixes.items()}
         cells, submitted = [], True
         for r, row in enumerate(reading.cells):

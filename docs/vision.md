@@ -171,6 +171,9 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   board moves, at another zoom and in the next game. A picture that clearly matches a letter is
   a tile all the same, unless it is the one that the answer was about. Rescan deletes these
   answers.
+- **When the calibration file is written.** Each answer in the panel or in the correction grid
+  goes to the file at once, and so does a Rescan. What TileLens learns from play goes there at
+  most every 5 seconds, and when TileLens quits or loads another profile or word list.
 - **The game's own icons.** A shape counts as a rack tile only if it fills its box like a tile
   and has the size of the rack tiles that were seen before. A row of played tiles is not the
   rack if another row is there. On the board, a color that runs across the edge of a square

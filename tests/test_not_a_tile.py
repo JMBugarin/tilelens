@@ -158,6 +158,24 @@ def test_a_rescan_takes_the_answer_back():
     assert game.show(frame) == [("cell", ODD)]
 
 
+@pytest.mark.parametrize("answer", [NO_TILE, "E", "e"])
+def test_the_loop_tells_of_each_answer_and_of_each_one_taken_back(answer):
+    """The session writes the calibration to its file then."""
+    game, told = Game(new_reader()), []
+    cal = game.loop.recognizer.cal
+    game.loop.on_answers = lambda: told.append(len(cal.no_tiles))
+    assert not game.loop.confirm_tile("cell", ODD, answer)  # nothing is asked yet
+    game.show(gameui.screen(bag_at=None, world=on_board(ODD)))
+    assert told == []
+    assert game.loop.confirm_tile("cell", ODD, answer)
+    assert told == [answer == NO_TILE]
+    game.loop.rescan()
+    game.show(rack_screen())
+    assert game.loop.confirm_tile("rack", 2, NO_TILE)
+    game.loop.rescan(take_back=True)
+    assert told == [answer == NO_TILE, 1 + (answer == NO_TILE), 0]
+
+
 def test_a_known_tile_stays_under_a_picture_that_is_no_tile():
     """The answer is about what lies there now, not about the tile that was there before."""
     game = Game(new_reader())

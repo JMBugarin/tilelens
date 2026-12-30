@@ -1,12 +1,17 @@
 import copy
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 import textwrap
 import time
+from collections import Counter
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 
+import gameui
 import numpy as np
 import pytest
 
@@ -15,17 +20,29 @@ pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
 
 from PySide6.QtCore import QPoint, QRect  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
+from test_game_interface import NoSearch  # noqa: E402
+from test_not_a_tile import ODD, on_board, rack_screen  # noqa: E402
 
 from tilelens.capture.source import CallableSource  # noqa: E402
+from tilelens.paths import calibration_dir  # noqa: E402
 from tilelens.platforms.base import Region  # noqa: E402
-from tilelens.state.controller import Status  # noqa: E402
+from tilelens.rules.profile import demo_profile_dir, load_profile  # noqa: E402
+from tilelens.state.controller import NO_TILE, Status  # noqa: E402
 from tilelens.synth.game import FakeGame, calibration_samples  # noqa: E402
 from tilelens.ui import notify  # noqa: E402
 from tilelens.ui.design import Appearance  # noqa: E402
 from tilelens.ui.main_window import MainWindow  # noqa: E402
 from tilelens.ui.session import LiveSession  # noqa: E402
 from tilelens.ui.settings import Settings  # noqa: E402
-from tilelens.vision.recognizer import Calibration, calibrate  # noqa: E402
+from tilelens.vision.autoread import add_screen  # noqa: E402
+from tilelens.vision.recognizer import (  # noqa: E402
+    MAX_TEMPLATES,
+    Calibration,
+    Recognizer,
+    calibrate,
+)
+
+WORDS = Path(__file__).resolve().parents[1] / "profiles" / "demo_words.txt"
 
 
 @pytest.fixture(scope="module")
@@ -417,18 +434,16 @@ def test_learned_values_reach_the_reader_and_the_loop(qapp, calibration, tmp_pat
     session.stop()
 
 
-def test_a_tile_that_the_player_named_a_blank_is_saved(tmp_path, calibration):
-    cal, path = copy.deepcopy(calibration), tmp_path / "calibration.json"
-    session = SimpleNamespace(
-        _saved_mark=None, recognizer=SimpleNamespace(cal=cal), calibration_path=lambda: path
-    )
+def test_a_tile_that_the_player_named_a_blank_is_saved(play, writes):
+    game = play(gameui.screen(bag_at=None))
+    game.look(save_due=True)
     for named in (False, True):
         if named:
-            cal.name_rack_tile(np.eye(1, 24 * 24, dtype=np.float32)[0], "?")
-        session._saved_at = float("-inf")
-        LiveSession._save_learning(session)
-        assert path.exists() == named
-    assert len(Calibration.load(path).blanks) == 1
+            game.cal.name_rack_tile(shape(0), "?")
+        writes.clear()
+        game.look(1, save_due=True)
+        assert len(writes) == named
+    assert len(Calibration.load(game.file).blanks) == 1
 
 
 def test_confirmations_are_toasts_and_problems_stay_messages(
@@ -649,3 +664,411 @@ def test_the_app_keeps_running_when_its_windows_close(qapp):
     QTimer.singleShot(400, QApplication.quit)
     assert app_main.run(demo=True) == 0
     assert QApplication.quitOnLastWindowClosed() is False
+
+
+class Idle(NoSearch):
+    def close(self): ...
+
+
+class Play:
+    """A session over a picture of the real game. Its profile and its calibration are files in a
+    folder, so the next session there starts as TileLens does after a quit."""
+
+    def __init__(self, folder, frame):
+        profile, self.file = folder / "growing-profile.toml", folder / "kept.json"
+        if not profile.exists():
+            shutil.copy(gameui.FIXTURES / profile.name, profile)
+            cal = Calibration.load(gameui.FIXTURES / "calibration.json")
+            cal.profile_fingerprint = load_profile(profile).fingerprint()
+            cal.save(self.file)
+        self.frame, self.now = frame, time.monotonic()
+        h, w = frame.shape[:2]
+        self.session = LiveSession(
+            Settings(profile=str(profile), calibration=str(self.file), words=str(WORDS)),
+            source=CallableSource(lambda: self.frame),
+            region_provider=lambda: Region(0, 0, w, h),
+            use_process=False,
+        )
+        self.session.solver = Idle()
+        assert self.session.start()
+        self.session.timer.stop()
+        self.session.controller.clock = lambda: self.now
+
+    @property
+    def cal(self):
+        return self.session.recognizer.cal
+
+    def look(self, looks=12, save_due=False):
+        """What the panel asks about after a while. save_due: each look is one that can save
+        what was learned from play; if not, none is, as in the 5 seconds after such a look."""
+        for _ in range(looks):
+            self.now += 0.1
+            self.session._saved_at = float("-inf" if save_due else "inf")
+            self.session._look()
+        return [question[:2] for question in self.session.snapshot.unsure]
+
+    def on_file(self):
+        return self.file.read_text() == self.cal.to_json()
+
+
+@pytest.fixture
+def play(qapp, tmp_path, monkeypatch):
+    monkeypatch.setenv("TILELENS_HOME", str(tmp_path / "home"))
+    games = []
+
+    def start(frame):
+        games.append(Play(tmp_path, frame))
+        return games[-1]
+
+    yield start
+    for game in games:
+        game.session.stop()
+
+
+@pytest.fixture
+def writes(monkeypatch):
+    """Each time that a calibration is written to a file."""
+    seen, save = [], Calibration.save
+    monkeypatch.setattr(Calibration, "save", lambda cal, path: (seen.append(path), save(cal, path)))
+    return seen
+
+
+def full_disk(*what):
+    raise OSError("no space left on device")
+
+
+def cell_screen():
+    return gameui.screen(bag_at=None, world=on_board(ODD))
+
+
+def shape(n):
+    """A picture of a letter that is like no other one."""
+    return np.eye(1, 24 * 24, n, dtype=np.float32)[0]
+
+
+def a_new_shape(cal):
+    cal.add_template("Q", shape(1))
+
+
+def a_shape_in_a_full_store(cal):
+    """The oldest shape of the letter makes room, so the number of shapes stays."""
+    for n in range(MAX_TEMPLATES + 1):
+        cal.add_template("Q", shape(n), rack=True)
+
+
+def a_tile_color(cal):
+    assert cal.add_tile_background(np.float32([80, 60, -40]))
+
+
+def an_empty_square(cal):
+    cal.add_empty_glyph(".", shape(2))
+
+
+def a_blank(cal):
+    cal.name_rack_tile(shape(3), "?")
+
+
+LEARNED = [a_new_shape, a_shape_in_a_full_store, a_tile_color, an_empty_square, a_blank]
+
+
+def quit_(session):
+    session.stop()
+
+
+def new_words(session):
+    session.reload()
+
+
+def another_profile(session):
+    """As the settings window does it."""
+    session.settings.profile = str(demo_profile_dir() / "demo_garden.toml")
+    session.settings.calibration = None
+    session.reload()
+
+
+ENDS = [quit_, new_words, another_profile]
+ENDS_IDS = ["quit", "new words", "another profile"]
+
+
+def ended(game, end):
+    """End the session. True if the file then has the calibration as it was in the session. The
+    session that goes on has it from there, and no other file got it."""
+    text = game.cal.to_json()
+    end(game.session)
+    if end is new_words:
+        assert game.cal.to_json() == Calibration.from_json(text).to_json()
+    assert end is not another_profile or game.session.recognizer is None
+    assert not list(calibration_dir().glob("*"))
+    return game.file.read_text() == text
+
+
+@pytest.mark.parametrize(
+    "frame, kind, where, answer, save_due",
+    [
+        (rack_screen, "rack", 2, NO_TILE, False),
+        (rack_screen, "rack", 2, NO_TILE, True),
+        (rack_screen, "rack", 2, "?", False),
+        (rack_screen, "rack", 2, "?", True),
+        (rack_screen, "rack", 2, "X", False),
+        (lambda: rack_screen(slot=0), "rack", 0, NO_TILE, False),
+        (lambda: rack_screen(slot=5), "rack", 5, "?", True),
+        (cell_screen, "cell", ODD, NO_TILE, False),
+        (cell_screen, "cell", ODD, NO_TILE, True),
+        (cell_screen, "cell", ODD, "E", True),
+        (cell_screen, "cell", ODD, "e", False),
+    ],
+)
+def test_an_answer_is_in_the_file_at_once(play, frame, kind, where, answer, save_due):
+    """The app can end at any moment after the answer, also without a clean quit."""
+    game = play(frame())
+    assert game.look(save_due=save_due) == [(kind, where)]
+    before = game.cal.to_json()
+    assert game.session.confirm_tile(kind, where, answer)
+    assert game.on_file() and game.cal.to_json() != before
+    later = play(frame())
+    assert later.cal.to_json() == Calibration.from_json(game.cal.to_json()).to_json()
+    assert later.look() == []
+    snap = later.session.snapshot
+    if kind == "rack":
+        others = "".join(ch for i, ch in enumerate("ANJAIKW") if i != where)
+        assert snap.rack == Counter(others + answer)
+    else:  # the file has the shape of the letter; that the tile is a blank, only the loop knows
+        tile = snap.board.get(*where)
+        assert (tile and tile[0]) == (answer.upper() or None)
+
+
+@pytest.mark.parametrize("save_due", [False, True])
+@pytest.mark.parametrize(
+    "frame, kind, where", [(rack_screen, "rack", 2), (cell_screen, "cell", ODD)]
+)
+def test_a_rescan_is_in_the_file_at_once(play, frame, kind, where, save_due):
+    game = play(frame())
+    for again in (False, True):
+        assert game.look() == [(kind, where)]
+        assert game.session.confirm_tile(kind, where, NO_TILE)
+        game.look(3, save_due)
+        assert Calibration.load(game.file).no_tiles
+        game.session.rescan()
+        assert game.on_file() and not Calibration.load(game.file).no_tiles
+        assert again or play(frame()).look() == [(kind, where)]
+
+
+@pytest.mark.parametrize("end", ENDS, ids=ENDS_IDS)
+@pytest.mark.parametrize(
+    "answer, looks", [(NO_TILE, 0), (NO_TILE, 3), ("?", 3), ("rescan", 0), ("rescan", 3)]
+)
+def test_an_answer_stays_when_the_session_ends(play, end, answer, looks):
+    game = play(rack_screen())
+    game.look()
+    assert game.session.confirm_tile("rack", 2, NO_TILE if answer == "rescan" else answer)
+    if answer == "rescan":
+        game.look(looks)
+        game.session.rescan()
+    game.look(looks)
+    assert ended(game, end)
+    kept = Calibration.load(game.file)
+    assert (len(kept.no_tiles), len(kept.blanks)) == (answer == NO_TILE, answer == "?")
+    if end is not another_profile:
+        assert play(rack_screen()).look() == ([("rack", 2)] if answer == "rescan" else [])
+
+
+@pytest.mark.parametrize("end", ENDS, ids=ENDS_IDS)
+@pytest.mark.parametrize(
+    "learn, looks, save_due",
+    [
+        *((learn, 2, True) for learn in LEARNED),
+        (a_new_shape, 0, False),
+        (a_shape_in_a_full_store, 0, False),
+        (a_shape_in_a_full_store, 2, False),
+        (a_blank, 2, False),
+    ],
+)
+def test_what_was_learned_is_in_the_file_when_the_session_ends(play, end, learn, looks, save_due):
+    """Also if no look came after it, or none that saves."""
+    game = play(gameui.screen(bag_at=None))
+    game.look(looks, save_due)
+    before = game.cal.to_json()
+    learn(game.cal)
+    game.look(looks)
+    assert game.cal.to_json() != before
+    assert ended(game, end)
+
+
+@pytest.mark.parametrize("then", [None, *ENDS], ids=["a look that saves", *ENDS_IDS])
+@pytest.mark.parametrize("answer", [NO_TILE, "?", "rescan"])
+def test_an_answer_that_could_not_be_written_is_written_later(play, monkeypatch, answer, then):
+    game = play(rack_screen())
+    game.look()
+    if answer == "rescan":
+        assert game.session.confirm_tile("rack", 2, NO_TILE)
+    with monkeypatch.context() as disk:
+        disk.setattr(Calibration, "save", full_disk)
+        if answer == "rescan":
+            game.session.rescan()
+        else:
+            assert game.session.confirm_tile("rack", 2, answer)
+    assert not game.on_file()
+    if then is None:
+        game.look(1, save_due=True)
+    else:
+        then(game.session)
+    kept = Calibration.load(game.file)
+    assert (len(kept.no_tiles), len(kept.blanks)) == (answer == NO_TILE, answer == "?")
+
+
+@pytest.mark.parametrize("then", [None, quit_], ids=["a look that saves", "quit"])
+@pytest.mark.parametrize("answer", [NO_TILE, "?", "rescan"])
+def test_a_reload_keeps_an_answer_that_it_could_not_write(play, monkeypatch, answer, then):
+    """The session goes on with the same file, so it has the answer until the file takes it."""
+    game = play(rack_screen())
+    game.look()
+    if answer == "rescan":
+        assert game.session.confirm_tile("rack", 2, NO_TILE)
+    with monkeypatch.context() as disk:
+        disk.setattr(Calibration, "save", full_disk)
+        if answer == "rescan":
+            game.session.rescan()
+        else:
+            assert game.session.confirm_tile("rack", 2, answer)
+        before = game.cal.to_json()
+        new_words(game.session)
+        assert game.cal.to_json() == before and not game.on_file()
+    if then is None:
+        game.look(1, save_due=True)
+    else:
+        then(game.session)
+    kept = Calibration.load(game.file)
+    assert game.on_file()
+    assert (len(kept.no_tiles), len(kept.blanks)) == (answer == NO_TILE, answer == "?")
+
+
+@pytest.mark.parametrize("window_closed", [False, True])
+@pytest.mark.parametrize("learn", [a_new_shape, a_shape_in_a_full_store, a_blank])
+def test_a_quit_of_the_app_saves_what_was_learned(
+    qapp, tmp_path, monkeypatch, learn, window_closed
+):
+    """Also after its window was closed: the app runs on then."""
+    from PySide6.QtCore import QTimer
+
+    from tilelens.ui import app_main
+
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))  # the demo has its calibration there
+    shells, shell_of = [], app_main.App
+    monkeypatch.setattr(
+        app_main, "App", lambda *a, **k: shells.append(shell_of(*a, **k)) or shells[0]
+    )
+
+    def leave():
+        shell = shells[0]
+        if window_closed:
+            shell.window.close()
+        shell.session._saved_at = float("inf")
+        learn(shell.session.recognizer.cal)
+        QApplication.quit()
+
+    QTimer.singleShot(400, leave)
+    assert app_main.run(demo=True) == 0
+    session = shells[0].session
+    assert Path(session.settings.calibration).parent == tmp_path
+    assert Path(session.settings.calibration).read_text() == session.recognizer.cal.to_json()
+
+
+def test_a_quit_saves_what_was_learned_if_the_settings_cannot_be_saved(play, monkeypatch):
+    from tilelens.ui import app_main
+
+    game = play(gameui.screen(bag_at=None))
+    game.look(2, save_due=True)
+    a_new_shape(game.cal)
+    monkeypatch.setattr(Settings, "save", full_disk)
+    shell = SimpleNamespace(
+        demo=False, settings=game.session.settings, session=game.session, fake=None
+    )
+    with pytest.raises(OSError):
+        app_main.App.shutdown(shell)
+    assert game.on_file()
+
+
+@pytest.mark.parametrize("learn", [f for f in LEARNED if f is not a_shape_in_a_full_store])
+def test_a_look_writes_the_file_only_for_something_new(play, writes, learn):
+    game = play(rack_screen())
+    game.look(save_due=True)
+    writes.clear()
+    game.look(save_due=True)
+    assert writes == []
+    learn(game.cal)
+    game.look(3)
+    assert writes == []
+    game.look(3, save_due=True)
+    assert writes == [game.file] and game.on_file()
+    assert game.session.confirm_tile("rack", 2, NO_TILE)
+    assert writes == [game.file] * 2 and game.on_file()
+    game.look(save_due=True)
+    writes.clear()
+    for _ in range(2):  # the second one has nothing to take back
+        game.session.rescan()
+        assert writes == [game.file] and game.on_file()
+
+
+def test_a_new_calibration_from_the_old_one_keeps_the_answers(play):
+    game = play(cell_screen())
+    game.look()
+    assert game.session.confirm_tile("cell", ODD, NO_TILE)
+    cal = copy.deepcopy(game.cal)
+    add_screen(cal, gameui.screen(bag_at=None), game.session.profile, "ANJAIKW")
+    game.session.set_calibration(cal)
+    assert game.cal is cal and len(Calibration.load(game.file).no_tiles) == 1
+    a_new_shape(game.cal)
+    assert ended(game, quit_)
+
+
+@pytest.mark.parametrize("learn", [None, *LEARNED])
+def test_a_reader_that_no_file_gave_is_saved_when_it_learned(qapp, calibration, tmp_path, learn):
+    """The end-to-end run puts its own reader in before the start. Its calibration goes where
+    the settings say, but not as it came."""
+    file = tmp_path / "cal.json"
+    session = LiveSession(
+        Settings(calibration=str(file)),
+        source=CallableSource(FakeGame(seed=5).frame),
+        region_provider=lambda: Region(0, 0, 800, 600),
+        use_process=False,
+    )
+    reader = session.recognizer = Recognizer(copy.deepcopy(calibration), session.profile)
+    assert session.start()
+    until(qapp, session)
+    session._saved_at = float("-inf")
+    session._look()
+    if learn is not None:
+        learn(reader.cal)
+    session.stop()
+    assert file.exists() == (learn is not None)
+    assert learn is None or file.read_text() == reader.cal.to_json()
+
+
+def test_a_reader_that_was_changed_for_another_is_saved_when_the_session_ends(
+    qapp, calibration, tmp_path
+):
+    session, _, _, _ = make(qapp, calibration, tmp_path)
+    reader = session.recognizer = Recognizer(copy.deepcopy(calibration), session.profile)
+    a_new_shape(reader.cal)
+    session.stop()
+    assert (tmp_path / "cal.json").read_text() == reader.cal.to_json()
+
+
+def test_corrections_of_the_check_window_are_in_the_file_at_once(qapp, calibration, tmp_path):
+    letter = min(t.letter for t in FakeGame(seed=5).position()[0].tiles() if not t.blank)
+    lacking = copy.deepcopy(calibration)
+    lacking.templates.pop(letter)
+    lacking.rack_templates.pop(letter, None)
+    session, game, _, _ = make(qapp, lacking, tmp_path)
+    session.controller.soft = False  # each unclear tile goes to the check window
+    session._saved_at = float("inf")
+    reading = until(qapp, session, (Status.CHECK,)).reading
+    session.timer.stop()
+    fixes = {square: game.board.get(*square) for square in reading.uncertain_cells}
+    rack = [tile for tile in game.rack if tile is not None]
+    rack_fixes = {i: rack[i] for i, tile in enumerate(reading.rack) if tile.uncertain}
+    assert fixes and session.controller.apply_corrections(fixes, rack_fixes=rack_fixes)
+    cal = session.recognizer.cal
+    assert cal.templates[letter]
+    assert (tmp_path / "cal.json").read_text() == cal.to_json()
+    session.stop()
