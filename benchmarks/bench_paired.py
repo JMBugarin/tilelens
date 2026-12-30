@@ -24,7 +24,20 @@ def samples(times):
     return {**stats(times), "samples_ms": [t * 1000 for t in times]}
 
 
-def pages(folder):
+def next_position(solver, searches, previous):
+    times = []
+    for i, case in enumerate(searches):
+        submit(solver, "previous", previous[(i - 1) % len(previous)])
+        _, first = next(outcomes(solver, "previous"))
+        assert getattr(first, "more", True)
+        start = time.perf_counter()
+        submit(solver, "next", case)
+        answers = [time.perf_counter() - start for _, _ in outcomes(solver, "next")]
+        times.append(answers[0])
+    return samples(times)
+
+
+def pages(folder, interrupt):
     profile = demo_profile("demo_garden")
     lexicon, _ = load_words(None, profile.alphabet)
     gen = MoveGenerator(profile, lexicon)
@@ -36,6 +49,10 @@ def pages(folder):
     try:
         assert solver.wait_ready(30), solver.fatal
         for name, searches in cases.items():
+            if interrupt:
+                previous = cases["dense, 5 tiles + 2 blanks"]
+                results[name] = {"next_position": next_position(solver, searches, previous)}
+                continue
             first, whole, short, long = [], [], [], []
             for i, case in enumerate(searches):
                 for k, times in [(3, short), (30, long)]:
@@ -90,7 +107,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--base", type=Path)
     parser.add_argument("--candidate", type=Path, default=ROOT)
-    parser.add_argument("--mode", choices=["pages", "panel"], required=True)
+    parser.add_argument("--mode", choices=["pages", "panel", "next"], required=True)
     parser.add_argument("--out", required=True, type=Path)
     parser.add_argument("--single", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -98,12 +115,12 @@ def main():
         import tilelens.state.worker as worker
 
         assert Path(worker.__file__).resolve().is_relative_to(args.single.resolve())
-        data = pages(args.out.parent) if args.mode == "pages" else panel()
+        data = panel() if args.mode == "panel" else pages(args.out.parent, args.mode == "next")
     else:
         if not args.base:
             parser.error("--base requires the archive of e2e19d0")
         pairs = []
-        for i in range(5 if args.mode == "pages" else 2):
+        for i in range(2 if args.mode == "panel" else 5):
             order = [("before", args.base), ("after", args.candidate)]
             if i % 2:
                 order.reverse()
