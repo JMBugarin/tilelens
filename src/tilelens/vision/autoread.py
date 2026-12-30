@@ -18,6 +18,7 @@ import numpy as np
 from tilelens.rules.profile import BLANK, Profile
 from tilelens.vision.cells import (
     CROP,
+    OTHER_INK,
     PATCH,
     RING,
     SAME_SURFACE,
@@ -34,6 +35,7 @@ from tilelens.vision.cells import (
     lab_distance,
     lies_across,
     margin_of,
+    mask_to_vec,
     median_over,
     off_line,
     one_digit,
@@ -1756,6 +1758,27 @@ class ViewReader:
         self._rack_row = now
         return now
 
+    def _cut_sign(self, img, x, y, side):
+        """A cut sign can lose its outline. Compare the remaining ink at its saved place."""
+        height, width = img.shape[:2]
+        for sign in self.cal.no_tiles:
+            if sign.square is not None or sign.vec is None:
+                continue
+            cx, cy = sign.spot[0] * width, sign.spot[1] * height
+            if max(abs(cx - x - side / 2), abs(cy - y - side / 2)) > RACK_EXACT * side:
+                continue
+            inset = round(0.4 * side)
+            part = img[
+                max(0, round(cy) - inset) : round(cy) + inset,
+                max(0, round(cx) - inset) : round(cx) + inset,
+            ]
+            if part.size:
+                ink = lab_distance(to_lab(part), sign.ink) < OTHER_INK
+                vec = mask_to_vec(ink)
+                if vec is not None and float(vec @ sign.vec) > 0.8:
+                    return True
+        return False
+
     def _tiles_in_part(
         self, img: np.ndarray, rack: list[RackRead], row: RackPlace, radius: float
     ) -> int:
@@ -1778,6 +1801,7 @@ class ViewReader:
             if max(x, last) - min(x, first) < (most - 0.5) * step
             and -left < x < img.shape[1] + left
             and all(abs(x - other) > step / 2 for other in taken)
+            and not self._cut_sign(img, x - left, top, side)
         ]
         if places and rack:
             lo, hi, _, _, backing = _rack_bounds(img, [t.rect for t in rack])

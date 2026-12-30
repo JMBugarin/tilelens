@@ -346,3 +346,24 @@ def test_tile_coloured_cover_cannot_make_a_blank():
     clean[y : y + 80, x : x + w] = clean[y + h // 2, x + 8]
     reading = new_reader().read(clean)
     assert rack_of(reading) == "AJAIKW" and reading.rack_covered == 1
+
+
+@pytest.mark.parametrize("slot", [0, 2, 5])
+@pytest.mark.parametrize("side", ["top", "right"])
+def test_a_cut_sign_is_still_no_rack_tile(slot, side):
+    from test_not_a_tile import rack_screen
+
+    from tilelens.vision.autoread import ViewReader
+
+    img = rack_screen(slot=slot)
+    reader = new_reader()
+    first = reader.read(img)
+    reader.learn(img, first, {}, {slot: ""})
+    for share in (0.1, 0.35):
+        for cut in (slot, slot + 1):
+            frame = covered(img, first.rack[cut].rect, side, share)
+            for look in (reader, ViewReader(copy.deepcopy(reader.cal), reader.profile)):
+                reading = look.read(frame)
+                assert reading.rack_covered == int(cut != slot), (share, cut)
+        real = covered(gameui.screen(bag_at=None), first.rack[slot].rect, side, share)
+        assert reader.read(real).rack_covered == 1
