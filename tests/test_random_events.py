@@ -16,6 +16,8 @@ MORE = [*range(400), 31000080, 31002701]
 # game replaced by the old one, a search dropped when a tile is placed, doubted known tiles, a new
 # game that begins with a tile in the hand, and the number of a tile that only the words confirm
 RARE = [
+    (7083, 6, 0.5),
+    (51841, 12, 0.5),
     *((seed, 6, 0.5) for seed in (1100081, 1102031, 1103166, 1104297, 1104501)),
     *((722925, 25, 0.0), (737273, 12, 1.0), (750727, 12, 0.0), (830657, 12, 1.0)),
     *((847454, 25, 1.0), (945922, 25, 1.0), (950557, 12, 0.0), (1346708, 25, 1.0)),
