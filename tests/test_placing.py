@@ -11,7 +11,7 @@ from fakehand import FakeHand
 
 from tilelens.placing.hand import Hand, get_hand
 from tilelens.placing.placer import NOT_SEEN, SELECTED, STILL_SELECTED, Placer
-from tilelens.placing.plan import CannotPlace, RackTile, View, plan, view_of
+from tilelens.placing.plan import MORE_LIE, CannotPlace, RackTile, View, plan, view_of
 from tilelens.platforms.base import Region
 from tilelens.rules.board import Board, Tile
 from tilelens.rules.profile import BLANK, Placing, ProfileError
@@ -106,6 +106,40 @@ def test_a_laid_tile_may_be_hard_to_read_if_its_letter_left_the_rack():
 def test_a_view_that_does_not_show_the_position_is_refused(shown, why):
     with pytest.raises(CannotPlace, match=why):
         plan(SEES, CAT, Counter("XSE?"), shown)
+
+
+@pytest.mark.parametrize(
+    "rack, unread, shown, laid",
+    [
+        ("S", 0, [""], "S"),
+        ("XSE?", 0, ["X", "", "E", "?"], "S"),
+        ("XSE?", 0, ["", "", "", ""], "S"),
+        ("XSE?", 0, ["X", "", "?"], "SE"),
+        ("XSE?", 0, ["", "", ""], "SEe"),
+        ("XSE?", 0, ["X", "E", ""], "S-e"),
+        ("XSE", 1, ["X", "", "E", "?"], "S"),
+        ("XE?", 1, ["X", "", "?"], "SE"),
+        ("SE?", 2, ["", "", "", ""], "SEe"),
+    ],
+)
+def test_a_letter_on_a_square_is_not_laid_if_no_tile_left_the_rack_for_it(
+    rack, unread, shown, laid
+):
+    """More letters of the play show on their squares than tiles are out of the rack. Rack tiles
+    that are hard to read hide which letters are left."""
+    squares = [(4, 3), (5, 3), (6, 3)]
+    tiles = {square: ch for square, ch in zip(squares, laid, strict=False) if ch != "-"}
+    with pytest.raises(CannotPlace, match=MORE_LIE):
+        plan(SEES, CAT, Counter(rack), view(rack_of(shown), tiles), unread)
+    # with one rack tile less for each letter too many, the count is in order
+    out = len(rack) + unread - len(shown)
+    fewer = shown[: len(shown) - (len(tiles) - out)]
+    try:
+        left = plan(SEES, CAT, Counter(rack), view(rack_of(fewer), tiles), unread)
+    except CannotPlace as exc:
+        assert "not in the rack, or it is hard to read" in str(exc)
+    else:
+        assert len(left) == 3 - len(tiles)
 
 
 def test_a_rack_tile_that_was_unclear_before_may_have_a_letter_now():
@@ -1347,6 +1381,54 @@ def test_a_rack_that_changes_while_a_tile_is_on_its_way_is_the_reason(tiles, way
             assert why.split(". The ")[0] == RACK_CHANGES[change], (at_step, why)
         else:  # only the last look of the play was left
             assert table.game.tentative == wanted(tiles), at_step
+
+
+@pytest.mark.parametrize("looks", [1, 3, None], ids=lambda n: f"{n} looks")
+@pytest.mark.parametrize("unclear", ["its letter", "the whole rack"])
+@pytest.mark.parametrize("way", ["drag", "click"])
+@pytest.mark.parametrize("tiles", PLAYS, ids=["one", "three", "with a blank"])
+def test_a_letter_that_shows_on_its_square_while_its_tile_is_in_the_rack_is_not_laid(
+    tiles, way, unclear, looks
+):
+    """A look shows the letter of the next tile on its square, though no tile left the rack for
+    it, and the rack is hard to read. Before each third step of the play, for some looks or for
+    good."""
+
+    def make():
+        return Table(**WAYS[way])
+
+    def ghost(table):
+        left, see, laid = [looks], table.see, dict(table.game.tentative)
+        todo = [t for t in tiles if (t[0], t[1]) not in laid]
+
+        def with_ghost():
+            shown = see()
+            if left[0] == 0 or not todo or todo[-1][:2] in table.game.tentative:
+                return shown
+            left[0] = left[0] and left[0] - 1
+            row, col, letter, *blank = todo[-1]
+            kind = BLANK if blank else letter
+            rack = tuple(
+                replace(t, letter="") if unclear != "its letter" or t.letter == kind else t
+                for t in shown.rack
+            )
+            tiles_ = shown.tiles | {(row, col): letter.lower() if blank else letter}
+            return replace(shown, rack=rack, tiles=tiles_)
+
+        table.see = with_ghost
+        shown_now(table)
+
+    last, stops = steps_of(make, tiles)[-1][0], 0
+    for at_step in range(1, last, 3):
+        table, why, then = run_with(make, tiles, at_step, ghost)
+        nothing_lies_wrong(table.game, tiles)
+        if why:
+            assert looks is None and why.split(". The ")[0] == MORE_LIE, (at_step, why)
+            assert "press" not in then.after, (at_step, then.after)
+            stops += 1
+        else:  # the tile of that letter was in the hand, or the look was in order again
+            assert table.game.tentative == wanted(tiles), (at_step, "not every tile lies")
+    assert stops > 2 or looks is not None
 
 
 # the list of letters for a blank

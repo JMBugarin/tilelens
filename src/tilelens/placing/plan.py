@@ -17,6 +17,7 @@ Point = tuple[float, float]
 Square = tuple[int, int]
 
 UNCLEAR = ""
+MORE_LIE = "The board shows more tiles of this play than left your rack"
 
 
 class CannotPlace(Exception):
@@ -134,6 +135,8 @@ def plan(play: Move, board: Board, rack: Counter, view: View, unread: int = 0) -
         lying[_kind(tile)] += 1
     if (seen + lying - rack).total() > unread:
         raise CannotPlace("The rack has changed")
+    if lying.total() > out:
+        raise CannotPlace(MORE_LIE)
     if (loose := out - lying.total()) > 0:
         raise CannotPlace(
             "A tile of your rack lies on another square. Take it back"
