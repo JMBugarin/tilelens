@@ -3,7 +3,7 @@
 [![CI](https://github.com/JMBugarin/tilelens/actions/workflows/ci.yml/badge.svg)](https://github.com/JMBugarin/tilelens/actions/workflows/ci.yml)
 ![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-blue) ![macOS](https://img.shields.io/badge/macOS-Apple%20silicon-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green)
 
-**A real-time computer-vision and search system: it reads a tile board off your screen, finds every legal word placement, and previews the top three as ghost tiles, all locally, in milliseconds.**
+**TileLens reads a board from your screen, searches legal placements locally and previews the top three as ghost tiles.**
 
 ![TileLens over a live Letter League game in Discord: ghost tiles for the selected play and the top three placements in the glass panel](docs/images/discord-live.png)
 
@@ -11,13 +11,15 @@
 
 > A side project for experimenting with computer vision and word search, not for competitive or ranked play (assistance tools can get accounts banned). It never clicks or places anything, and is not affiliated with any game or company.
 
+On a captured test window, the panel updated a median **252 ms** after the board settled (p95 294 ms, worst 388 ms, 20 changes, measured December 28, 2026 at `929ae90`). That includes three stable frames, recognition and search. [Timing method](docs/performance.md)
+
 ## Highlights
 
-- **Fast exact search.** DAWG-based move generator finds every legal placement: **1.9 ms median** on mid-game 13x13 boards with a 204k-word list. Checked against an independent brute-force solver on 400 seeded positions per test run (5,000+ more in the slow suite).
-- **Vision that knows what it doesn't know.** 99.9-100% of squares read correctly on synthetic boards across five themes (one held out from all tuning), **zero silent errors**; uncertain tiles are flagged, never guessed. On real Discord captures: 14/14 letters and values at 100%, 75% and 50% scale, with no calibration (small sample, see [limits](docs/limits.md)).
-- **Real-time pipeline.** 10 Hz capture, change detection so unchanged frames cost 22-40 ms, a separate search process, and stale results never shown.
-- **Engineered like a product.** Strict lint and format checks, 587 test functions including GUI and randomized suites, CI on macOS and Ubuntu, reproducible `uv` lockfile, benchmarks with raw JSON committed.
-- **Private.** No network requests, telemetry, accounts or cloud models. Frames stay in memory.
+- **Fast exact search.** DAWG-based move generator finds every legal placement: **1.98 ms median** on mid-game 13x13 boards with a 204k-word list. Checked against an independent brute-force solver on 400 seeded positions per test run (5,000+ more in the slow suite).
+- **Recognition.** On six Letter League rack captures, the top letter was correct for **42/42 tiles** at native size and at 80%, 65% and 50%. It read 37 to 39 of the 42 printed values, depending on the size, and none of them wrong. 12 of the 42 tiles repeat an earlier tile of the same game. On synthetic boards in eight themes there were no silent errors after a calibration by hand: what the reader doubts, it flags. In zoomed views with panels over the board, the automatic calibration showed 4 of 9,103 tiles wrong without a question, and it refuses two of the eight themes.
+- **Live updates.** The app looks at the screen 10 times a second during play, skips recognition on unchanged frames and checks the latest capture before it shows a result.
+- **Engineered like a product.** Strict lint and format checks, 837 test functions including GUI and randomized suites, CI on macOS and Ubuntu, reproducible `uv` lockfile, benchmarks with raw JSON committed.
+- **Private.** No telemetry, accounts or cloud models, and no network requests while you play. Frames stay in memory.
 
 **Stack:** Python · OpenCV · NumPy · PySide6 · PyObjC/Quartz · DAWG · multiprocessing · uv · pytest · ruff · GitHub Actions
 
@@ -35,8 +37,8 @@
    The point values printed on rack and board tiles are read too: Letter League counts the
    number printed on a played tile whenever it is used again, so scores follow the game's own.
 4. **Settle.** A position must read the same on three frames in a row. Squares and rack tiles
-   that read unclear are settled in this order: remembered tiles, then the word list (the
-   next-best letter that makes every word through the square valid), then a lone-tile check.
+   that read unclear are settled in this order: remembered tiles, then the word list (if only
+   one likely letter makes every word through the square valid), then a lone-tile check.
    What is still unclear never stops the suggestions: an unclear square is treated as a wall
    and the panel names the tile and offers its best letters as buttons.
 5. **Search.** A word graph (DAWG) search runs in a separate process. It finds every legal
@@ -102,27 +104,29 @@ On a 13x13 board with a 204k-word list:
 
 | Case | Median | p95 | Worst |
 | --- | ---: | ---: | ---: |
-| Mid-game, 7 tiles | 1.9 ms | 5.7 ms | 6.5 ms |
-| Dense board, 2 blanks | 15 ms | 113 ms | 139 ms |
+| Mid-game, 7 tiles | 1.98 ms | 5.61 ms | 6.39 ms |
+| Dense board, 2 blanks | 15.06 ms | 117.99 ms | 138.69 ms |
 
 ### Recognition
 
-On synthetic boards across five themes, including one held out from all tuning:
+On synthetic boards across eight themes, including one held out from all tuning:
 
 - 99.9–100% of squares are read correctly, and there were zero silent errors.
-- 88–98% of rack tiles are read without help. The rest are flagged, never guessed.
+- 89–100% of rack tiles are read without help in seven themes, and 77% in `paper`, which has thin letters. The rest are flagged, never guessed.
 
-On real Letter League captures in Discord (two racks, 14 tiles, `benchmarks/bench_discord.py`),
-with no calibration at all, from stock-font shapes and the printed values:
+On six manually labelled Letter League rack crops, the reader ranked all 42 letters correctly at native resolution and marked one uncertain. Four racks came from one game. Of the 42 tiles, 12 repeat an earlier tile in the same slot of that game, leaving 30 distinct examples. The smaller sizes reuse the same frames.
 
-| Capture size | Letters named correctly | Point values correct |
-| --- | ---: | ---: |
-| 100% (Retina) | 14 / 14 | 14 / 14 |
-| 75% | 14 / 14 | 14 / 14 |
-| 50% | 14 / 14 | 14 / 14 |
+| Capture size | Top letter correct | Point value read | Read wrong |
+| --- | ---: | ---: | ---: |
+| Native | 42 / 42 | 38 / 42 | 0 |
+| 80% | 42 / 42 | 39 / 42 | 0 |
+| 65% and 50% (each) | 42 / 42 | 37 / 42 | 0 |
 
-That is a small sample. Before this change, the first of those racks read 3 of 7 tiles
-correctly and flagged or misread the other four, on a calibration that had met 12 of 26 letters.
+TileLens accepts a printed value only if two slightly different cuts of the tile agree. For the others it keeps the value it already knows for that letter.
+
+On the one labelled Letter League board, all 18 tiles, one of them a blank, were correct at every size from 50% to 150%. The game had printed a number on 14 of them that differs from the letter's own value, and all 14 were read correctly at 100%, 125% and 150%. On smaller squares these numbers are not read, and TileLens counts the letter's own value.
+
+[Search rerun](benchmarks/results/solver-2026-12-27.json) · [Recognition replay](benchmarks/results/real-replay.json) · [Synthetic boards](benchmarks/results/vision.json)
 
 Settled-position timings and methodology: [docs/performance.md](docs/performance.md).
 
@@ -132,8 +136,9 @@ TileLens maximizes this turn's score only (no strategy or opponent modeling). It
 
 ## Privacy
 
-Everything runs locally. TileLens makes no network requests at run time and has no telemetry,
-accounts, API keys or cloud models. Captured frames stay in memory and are never written to
+Everything runs locally. TileLens makes no network requests while you play and has no telemetry,
+accounts, API keys or cloud models. The only download is optional: `tilelens words install-baseline` gets the
+ENABLE word list from GitHub. Captured frames stay in memory and are never written to
 disk unless you press **Save debug dump**, which writes the current capture and what was read from it to `~/Library/Application Support/tilelens/debug_dumps`. Your settings, calibration, imported word lists and search-graph cache are stored in
 `~/Library/Application Support/tilelens` and `~/Library/Caches/tilelens`.
 

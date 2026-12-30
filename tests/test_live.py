@@ -3,16 +3,18 @@ import os
 import random
 import time
 
+import cv2
 import numpy as np
 import pytest
 
 from tilelens.capture.change import ChangeDetector
 from tilelens.capture.source import CallableSource
 from tilelens.rules.profile import demo_profile_dir
-from tilelens.state.controller import WAITING, LiveController, Status
+from tilelens.state.controller import HAND_AFTER, WAITING, LiveController, Status
 from tilelens.state.position import position_id
 from tilelens.state.worker import InlineSolver, ProcessSolver, SolveOutcome
 from tilelens.synth.game import FakeGame, calibration_samples
+from tilelens.synth.render import RECENT, TENTATIVE
 from tilelens.vision.recognizer import CellFix, Recognizer, calibrate
 
 
@@ -74,7 +76,7 @@ def calibration():
 
 
 class Harness:
-    def __init__(self, calibration, seed=1, solver_delay=0, theme="meadow"):
+    def __init__(self, calibration, seed=1, solver_delay=0, theme="meadow", soft=False):
         self.game = FakeGame(seed=seed, theme=theme)
         self.clock = Clock()
         self.recognizer = Recognizer(copy.deepcopy(calibration), self.game.profile)
@@ -100,7 +102,7 @@ class Harness:
             self.lexicon_version,
             clock=self.clock,
             on_update=self.check,
-            soft=False,
+            soft=soft,
         )
 
     def truth_pid(self):
@@ -184,7 +186,7 @@ def test_timer_and_chat_do_not_trigger_reads_or_searches(calibration):
     assert h.reads == reads
     assert h.ctrl.searches_started == searches
     assert h.ctrl.snapshot.status == Status.READY
-    assert h.ctrl.interval() == pytest.approx(0.5)
+    assert h.ctrl.interval() == pytest.approx(0.25)
 
 
 def test_opponent_animation_clears_immediately_and_searches_once(calibration):
@@ -204,6 +206,68 @@ def test_opponent_animation_clears_immediately_and_searches_once(calibration):
     assert not h.violations
 
 
+def test_the_search_starts_one_frame_before_its_result_may_show(calibration):
+    h = Harness(calibration, solver_delay=2)
+    h.settle()
+    searches = h.ctrl.searches_started
+    for _ in h.game.opponent_move(frames=4):
+        pass
+    h.tick()
+    assert h.ctrl.searches_started == searches
+    h.tick()
+    assert h.ctrl.searches_started == searches + 1 and h.solver.submitted[-1] == h.truth_pid()
+    assert h.ctrl.snapshot.status == Status.READING and h.ctrl.snapshot.result is None
+    h.tick()
+    snap = h.ctrl.snapshot
+    assert snap.status == Status.READY and snap.pid == h.truth_pid()
+    assert h.ctrl.searches_started == searches + 1 and h.ctrl.stale_discarded == 0
+    assert not h.violations
+
+
+def test_an_identical_frame_is_not_read_again_while_a_position_settles(calibration):
+    h = Harness(calibration)
+    h.settle()
+    for _ in h.game.opponent_move(frames=4):
+        pass
+    frame = h.game.frame()
+    h.ctrl.source = CallableSource(lambda: frame.copy())
+    reads = h.reads
+    h.tick()
+    h.tick()
+    assert h.reads == reads + 1
+    x, y, w, h_px = h.recognizer.cal.grid.rect
+    frame[round(y + h_px / 2), round(x + w / 2)] ^= 1
+    h.tick()
+    assert h.reads == reads + 2
+    assert h.ctrl.snapshot.status == Status.READY and h.ctrl.snapshot.pid == h.truth_pid()
+
+
+def test_a_search_started_early_is_never_shown_when_the_board_moves_on(calibration):
+    h = Harness(calibration, solver_delay=2)
+    h.settle()
+    for _ in h.game.opponent_move(frames=4):
+        pass
+    h.tick(2)
+    early = h.solver.submitted[-1]
+    for _ in h.game.opponent_move(frames=4):
+        pass
+    snap = h.settle()
+    assert snap.status == Status.READY and snap.pid == h.truth_pid() != early
+    assert early not in h.published
+    assert not h.violations
+
+
+def test_a_solver_replaced_during_an_early_search_does_not_stop_the_loop(calibration):
+    h = Harness(calibration, solver_delay=5)
+    h.tick(2)
+    assert h.solver.submitted == [h.truth_pid()]
+    h.ctrl.solver = DelayedSolver(h.game.gen, 2)
+    h.ctrl.cache.clear()
+    h.ctrl.rescan()
+    snap = h.settle()
+    assert snap.status == Status.READY and snap.pid == h.truth_pid()
+
+
 def test_drag_and_tentative_tiles_keep_the_suggestion_without_searching(calibration):
     h = Harness(calibration)
     shown = h.settle().pid
@@ -221,6 +285,126 @@ def test_drag_and_tentative_tiles_keep_the_suggestion_without_searching(calibrat
     assert snap.status == Status.READY
     assert snap.pid == h.truth_pid()
     assert not h.violations
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_a_submit_with_an_empty_bag_moves_on_to_the_next_position(calibration, seed):
+    h = Harness(calibration, seed=seed)
+    h.settle()
+    h.game.bag.clear()
+    h.run(h.game.place_best(), settle=8)
+    assert h.ctrl.snapshot.detail == WAITING
+    h.run(h.game.submit())
+    assert None in h.game.rack
+    snap = h.settle()
+    assert snap.status == Status.READY and snap.detail != WAITING
+    assert snap.pid == h.truth_pid()
+    assert not h.violations
+
+
+def test_placed_tiles_with_the_highlight_of_the_last_move_still_wait_for_the_submit(calibration):
+    h = Harness(calibration)
+    h.settle()
+    assert h.game.recent
+    scene = h.game.scene
+
+    def highlighted():
+        drawn = scene()
+        for square, (letter, blank, state) in drawn.tiles.items():
+            if state == TENTATIVE:
+                drawn.tiles[square] = (letter, blank, RECENT)
+        return drawn
+
+    h.game.scene = highlighted
+    searches = h.ctrl.searches_started
+    h.run(h.game.place_best(), settle=8)
+    assert not h.ctrl.last_reading.tentative_squares()
+    assert h.ctrl.snapshot.detail == WAITING
+    assert h.ctrl.searches_started == searches
+    assert not h.violations
+
+
+@pytest.mark.parametrize("theme", ["meadow", "candy", "paper"])
+@pytest.mark.parametrize("over", ["rack", "square", "corner", "tile"])
+def test_a_tile_held_still_in_the_hand_keeps_the_suggestion(calibration, theme, over):
+    if theme != "meadow":
+        samples, hint = calibration_samples([71, 72, 73], theme=theme, cell=36)
+        calibration = calibrate(samples, FakeGame(seed=71).profile, board_hint=hint)
+    h = Harness(calibration, seed=3, theme=theme)
+    shown = h.settle().pid
+    searches = h.ctrl.searches_started
+    slot = next(i for i, tile in enumerate(h.game.rack) if tile not in (None, "?"))
+    letter = h.game.rack[slot]
+    around = [(r, c) for r in (-1, 0, 1) for c in (-1, 0, 1)]
+    row, col = next(
+        (r, c)
+        for r in range(2, 11)
+        for c in range(2, 11)
+        if all(h.game.board.get(r + dr, c + dc) is None for dr, dc in around)
+    )
+    if over == "tile":
+        row, col = next((t.row, t.col) for t in h.game.board.tiles() if t.letter != letter)
+    x, y, w, height = h.game.geometry.cell_rect(row, col)
+    rack = h.game.geometry.rack
+    place = {
+        "rack": (rack[0] + rack[2] / 2, rack[1] - height * 0.6),
+        "square": (x + w / 2, y + height / 2),
+        "tile": (x + w / 2, y + height / 2),
+        "corner": (x, y),
+    }[over]
+    h.game.rack[slot], h.game.drag = None, (*place, letter)
+    for _ in range(12):
+        h.tick()
+        assert h.ctrl.snapshot.result is not None and h.ctrl.snapshot.pid == shown
+    assert h.ctrl.snapshot.detail == WAITING
+    h.game.drag, h.game.rack[slot] = None, letter
+    assert h.settle().pid == shown
+    assert h.ctrl.searches_started == searches
+    assert not h.violations
+
+
+@pytest.mark.parametrize("seed", [2, 4, 6, 9, 15])
+def test_the_plays_stay_while_tiles_are_dragged_to_their_squares(calibration, seed):
+    """On the way, a tile covers thin strips of the next squares that look like an I."""
+    h = Harness(calibration, seed=seed, soft=True)
+    plays = h.settle().result
+    for tile in plays.moves[0].tiles:
+        slot = h.game.rack.index("?" if tile.blank else tile.letter)
+        for _ in h.game.drag_to(slot, (tile.row, tile.col), 10):
+            h.tick()
+            assert h.ctrl.snapshot.result is plays
+
+
+@pytest.mark.parametrize(
+    "seed, letter, square, at",
+    [(101, "R", (4, 3), (0.99, 0.55)), (317, "F", (10, 1), (0.92, 0.32)),
+     (323, "L", (1, 11), (-0.01, 0.58)), (1, "T", (9, 8), (1.35, 1.26))],
+)  # fmt: skip
+def test_a_strip_beside_the_tile_in_the_hand_is_no_other_letter(
+    calibration, seed, letter, square, at
+):
+    """What stays in view of a played tile looks like an I, or the edge of the tile in the hand
+    does so on the next empty square."""
+    h = Harness(calibration, seed=seed, soft=True)
+    plays = h.settle().result
+    x, y, w, height = h.game.geometry.cell_rect(*square)
+    h.game.rack[h.game.rack.index(letter)] = None
+    h.game.drag = x + at[0] * w, y + at[1] * height, letter
+    for _ in range(60):
+        h.tick()
+        assert h.ctrl.snapshot.result is plays
+
+
+def test_a_rack_that_stays_short_without_a_new_tile_is_believed_after_a_while(calibration):
+    h = Harness(calibration)
+    shown = h.settle().pid
+    h.game.rack[0] = None
+    h.tick(12)
+    assert (h.ctrl.snapshot.pid, h.ctrl.snapshot.detail) == (shown, WAITING)
+    h.tick(round(HAND_AFTER / 0.1))
+    snap = h.settle()
+    assert snap.status == Status.READY and snap.detail != WAITING
+    assert snap.pid == h.truth_pid() != shown
 
 
 def test_recall_returns_to_cached_result(calibration):
@@ -309,6 +493,32 @@ def test_pause_resume_and_not_visible(calibration):
     assert h.ctrl.snapshot.status == Status.NOT_VISIBLE
 
 
+def test_the_loop_rests_while_the_game_is_hidden(calibration):
+    h = Harness(calibration)
+    pid = h.settle().pid
+    game = h.ctrl.source
+    hidden = np.full_like(h.game.frame(), 40)
+    h.ctrl.source = CallableSource(lambda: hidden)
+    h.tick(3)
+    assert h.ctrl.snapshot.status == Status.NOT_VISIBLE
+    assert h.ctrl.interval() == pytest.approx(0.1)
+    h.tick(20)
+    assert h.ctrl.interval() == pytest.approx(0.5)
+    h.ctrl.source = game
+    h.tick()
+    assert h.ctrl.interval() == pytest.approx(0.1)
+    assert h.settle().pid == pid
+
+
+def test_the_loop_looks_more_often_while_a_search_runs(calibration):
+    h = Harness(calibration, solver_delay=6)
+    seen = set()
+    for _ in range(12):
+        h.tick()
+        seen.add((h.ctrl.snapshot.status, h.ctrl.interval()))
+    assert seen == {(Status.READING, 0.1), (Status.SOLVING, 0.04), (Status.READY, 0.1)}
+
+
 def test_corrections_flow(calibration):
     cal = copy.deepcopy(calibration)
     h = Harness(cal)
@@ -364,6 +574,60 @@ def test_change_detector_masks():
     other = base.copy()
     other[60:100, 60:100] = 200
     assert not outside.update(other)
+
+
+@pytest.mark.parametrize("h, w", [(100, 100), (101, 103), (3, 5)])
+def test_change_detector_sees_a_change_at_any_frame_size(h, w):
+    base = np.zeros((h, w, 3), np.uint8)
+    det = ChangeDetector([(0, 0, w, h)])
+    assert det.update(base) and not det.update(base.copy())
+    spot = base.copy()
+    spot[h // 2 - 1 : h // 2 + 3, w // 2 - 1 : w // 2 + 3] = 255
+    assert det.update(spot) and det.update(base)
+
+
+def test_change_detector_adds_up_a_slow_fade():
+    det = ChangeDetector([(0, 0, 40, 40)])
+    frame = np.full((40, 40, 3), 50, np.uint8)
+    assert det.update(frame)
+    seen = 0
+    for level in range(52, 152, 2):
+        frame[8:16, 8:16] = level
+        seen += det.update(frame.copy())
+    assert seen >= 4 and not det.update(frame)
+
+
+def test_a_move_is_seen_after_the_frame_got_another_size(calibration):
+    """The player selects a larger region, or the display gets another resolution."""
+    h = Harness(calibration, seed=1)
+    scale = [0.6]
+
+    def grab():
+        frame = h.game.frame()
+        size = [round(n * scale[0]) for n in frame.shape[1::-1]]
+        return cv2.resize(frame, size, interpolation=cv2.INTER_AREA)
+
+    h.ctrl.source = CallableSource(grab)
+    assert h.settle().status == Status.READY
+    scale[0] = 1.0
+    h.tick(8)
+    for _ in range(4):
+        h.run(h.game.opponent_move(frames=4), settle=8)
+        snap = h.settle()
+        assert snap.status == Status.READY and snap.pid == h.truth_pid()
+    assert not h.violations
+
+
+@pytest.mark.parametrize("frames", [8, 20])
+def test_a_tile_that_fades_in_slowly_replaces_the_result(calibration, frames):
+    h = Harness(calibration, seed=2)
+    assert h.settle().status == Status.READY
+    before = h.ctrl.snapshot.pid
+    for _ in h.game.opponent_move(frames=frames):
+        h.clock.t += 0.1
+        h.ctrl.tick()
+    snap = h.settle()
+    assert snap.pid == h.truth_pid() != before
 
 
 def test_process_solver_keeps_only_newest():

@@ -277,8 +277,8 @@ def run(
             letter = truth_rack[where]
         else:
             cell = window.game.board.get(*where)
-            letter = cell[0] if cell else None
-        if letter and letter != "?" and ctrl.confirm_tile(kind, where, letter):
+            letter = (cell[0].lower() if cell[1] else cell[0]) if cell else None
+        if letter and letter != "?" and session.confirm_tile(kind, where, letter):
             report.checks_corrected += 1
 
     def answer_check(snap):
@@ -298,6 +298,7 @@ def run(
         if len(truth_rack) == len(reading.rack):
             rack_fixes = {i: truth_rack[i] for i, t in enumerate(reading.rack) if t.uncertain}
             if ctrl.apply_corrections(fixes, rack_fixes=rack_fixes):
+                session.wake()
                 report.checks_corrected += 1
 
     def on_step(name):

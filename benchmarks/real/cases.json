@@ -48,6 +48,42 @@
       "frame": "tests/fixtures/discord/rack-vyeizae.png",
       "letters": "VYEIZAE",
       "values": [4, 4, 1, 1, 10, 1, 1]
+    },
+    {
+      "id": "discord-rack-anjaikw",
+      "kind": "rack",
+      "source": "Letter League screen recording, rack crop at about 2.5 s",
+      "scenario": "7 tiles from one recorded game, no calibration",
+      "frame": "tests/fixtures/discord/rack-anjaikw.png",
+      "letters": "ANJAIKW",
+      "values": [1, 1, 8, 1, 1, 5, 4]
+    },
+    {
+      "id": "discord-rack-oenmikv",
+      "kind": "rack",
+      "source": "Letter League screen recording, rack crop at about 17.5 s",
+      "scenario": "7 tiles from one recorded game, no calibration",
+      "frame": "tests/fixtures/discord/rack-oenmikv.png",
+      "letters": "OENMIKV",
+      "values": [1, 1, 1, 3, 1, 5, 4]
+    },
+    {
+      "id": "discord-rack-oanmorv",
+      "kind": "rack",
+      "source": "Letter League screen recording, rack crop at about 37.5 s",
+      "scenario": "7 tiles from one recorded game, no calibration",
+      "frame": "tests/fixtures/discord/rack-oanmorv.png",
+      "letters": "OANMORV",
+      "values": [1, 1, 1, 3, 1, 1, 4]
+    },
+    {
+      "id": "discord-rack-oaymorv",
+      "kind": "rack",
+      "source": "Letter League screen recording, rack crop at about 52.5 s",
+      "scenario": "7 tiles from one recorded game, no calibration",
+      "frame": "tests/fixtures/discord/rack-oaymorv.png",
+      "letters": "OAYMORV",
+      "values": [1, 1, 4, 3, 1, 1, 4]
     }
   ]
 }

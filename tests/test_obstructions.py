@@ -6,14 +6,20 @@ color, after which every letter of their text read as a tile.
 """
 
 from pathlib import Path
+from types import SimpleNamespace
 
 import cv2
 import numpy as np
 import pytest
 
+from tilelens.capture.source import CallableSource
 from tilelens.rules.lexicon import Lexicon
 from tilelens.rules.profile import load_profile
-from tilelens.vision.autoread import ObstructionMap, ViewReader
+from tilelens.solver.movegen import MoveGenerator
+from tilelens.state.controller import LiveController
+from tilelens.state.worker import InlineSolver
+from tilelens.vision import autoread
+from tilelens.vision.autoread import EXTENT_EVERY, ObstructionMap, ViewReader
 from tilelens.vision.lexfix import valid_word_cells
 from tilelens.vision.recognizer import Calibration, tile_like
 
@@ -110,6 +116,8 @@ def test_a_window_that_stays_is_remembered_and_forgotten_when_it_goes(profile, b
     assert flagged > 10
     # the game's own dark turn bar over the board's top row is foreign too, and stays so
     baseline = sum(1 for row in reader(profile).read(board).cells for c in row if c.foreign)
+    # Let the reader remeasure the board edges even on machines that process 40 frames in <0.7 s.
+    r._extent_at -= EXTENT_EVERY
     for _ in range(40):
         reading = r.read(board)
     assert sum(1 for row in reading.cells for c in row if c.foreign) == baseline
@@ -134,3 +142,78 @@ def test_only_tiles_inside_whole_words_are_learned_from(profile, board):
     letters = {reading.cells[r][c].letter for r, c in cells}
     assert len(cells) == 5 + 6 + 7 and letters >= set("FACIDENUROGH")
     assert valid_word_cells(reading, Lexicon.from_words(["ZZ"])) == set()
+
+
+@pytest.mark.parametrize("left", range(260, 320, 10))
+def test_the_squares_beside_a_window_are_read(profile, board, left):
+    """Its neighbors are under the window, and so is most of the area where covers are kept."""
+    clear = reader(profile).read(board)
+    r = reader(profile)
+    window = (left, left - 130, left + 430, left + 210)
+    covered = cover(board, *window, ["MMMMMM", "WWWWWW", "MWMWMW"])
+    looks = [r.read(covered) for _ in range(12)]
+    assert len({look.signature() for look in looks}) == 1 and not r.unchecked
+    beside = set(tiles_in(clear, 0, 0, 1e9, 1e9)) - set(tiles_in(clear, *window))
+    assert beside <= set(tiles_in(looks[-1], 0, 0, 1e9, 1e9))
+
+
+def test_a_new_picture_in_a_covered_area_is_read_when_it_stays(profile, board):
+    r = reader(profile)
+    window = (700, 500, 1130, 700)
+    covered = cover(board, *window, ["MMMMMM", "WWWWWW", "MWMWMW"])
+    for _ in range(3):
+        r.read(covered)
+    assert tiles_in(r.read(board), *window) == [] and r.unchecked
+    want = tiles_in(reader(profile).read(board), *window)
+    assert tiles_in(r.read(board), *window) == want != [] and not r.unchecked
+
+
+@pytest.mark.parametrize("looks", [1, 6])
+def test_what_a_closed_window_hid_is_read_on_a_still_picture(profile, board, looks, monkeypatch):
+    clock = [100.0]
+    monkeypatch.setattr(
+        autoread, "time", SimpleNamespace(monotonic=lambda: clock[0], perf_counter=lambda: 0.0)
+    )
+    words = Lexicon.from_words(["AT", "TO", "ON"])
+    view = reader(profile)
+    shown = [board]
+    ctrl = LiveController(
+        CallableSource(lambda: shown[0]),
+        view,
+        InlineSolver(MoveGenerator(profile, words, use_cache=False)),
+        profile,
+        words.version,
+        clock=lambda: clock[0],
+        lexicon=words,
+    )
+
+    def tick(n):
+        for _ in range(n):
+            clock[0] += 0.1
+            ctrl.tick()
+
+    def hidden():
+        return {
+            (r, c)
+            for r, row in enumerate(ctrl.last_reading.cells)
+            for c, cell in enumerate(row)
+            if cell.state == "unseen"
+        }
+
+    # a new controller that never saw the window
+    tick(20)
+    want, board_then = hidden(), ctrl.snapshot.board
+    window = cover(board, 270, 140, 700, 480, ["MMMMMM", "WWWWWW", "MWMWMW"])
+    for i in range(looks):
+        shown[0] = window.copy()
+        shown[0][-4:, :40] = 40 * i  # something moves, so each of these looks is read
+        tick(1)
+    assert len(hidden()) > len(want) + 10
+    ctrl.memory.forget()
+    shown[0] = board
+    tick(40)
+    assert hidden() == want and ctrl.snapshot.board == board_then
+    reads, read = [], view.read
+    view.read = lambda frame: reads.append(1) or read(frame)
+    tick(20)
+    assert not reads

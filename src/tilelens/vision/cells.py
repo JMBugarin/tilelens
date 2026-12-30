@@ -10,6 +10,7 @@ from tilelens.vision.grid import Grid
 PATCH = 32
 CROP = 48
 GLYPH = 24
+COVER_COLOR = 12.0
 
 
 UNIT = np.arange(256, dtype=np.float32) / np.float32(255.0)
@@ -34,6 +35,38 @@ def lab_distance(lab: np.ndarray, ref: np.ndarray) -> np.ndarray:
     t *= t
     d += t
     return np.sqrt(d, out=d)
+
+
+def off_line(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> float:
+    """Distance from color p to the segment between colors a and b."""
+    a = a.astype(np.float32)
+    ab = b.astype(np.float32) - a
+    t = float(np.clip(np.dot(p - a, ab) / max(1e-6, float(np.dot(ab, ab))), 0.0, 1.0))
+    return float(np.linalg.norm(p - (a + t * ab)))
+
+
+def one_digit(mask: np.ndarray) -> bool:
+    """A larger patch of color is something that lies over the tile's corner. Crumbs of the
+    letter beside the digit do not count."""
+    _, labels, stats, _ = cv2.connectedComponentsWithStats(mask.astype(np.uint8), connectivity=8)
+    area = stats[:, cv2.CC_STAT_AREA]
+    solid = area > 0.1 * area[1:].max()
+    solid[0] = False
+    ys, xs = np.nonzero(solid[labels])
+    return np.ptp(xs) < 0.25 * mask.shape[1] and np.ptp(ys) < 0.3 * mask.shape[0]
+
+
+def runs_off(lab: np.ndarray, ink: np.ndarray) -> bool:
+    """The color of the value mark goes on to the tile's edge, so something lies over the corner.
+    A digit has the tile's color around it."""
+    size = lab.shape[0]
+    near = lab_distance(lab, ink) < COVER_COLOR
+    depth, right = round(size * 0.08) + 1, round(size * 0.6)
+    return bool(
+        near[:, -depth:].all(axis=1).any()
+        or near[:depth, right:].all(axis=0).any()
+        or near[-depth:, right:].all(axis=0).any()
+    )
 
 
 def median_over(a: np.ndarray, axis: int = 0) -> np.ndarray:
@@ -105,6 +138,7 @@ class Glyph:
     value_ink: np.ndarray | None = None
     touches_edge: bool = False
     value_mask: np.ndarray | None = None
+    value_covered: bool = False
 
 
 def _otsu(values: np.ndarray) -> float:
@@ -294,7 +328,8 @@ def extract_glyph(
         float(letter.mean()),
         value_ink,
         bool(touches),
-        value_pixels if value_pixels.sum() >= 3 else None,
+        value_pixels if value_ink is not None else None,
+        value_ink is not None and runs_off(lab, value_ink),
     )
 
 

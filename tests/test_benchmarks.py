@@ -1,0 +1,125 @@
+import json
+import sys
+from collections import Counter
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from tilelens.paths import words_dir
+from tilelens.rules.lexicon import Lexicon
+from tilelens.solver.movegen import MoveGenerator
+from tilelens.vision.evaluate import score_reading
+from tilelens.vision.grid import Grid
+from tilelens.vision.recognizer import COMMITTED, CellRead, RackRead, Reading
+
+
+@pytest.fixture
+def replay(monkeypatch):
+    monkeypatch.syspath_prepend(Path(__file__).parents[1] / "benchmarks")
+    monkeypatch.delitem(sys.modules, "bench_real", raising=False)
+    import bench_real
+
+    return bench_real
+
+
+@pytest.fixture
+def boards(monkeypatch):
+    monkeypatch.syspath_prepend(Path(__file__).parents[1] / "benchmarks")
+    monkeypatch.delitem(sys.modules, "bench_vision", raising=False)
+    import bench_vision
+
+    return bench_vision
+
+
+class OtherPlaces(MoveGenerator):
+    """Finds the best scores, but between plays with equal scores it takes the last ones."""
+
+    def solve(self, board, rack, top_k=3, should_stop=None):
+        found = super().solve(board, rack, top_k, should_stop)
+        every = self.all_moves(board, rack)
+        last = sorted(every, key=lambda tiles: (every[tiles], tiles), reverse=True)[:top_k]
+        return replace(found, moves=[self._make_move(board, t, every[t]) for t in last])
+
+
+def test_the_replay_reads_the_word_list_of_the_data_folder(replay):
+    assert replay.WORD_FILES[0] == words_dir() / "enable1.txt"
+
+
+def test_the_replay_compares_the_placements(replay, monkeypatch):
+    case = next(c for c in json.loads(replay.CASES.read_text())["cases"] if c["kind"] == "board")
+    text = "FACIA DENIED UNROUGH ID TO ON NO AT TA TEN NET ONE EON TIN NIT ION TIE HEN HAT HOT DEN"
+    words = Lexicon.from_words(text.split())
+    monkeypatch.setattr(replay, "load_lexicon", lambda profile: words)
+    monkeypatch.setattr(replay, "word_file", lambda: Path("words.txt"))
+    monkeypatch.setattr(replay, "draw_rack", lambda rng: Counter("ATNOAEI"))
+    good = replay.run_moves(case, 1, 1)
+    assert good["moves_checked"] == 3 and good["top3_differs_from_full_enumeration"] == 0
+    assert good["word_list"] == "words.txt"
+    monkeypatch.setattr(replay, "MoveGenerator", OtherPlaces)
+    other = replay.run_moves(case, 1, 1)
+    assert not other["illegal"] and not other["score_disagrees_with_rules_module"]
+    assert other["top3_differs_from_full_enumeration"] == 1
+
+
+@pytest.mark.parametrize("board,rack,counted", [(1, 0, 1), (1, 1, 0), (0, 1, 0), (0, 0, 0)])
+def test_positions_with_a_doubt_on_the_board_only_are_counted(board, rack, counted):
+    cells = [[CellRead("A", False, COMMITTED, bool(board)), CellRead()]]
+    tiles = [RackRead("B", False, bool(rack))]
+    truth = {"letter": "A", "blank": False, "state": COMMITTED}
+    labels = {"board": [[truth, None]], "rack": [{"letter": "B", "blank": False}]}
+    score = score_reading(Reading(cells, tiles, Grid(0, 0, 10, 10, 1, 2), True, 0.0), labels)
+    assert score.positions_flagged_only_on_board == counted
+    assert score.summary()["positions_flagged_only_on_board"] == counted
+
+
+@pytest.mark.parametrize("truth", ["right", "wrong"])
+def test_a_wrong_rack_letter_without_a_question_is_counted(boards, monkeypatch, truth):
+    if truth == "wrong":
+        monkeypatch.setattr(boards, "tile_at", lambda labels, rect: "no letter")
+    n = boards.run_racks("meadow", 2)
+    sure = n["tiles"] - n["asked_about"]
+    assert sure > 0
+    assert n["wrong_without_a_question"] == (sure if truth == "wrong" else 0)
+
+
+def test_more_calibration_screens_leave_fewer_letters_unseen(boards):
+    few = boards.run("paper", 6, 36, False, screens=1)
+    more = boards.run("paper", 6, 36, False, screens=8)
+    for n in (few, more):
+        seen = n["rack_letters_seen_only_on_the_board"]
+        assert seen["wrong_without_a_question"] == 0
+        assert seen["asked_about"] <= seen["tiles"] <= n["rack_tiles"]
+    assert more["rack_flagged_pct"] < few["rack_flagged_pct"]
+
+
+@pytest.mark.parametrize("scale", [1.0, 0.5])
+def test_the_replay_counts_the_rack_numbers_that_the_app_accepts(replay, monkeypatch, scale):
+    racks = [c for c in json.loads(replay.CASES.read_text())["cases"] if c["kind"] == "rack"]
+    for case in racks:
+        (n,) = replay.run_rack(case, [scale])["results"]
+        assert n["letters_correct"] == n["tiles_found"] == n["tiles_labelled"]
+        assert 0 < n["values_correct"] <= n["tiles_found"] and n["values_wrong"] == 0
+    monkeypatch.setattr(replay, "sure_value", lambda img, rect, limit: 99)
+    (n,) = replay.run_rack(racks[0], [scale])["results"]
+    assert n["values_correct"] == 0 and n["values_wrong"] == n["tiles_found"]
+
+
+def test_a_tile_in_view_counts_if_the_reader_calls_its_square_unseen(boards, monkeypatch):
+    whole = boards.run_views("meadow", 2)
+
+    class Narrow(boards.ViewReader):
+        def read(self, frame):
+            reading = super().read(frame)
+            squares = [
+                (row, c) for row in reading.cells for c, cell in enumerate(row) if cell.letter
+            ]
+            for row, c in squares[:1]:
+                row[c] = CellRead(state=boards.UNSEEN)
+            return reading
+
+    monkeypatch.setattr(boards, "ViewReader", Narrow)
+    narrow = boards.run_views("meadow", 2)
+    views = 2 - whole["views_not_found"] - whole["views_without_a_position"]
+    assert views > 0 and narrow["tiles"] == whole["tiles"]
+    assert narrow["tiles_in_view_not_read"] == whole["tiles_in_view_not_read"] + views

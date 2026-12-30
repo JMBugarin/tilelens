@@ -1,7 +1,7 @@
 """Use the word list to settle letters the camera is unsure about.
 
-Every run of two or more tiles on the board is a word, so a square read as I or S is settled by
-whichever choice makes the words through it valid. Letters read with low confidence inside a
+Every run of two or more tiles on the board is a word, so a square read as I or S is settled if
+only one of them makes the words through it valid. Letters read with low confidence inside a
 word that is not in the list are retried the same way.
 """
 
@@ -22,6 +22,7 @@ from tilelens.vision.recognizer import (
 )
 
 SHAKY = 0.93  # a letter read at least this well is not second-guessed by the word list
+STRONG = 0.9  # a shape that matches this well decides between two letters that both make words
 MAX_GROUP = 5
 MAX_CHOICES = 4
 
@@ -75,6 +76,8 @@ def _grid(reading: Reading):
 
 
 def _choices(cell) -> list[str]:
+    if cell.only_blank and cell.letter_score >= SHAKY:
+        return [cell.letter]
     out = [cell.letter] if cell.letter else []
     out += [k for k in cell.candidates if k not in out]
     return out[:MAX_CHOICES]
@@ -126,12 +129,16 @@ def settle(reading: Reading, lexicon: Lexicon) -> LexResult:
             result.unresolved += cells
             continue
         ranked = sorted(product(*[range(len(o)) for o in options]), key=lambda ix: (sum(ix), ix))
-        winner = None
-        for ix in ranked:
-            override = {rc: options[i][k] for i, (rc, k) in enumerate(zip(cells, ix, strict=True))}
-            if all(word(rs, override) in lexicon for rs, ok in touching if ok):
-                winner = override
-                break
+
+        def fits(override, touching=touching):
+            return all(word(rs, override) in lexicon for rs, ok in touching if ok)
+
+        valid = [
+            override
+            for ix in ranked
+            if fits(override := {rc: o[k] for rc, o, k in zip(cells, options, ix, strict=True)})
+        ]
+        winner = valid[0] if valid else None
         checkable = any(ok for _, ok in touching)
         if winner is None or not checkable:
             for rc in cells:
@@ -143,15 +150,33 @@ def settle(reading: Reading, lexicon: Lexicon) -> LexResult:
             continue
         for (r, c), letter in winner.items():
             cell = reading.cells[r][c]
-            if cell.letter != letter or cell.uncertain:
+            rivals = {other[(r, c)] for other in valid}
+            rivals |= {k for k in cell.candidates if fits({**winner, (r, c): k})}
+            weak = cell.letter_score < STRONG or cell.letter != letter
+            if weak and rivals - {letter}:
+                result.unresolved.append((r, c))
+                if not cell.uncertain:
+                    why = "letter is unclear"
+                    reading.cells[r][c] = replace(cell, uncertain=True, reason=why)
+                continue
+            # a valid word settles the letter, not whether the tile is a blank
+            blank_open = cell.blank_unsure
+            if blank_open:
+                result.unresolved.append((r, c))
+            elif cell.letter == letter and not cell.uncertain:
+                continue
+            if cell.letter != letter or not blank_open:
                 result.changed.append((r, c, cell.letter or "", letter))
-                reading.cells[r][c] = replace(
-                    cell,
-                    letter=letter,
-                    uncertain=False,
-                    reason="",
-                    state=cell.state if cell.state in (COMMITTED, RECENT) else COMMITTED,
-                )
+            if cell.letter != letter:  # a printed number is read for one letter
+                cell = replace(cell, value=None, own_value=False)
+            reading.cells[r][c] = replace(
+                cell,
+                letter=letter,
+                uncertain=blank_open,
+                reason=cell.reason if blank_open else "",
+                candidates=(letter,) if blank_open else cell.candidates,
+                state=cell.state if cell.state in (COMMITTED, RECENT) else COMMITTED,
+            )
     return result
 
 
@@ -168,20 +193,21 @@ def valid_word_cells(reading: Reading, lexicon: Lexicon) -> set[tuple[int, int]]
     return out
 
 
-def drop_isolated(reading: Reading) -> list[tuple[int, int]]:
-    """Remove a lone tile with nothing beside it on every side: tiles always join the others,
-    so a tile that does not belongs to the game's interface (an avatar, a label)."""
+def isolated(reading: Reading, least: int = 3, states=(COMMITTED, RECENT)) -> list[tuple[int, int]]:
+    """Lone tiles, with nothing beside them on every side. Tiles always join the others, so one
+    that does not belongs to the game's interface (an avatar, a label). None if fewer than the
+    least number of tiles are in view."""
     cells = reading.cells
     rows, cols = len(cells), len(cells[0]) if cells else 0
 
     def is_tile(r, c):
         cell = cells[r][c]
-        return bool(cell.letter) and cell.state in (COMMITTED, RECENT)
+        return bool(cell.letter) and cell.state in states
 
     tiles = [(r, c) for r in range(rows) for c in range(cols) if is_tile(r, c)]
-    if len(tiles) < 3:
+    if len(tiles) < least:
         return []
-    dropped = []
+    alone = []
     for r, c in tiles:
         around = [
             (r + dr, c + dc)
@@ -190,10 +216,15 @@ def drop_isolated(reading: Reading) -> list[tuple[int, int]]:
         ]
         if any(is_tile(rr, cc) or cells[rr][cc].state == UNSEEN for rr, cc in around):
             continue
-        dropped.append((r, c))
-    for r, c in dropped:
-        cells[r][c] = CellRead()
-    return dropped
+        alone.append((r, c))
+    return alone
 
 
-__all__ = ["LexResult", "drop_isolated", "settle", "valid_word_cells"]
+def drop_isolated(reading: Reading) -> list[tuple[int, int]]:
+    alone = isolated(reading)
+    for r, c in alone:
+        reading.cells[r][c] = CellRead()
+    return alone
+
+
+__all__ = ["LexResult", "drop_isolated", "isolated", "settle", "valid_word_cells"]

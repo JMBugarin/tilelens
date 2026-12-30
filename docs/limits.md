@@ -8,17 +8,67 @@
 - **The board must be on screen.** A menu, popup or another window over the board reads as
   "Board obscured". Squares behind the game's own panels (timer, rack) are never read, and
   suggestions avoid them.
-- **Tile values.** Rack tiles show a letter's own value, which TileLens learns. Played tiles show
+- **Blank tiles.** A blank scores zero, so a blank that is read as a normal tile makes a
+  suggested score too high, and the word list cannot notice it. TileLens knows a blank by the
+  color of its letter, by the color of its printed 0, or by a missing value.
+  - On the [one labelled board](../benchmarks/results/real-replay.json), all 18 tiles, one of
+    them a blank, were right at each size from 50% to 150%. At 45% one letter was missed. One
+    blank in one game is little evidence.
+  - A manual calibration that was saved before December 27, 2026 does not know the color of the
+    printed values. If the letter of a blank looks like every other letter, such a calibration
+    can still read it as a normal tile without a warning. Calibrate that game again. Letter
+    League uses the automatic calibration and does not need this.
+  - On [synthetic zoomed views](../benchmarks/results/vision.json) with panels over the board, the
+    reader for automatic calibrations doubted 21 of 276 blanks. The panel asked about 15 of them,
+    and the word list settled the others. No blank was shown as a normal tile.
+- **Tile values.** Rack tiles show a letter's own value, which TileLens learns if it can read the
+  number without a doubt. Until then it uses the value in the profile. Played tiles show
   the value they scored (premiums applied) and Letter League counts that number when the tile is
   used again, so TileLens reads it per tile. A number it cannot read falls back to the letter's
-  own value, which scores such a play too low. A letter that has not been in your rack yet uses
-  the profile's value until it is.
+  own value, which scores such a play too low. No number is read on squares smaller than 44
+  screen pixels: enlarge the game's window then. On the labelled board it reads all 14 numbers that
+  differ from the letter's value at 100%, 125% and 150%. At some sizes between them it misses one.
+  In a few fonts with thin or unusual digits, a number can still be read as another one.
+- **Similar letters.** C, D, G, O and Q look nearly the same in a small picture. TileLens asks
+  about them more often than about other letters, until it has seen each of them. If a panel hides
+  a part of a tile, the rest can look like another letter, for example an N like an I.
+- **Automatic calibration needs clear colors.** It finds the board by the colors of its squares
+  and by the light lines between them. It refuses `paper`, which has nearly white squares, and
+  `candy`, where white tiles look like those lines. In `harbor` a played tile looks like a rack
+  tile or a button that lies over the board, so most played tiles stay unknown. The
+  [table of synthetic views](vision.md#zoomed-and-covered-views) shows all three. Calibrate such a
+  game by hand.
+- **A small part of a packed board.** A zoomed view can show few premium squares, and a window can
+  leave only a small part in view. TileLens cannot always tell which part of the board that is.
+  Then it says that it cannot find the board. If a side of the view has few empty squares, the
+  outer row or column can count as not seen.
+- **A board that jumps.** The pattern of the board repeats every 12 squares. If only a part of
+  the board is in view and it moves far between two looks, all known tiles can be out of view.
+  TileLens can then take the view for the part 12 squares away. The same can happen if it moves
+  while a window covers all known tiles, or if the first view of a game shows only a part of the
+  board. When known tiles come into view 12 squares off, TileLens moves what it knows to the right
+  squares. If only some of them are off, it forgets the tiles outside the view. In rare cases the
+  view stays 12 squares off, and a part of the board can then be missing: if a play is taken back
+  while you drag a near view or hold a suggestion, or if a window covers one side of a board that
+  grew by about 12 squares.
 - **Letter League was tested live on one machine** (macOS 26.6, Apple silicon, Discord's
   windowed and maximized view). Discord's own fullscreen could not be driven from the test
   setup; the panel, overlay and dialogs were verified over a native fullscreen window of
-  another app, which is the same macOS mechanism. Blank tiles were not seen in the live game.
+  another app, which is the same macOS mechanism. No blank came up in that live test.
 - **Tentative tiles.** A game that draws placed-but-unplayed tiles exactly like played ones
-  cannot be told apart by color. Clicking a card holds the suggestion so your own placing
-  never counts as a change.
+  cannot be told apart by color. TileLens then goes by the rack: the suggestion stays while
+  tiles are missing from it. A tile that you hold in your hand for more than 5 seconds, away from
+  the board, counts as gone. Clicking a card holds the suggestion, so your own placing never
+  counts as a change. If a label appears on the board while a tile is missing from the rack,
+  TileLens can take it for that tile. If the letters of your placed tiles are unclear, or if one of
+  them stands alone, TileLens can take one new tile of the other player for a tile of yours. A
+  held suggestion then stays until you submit or take your tiles back. If a play is taken back and
+  you put a tile down less than a second later, TileLens can take your tile for a played one.
+- **The end of a game.** When the bag is empty, the rack does not refill after your move. With
+  automatic calibration, or in a game that does not highlight the last move, TileLens cannot
+  know that the move is complete. It keeps the old suggestion with "Waiting for board" until
+  the next player's tiles are on the board. If some of the new tiles are unclear or behind a
+  panel of the game, it can wait longer. A held suggestion stays held; click its card again to
+  let it go.
 - **One turn only.** TileLens maximizes this turn's score, with no strategy, rack-leave
   evaluation or opponent modeling.

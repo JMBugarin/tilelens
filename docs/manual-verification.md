@@ -24,11 +24,13 @@ On an Apple M5 Pro with macOS 26.6 and Python 3.13.16:
 
 - **Real screen capture.** With Screen Recording granted to the launching terminal, a capture
   of the fake game window matched the rendered frame to a mean pixel difference of 1.2.
-- **Overlay exclusion.** In a 40-event on-screen run with the overlay drawing ghost tiles,
-  sampled captures of the ghost-tile squares matched the game's own frame to within a mean
-  difference of 4.7 over 99 checks. The overlay was not in the capture.
-- **On-screen latency.** That run measured 572 ms median, 619 ms p95 and 680 ms worst over 20
-  position changes, with zero stale results shown.
+- **Overlay exclusion.** In two 40-event on-screen runs with the overlay drawing ghost tiles
+  (December 28, 2026, `929ae90`), sampled captures of the ghost-tile squares matched the game's
+  own frame to within a mean difference of 5.2 over 280 checks. The overlay was not in the
+  capture.
+- **On-screen latency.** The slower of the two runs measured 252 ms median, 294 ms p95 and
+  388 ms worst over 20 position changes. The other measured 197, 288 and 302 ms over 23. No
+  stale result was shown, and every change got its result.
 - **A bug found on screen.** An earlier on-screen run found a rack letter misread silently. It
   is fixed and covered by tests.
 - **Sharing type.** A real Cocoa overlay window reported sharing type "none" after
@@ -45,8 +47,8 @@ On an Apple M5 Pro with macOS 26.6 and Python 3.13.16:
    - Select the region around the board and rack.
    - Calibrate from two or three screens that together show many letters, and include a blank
      if you can.
-   - Check that the cards and ghost tiles match what you expect. None of this has been tried
-     on a real game.
+   - Check that the cards and ghost tiles match what you expect. Letter League was tried live
+     on one computer; no other game was.
 3. **Overlay on your display.** On your own setup (including a second monitor or a scaled
    Retina mode, if you use them), check that:
    - ghost tiles sit on the right squares;
@@ -57,7 +59,8 @@ On an Apple M5 Pro with macOS 26.6 and Python 3.13.16:
    the overlay mode to `suppress`. Check whether the brief hide on each capture causes visible
    flicker. If it does, use `panel_only`.
 5. **Tentative tiles.** In your game, drag tiles onto the board without submitting. The panel
-   should say "Waiting for board" and not suggest anything until you submit or recall.
+   should say "Waiting for board" and keep the same suggestion until you submit or recall, also
+   while you hold a tile still.
 6. **Resizing.** Resize the game window. TileLens should hold results with "Board size changed;
    recalibrate" until you recalibrate. The calibration dialog is pre-filled with the last
    confirmed board.

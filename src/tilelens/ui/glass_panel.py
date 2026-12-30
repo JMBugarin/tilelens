@@ -1379,10 +1379,7 @@ class GlassPanel(GlassWindow):
         for i, key in enumerate(self.chip_btns):
             key.setVisible(i < len(letters))
             if i < len(letters):
-                key._text = letters[i]
-                key.setAccessibleName(f"Letter {letters[i]}")
-                key.updateGeometry()
-                key.update()
+                key.set_answer(letters[i])
         self.chip_row.show()
 
     def _show_footer(self, view: PanelView) -> None:
@@ -1400,7 +1397,10 @@ class GlassPanel(GlassWindow):
         if view.moves:
             at = selected if selected >= 0 else 0
             self._bar.show_play(view.moves[at], at + 1, len(view.moves), view.held == at)
-            self._bar.dot.set_status(view.label, view.tone, False)
+            asks = view.chips is not None  # the letter keys are on the full panel only
+            self._bar.dot.set_status(
+                "Check one tile" if asks else view.label, "warn" if asks else view.tone
+            )
         elif view.empty is not None:
             self._bar.show_status(view.empty[0], view.tone)
         else:
@@ -1456,7 +1456,7 @@ class GlassPanel(GlassWindow):
 
     def _chip(self, key: LetterKey) -> None:
         if self._chip_target is not None:
-            self.chip_clicked.emit(self._chip_target[0], self._chip_target[1], key.text())
+            self.chip_clicked.emit(self._chip_target[0], self._chip_target[1], key.answer)
 
     def _banner_action(self) -> None:
         notice = getattr(self, "_notice", None)

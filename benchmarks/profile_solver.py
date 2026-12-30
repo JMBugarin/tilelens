@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import argparse
 import cProfile
+import hashlib
 import importlib
 import json
 import pstats
@@ -331,6 +332,7 @@ def measure_searches(name: str, repeat: int, boards_file) -> dict:
     for case in cases[:3]:
         step(case)
     times = []
+    plays = {}
     incomplete = 0
     for i in range(repeat):
         case = cases[i % len(cases)]
@@ -338,10 +340,14 @@ def measure_searches(name: str, repeat: int, boards_file) -> dict:
         res = step(case)
         times.append((time.perf_counter() - t0) * 1000)
         incomplete += not res.complete
+        plays[i % len(cases)] = [
+            (m.score, [(t.row, t.col, t.letter, t.blank) for t in m.tiles]) for m in res.moves
+        ]
     return {
         "scenario": name,
         "cases": len(cases),
         "incomplete": incomplete,
+        "plays_sha256": hashlib.sha256(json.dumps(plays).encode()).hexdigest(),
         **stats(times),
         "samples_ms": [round(t, 3) for t in times],
     }

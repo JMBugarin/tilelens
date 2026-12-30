@@ -53,6 +53,36 @@ def test_memory_own_move_with_identical_refill_stays_partial():
     assert mem.update(moved, rack) == (moved, Coverage.PARTIAL)
 
 
+def test_memory_does_not_take_an_unclear_new_tile_for_an_empty_square():
+    mem = BoardMemory()
+    rack = Counter("XYZ")
+    mem.update(rows_board(["A..", "B..", "..."]), rack)
+    board, coverage = mem.update(rows_board(["A#.", "B..", "..."]), rack, doubted=[(0, 1)])
+    assert board.is_unknown(0, 1) and coverage == Coverage.PARTIAL
+    # it can be the opponent's last tile or the first of several, so what is out of view is open
+    board, coverage = mem.update(rows_board(["A##", "B.#", "###"]), rack, doubted=[(0, 1)])
+    assert board.is_unknown(0, 1) and board.is_unknown(0, 2)
+
+
+def test_memory_does_not_put_an_old_tile_where_the_view_shows_an_unclear_one():
+    mem = BoardMemory()
+    mem.update(rows_board(["A..", "B..", "..."]), Counter("XYZ"))
+    seen = rows_board(["A.#", "#.#", "###"])
+    board, coverage = mem.update(seen, Counter("XYZ"), doubted=[(1, 0)])
+    assert board == rows_board(["A..", "#..", "..."]) and coverage == Coverage.PARTIAL
+
+
+def test_memory_gives_no_tile_the_number_of_another_one():
+    mem, rack = BoardMemory(), Counter("XYZ")
+    mem.update(Board(3, 1, [[("A", False), ("B", False), None]], {(0, 0): 6, (0, 1): 9}), rack)
+    board, _ = mem.update(rows_board(["##."]), rack, doubted=[(0, 0)])
+    assert board.stamps == {(0, 1): 9}  # that square is only out of view
+    mem.remember(0, 1, ("B", False), 10)
+    assert mem.board.stamps == {(0, 1): 9}
+    mem.remember(0, 1, ("Q", False), 10)
+    assert mem.board.stamps == {}
+
+
 def test_memory_own_blank_play_with_identical_refill_stays_partial():
     mem = BoardMemory()
     rack = Counter("XY?")
@@ -206,6 +236,35 @@ def test_tiles_taken_from_the_rack_keep_the_suggestion(setup):
     snap = settle(ctrl)
     assert (snap.status, snap.detail) == (Status.READY, WAITING)
     assert snap.pid == shown.pid and snap.result is shown.result
+    assert len(solver.submitted) == 1
+
+
+@pytest.mark.parametrize("placed", [False, True], ids=["stays", "placed"])
+def test_an_unclear_rack_tile_does_not_make_placed_tiles_look_played(setup, placed):
+    ctrl, source, solver, scene = make(setup)
+    tiles = [t for t in scene.rack if t]
+    vague = next(t for t in tiles if tiles.count(t) == 1)
+    others = [t for t in tiles if t != vague]
+    read = ctrl.recognizer.read
+
+    def doubtful(frame):
+        reading = read(frame)
+        for tile in reading.rack:
+            tile.uncertain = tile.uncertain or tile.letter == vague
+        return reading
+
+    ctrl.recognizer.read = doubtful
+    source.frame = render_view(scene, WHOLE)[0]
+    shown = settle(ctrl)
+    assert shown.status == Status.READY and shown.rack == Counter(others)
+    spots = [(r, c) for r in range(3, 10) for c in range(3, 10) if (r, c) not in scene.tiles]
+    for letter, spot in zip([vague if placed else others[0], others[1]], spots, strict=False):
+        scene.rack[scene.rack.index(letter)] = None
+        scene.tiles[spot] = (letter, False, TENTATIVE)
+        source.frame = render_view(scene, WHOLE)[0]
+        snap = settle(ctrl)
+        assert (snap.status, snap.detail) == (Status.READY, WAITING)
+        assert snap.pid == shown.pid and snap.result is shown.result
     assert len(solver.submitted) == 1
 
 

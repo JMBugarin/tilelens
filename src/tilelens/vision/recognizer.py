@@ -18,6 +18,8 @@ from tilelens.vision.cells import (
     board_features,
     extract_glyph,
     find_tile_blobs,
+    off_line,
+    one_digit,
 )
 from tilelens.vision.grid import Grid, detect_grid
 
@@ -31,12 +33,16 @@ MATCH = 3.0
 LETTER_MIN = 0.85
 LETTER_MARGIN = 0.05
 INK_SPLIT = 12.0
+BLANK_OFF_LINE = 15.0  # the color of a normal value stays within this of a mix with the tile's
+BLANK_COLOR = 25.0
+RACK_LEAD = 5.0
 MAX_TEMPLATES = 8
 
 
 EMPTY_MATCH = 0.85
 SCALE_TOLERANCE = 0.03
 SCALE_CHANGED = "board size changed since calibration; recalibrate"
+OTHER_COLOR = "tile color not seen during calibration"
 
 
 PRIOR_MIN = 0.85  # a stock-font shape must match this well to name a letter never seen
@@ -45,6 +51,10 @@ PRIOR_SKIP = 0.93  # a learned template this close already explains the glyph
 PRIOR_SCORE = 0.96  # stands in for the score of a prior-named letter; see Recognizer.match
 
 LETTER_MIN_STRICT = 0.95
+ROUND = "CDGOQ"  # a small picture can lose the stroke that tells these letters apart
+SAME_SHAPE = 0.98  # below this a round letter can also be another one
+ROUND_LEAD = 0.12  # then its stock-font shape must lead the other round letters by this much
+ROUND_KNOWN = -0.08  # or be at most this far behind, if learned shapes compare the two
 CROSS_MIN = 0.92
 CROSS_MARGIN = 0.04
 
@@ -117,6 +127,7 @@ class Calibration:
     masks: list[tuple[int, int, int, int]] = field(default_factory=list)
     auto: bool = False
     blank_value_ink: np.ndarray | None = None
+    value_ink: np.ndarray | None = None  # the point value of a normal played tile
     label_ink: np.ndarray | None = None
     # background colors of played tiles that differ from their square's own color
     tile_backgrounds: list[np.ndarray] = field(default_factory=list)
@@ -183,6 +194,7 @@ class Calibration:
             "blank_value_ink": (
                 None if self.blank_value_ink is None else self.blank_value_ink.tolist()
             ),
+            "value_ink": None if self.value_ink is None else self.value_ink.tolist(),
         }
         return json.dumps(data)
 
@@ -235,6 +247,9 @@ class Calibration:
                 if d.get("blank_value_ink") is None
                 else np.array(d["blank_value_ink"], np.float32)
             ),
+            value_ink=(
+                None if d.get("value_ink") is None else np.array(d["value_ink"], np.float32)
+            ),
             version=int(d.get("version", 1)),
         )
 
@@ -280,6 +295,23 @@ class CellRead:
     value: int | None = None  # the number printed on a played tile
     star: bool = False  # the purple star that marks an unplayed start square
     foreign: bool = False  # something that is not the game lies over this square
+    blank_unsure: bool = False  # uncertain because it may be a blank, not only for its letter
+    only_blank: bool = False  # uncertain only because it may be a blank: its letter is certain
+    own_value: bool = False  # the number was read, and it is the letter's own value
+
+    def is_other(self, letter: str) -> bool:
+        """The square clearly shows another letter, also if that tile may be a blank."""
+        clear = self.only_blank or not self.uncertain
+        return clear and self.letter is not None and self.letter != letter
+
+    @property
+    def only_color(self) -> bool:
+        """The letter is certain, but no played tile had this color."""
+        return self.reason == OTHER_COLOR
+
+    @property
+    def unclear_letter(self) -> bool:
+        return self.uncertain and not (self.only_blank or self.only_color)
 
 
 @dataclass
@@ -302,6 +334,8 @@ class Reading:
     elapsed: float
     warnings: list[str] = field(default_factory=list)
     base_values: dict = field(default_factory=dict, repr=False, compare=False)
+    # what the look showed on squares where the position has something else
+    read_as: dict = field(default_factory=dict, repr=False, compare=False)
     bounds: tuple[int, int, int, int] | None = None  # first/last row and column of the board
     start_open: bool = False  # every visible start square is empty: no word has been played
     star_seen: bool = False
@@ -330,6 +364,17 @@ class Reading:
             and not (self.warnings)
         )
 
+    def stamp(self, cell: CellRead) -> int | None:
+        """The printed number that counts for this tile, if it is not the letter's own value."""
+        if not cell.value or not cell.letter or cell.blank:
+            return None
+        return cell.value if cell.value != self.base_values.get(cell.letter) else None
+
+    def renumbered(self, cell: CellRead, stamp: int) -> bool:
+        """The tile shows another number than this one."""
+        number = self.base_values.get(cell.letter) if cell.own_value else self.stamp(cell)
+        return number not in (None, stamp)
+
     def placed(self, states=(COMMITTED, RECENT)) -> Board:
         rows = len(self.cells)
         cols = len(self.cells[0]) if rows else 0
@@ -343,14 +388,10 @@ class Reading:
             for row in self.cells
         ]
         stamps = {
-            (r, c): cell.value
+            (r, c): value
             for r, row in enumerate(self.cells)
             for c, cell in enumerate(row)
-            if cell.value
-            and cell.letter
-            and not cell.blank
-            and cell.state in states
-            and cell.value != self.base_values.get(cell.letter)
+            if cell.state in states and (value := self.stamp(cell))
         }
         bounds = self.bounds
         if bounds is not None:
@@ -373,30 +414,49 @@ class Reading:
             if cell.letter and cell.state in (TENTATIVE, UNKNOWN)
         ]
 
-    def rack_counter(self) -> Counter:
+    def rack_counter(self, clear: bool = False) -> Counter:
+        """The rack's tiles, or only those that read without a doubt."""
         out: Counter = Counter()
         for t in self.rack:
+            if clear and t.uncertain:
+                continue
             if t.blank:
                 out[BLANK] += 1
             elif t.letter:
                 out[t.letter] += 1
         return out
 
+    def rack_order(self) -> tuple:
+        """Rack slots for teaching, ignoring an unclear letter's best guess."""
+        return tuple(("?" if t.uncertain else t.letter or "", t.blank) for t in self.rack)
+
     def signature(self) -> tuple:
+        """Two readings with the same signature give the same plays and the same questions."""
         # an unclear square's best guess can change from frame to frame; that is not a change
         cells = tuple(
             tuple(
                 ("?", False, c.state)
                 if c.uncertain
-                else (c.letter, c.blank, c.state)
+                else (c.letter, c.blank, c.state, self.stamp(c))
                 if c.letter
-                else None
+                else c.state == UNSEEN
                 for c in row
             )
             for row in self.cells
         )
-        rack = tuple(sorted(("?" if t.uncertain else t.letter or "", t.blank) for t in self.rack))
-        return (cells, rack, self.bounds)
+        rack = tuple(sorted(self.rack_order()))
+        # a shuffle changes nothing, unless it moves a tile that the panel asks about
+        unclear = tuple(i for i, t in enumerate(self.rack) if t.uncertain)
+        return (cells, rack, unclear, self.bounds)
+
+    def guesses(self) -> tuple:
+        """What the unclear tiles look like, and the warnings, which can come from a guess."""
+        unclear = [c for row in self.cells for c in row if c.uncertain]
+        unclear += [t for t in self.rack if t.uncertain]
+        looks = [
+            (t.letter, t.blank, t.candidates, getattr(t, "blank_unsure", False)) for t in unclear
+        ]
+        return (*looks, *self.warnings)
 
 
 _PRIORS: tuple[list[str], np.ndarray] | None = None
@@ -422,6 +482,24 @@ def font_prior_scores(vec: np.ndarray) -> dict[str, float]:
         return {}
     best = (vecs @ vec).max(axis=0)
     return {ch: float(s) for ch, s in zip(letters, best, strict=True)}
+
+
+def tells_round(stock: dict[str, float], letter: str, known=()) -> bool:
+    """The stock-font shapes do not take this round letter for another one."""
+    return letter not in ROUND or all(
+        stock.get(letter, 0.0) - stock.get(k, 0.0)
+        >= (ROUND_KNOWN if letter in known and k in known else ROUND_LEAD)
+        for k in ROUND
+        if k != letter
+    )
+
+
+def stock_letter(vec: np.ndarray, alphabet) -> tuple[str, bool]:
+    """The letter that the stock-font shapes name, and whether they name it clearly."""
+    stock = {k: v for k, v in font_prior_scores(vec).items() if k in alphabet}
+    top, second = sorted(stock, key=stock.get, reverse=True)[:2]
+    clear = stock[top] >= PRIOR_MIN and stock[top] - stock[second] >= PRIOR_MARGIN
+    return top, clear and tells_round(stock, top)
 
 
 class Recognizer:
@@ -541,6 +619,16 @@ class Recognizer:
             return letter_ok(letter, s1, s2, self._strict[home])
         return s1 >= CROSS_MIN and s1 - s2 >= CROSS_MARGIN
 
+    def surely(self, vec: np.ndarray, home: str, letter, s1: float, s2: float, same: bool) -> bool:
+        """accept() for a reader that meets letters it never saw, and tiles in many sizes. A G can
+        then be nearer to a known O than to any known G."""
+        if not self.accept(home, letter, s1, s2, same):
+            return False
+        if letter not in ROUND or s1 >= SAME_SHAPE:
+            return True
+        known = self.profile.alphabet - set(self.missing_letters)
+        return s1 - s2 >= LETTER_MARGIN and tells_round(self.prior_scores(vec), letter, known)
+
     def grid_for(self, img: np.ndarray) -> Grid:
         h, w = img.shape[:2]
         cw, ch = self.cal.image_size
@@ -557,7 +645,13 @@ class Recognizer:
             return True
         return any(float(t @ glyph.vec) > EMPTY_MATCH for t in self.cal.empty_glyphs.get(key, ()))
 
-    def _blank_decision(self, glyph: Glyph) -> tuple[bool, bool, str]:
+    def _from_rack(self, v: np.ndarray, played: Proto) -> bool:
+        """The tile has the color of the rack's tiles rather than that of a played one. Where the
+        two differ, it is on the board but not submitted yet."""
+        rack = float(np.linalg.norm(v[:3] - self.cal.rack_proto.mean[:3]))
+        return rack + RACK_LEAD < float(np.linalg.norm(v[:3] - played.mean[:3]))
+
+    def _blank_decision(self, glyph: Glyph, background: np.ndarray) -> tuple[bool, bool, str]:
         """Return (is_blank, uncertain, reason)."""
         dn = float(np.linalg.norm(glyph.ink - self.cal.normal_ink))
         db = (
@@ -568,6 +662,14 @@ class Recognizer:
         ink_says_blank = (db is not None and db + 4 < dn) or (db is None and dn > INK_SPLIT * 1.5)
         ink_says_normal = dn < INK_SPLIT and (db is None or dn + 4 < db)
         if self.cal.values_expected:
+            if self.cal.value_ink is not None and glyph.value_ink is not None:
+                # some games give a blank a mark too, in a color that no normal value has
+                inks = (self.cal.value_ink, glyph.ink)
+                off = min(off_line(glyph.value_ink, ink, background) for ink in inks)
+                if off >= BLANK_COLOR and one_digit(glyph.value_mask) and not glyph.value_covered:
+                    return True, False, ""
+                if off > BLANK_OFF_LINE:
+                    return True, True, "possible blank"
             if glyph.value_mark and not ink_says_blank:
                 return False, False, ""
             if not glyph.value_mark and ink_says_blank:
@@ -612,17 +714,20 @@ class Recognizer:
                         cell.uncertain, cell.reason = True, "unrecognized square"
                     row.append(cell)
                     continue
-                cell.state = tp.state if d_tile < MATCH else UNKNOWN
+                played = d_tile < MATCH and not self._from_rack(v, tp)
+                cell.state = tp.state if played else UNKNOWN
                 if cell.state == UNKNOWN:
-                    cell.uncertain, cell.reason = True, "tile color not seen during calibration"
+                    cell.uncertain, cell.reason = True, OTHER_COLOR
                 letter, s1, s2, cands, same = self.match(glyph, "board")
                 cell.letter, cell.letter_score, cell.candidates = letter, s1, cands
-                if not self.accept("board", letter, s1, s2, same):
+                # the edge of a tile in the player's hand looks like an I at the side of a square
+                if glyph.touches_edge or not self.accept("board", letter, s1, s2, same):
                     cell.uncertain, cell.reason = True, "letter is unclear"
-                blank, unsure, why = self._blank_decision(glyph)
+                blank, unsure, why = self._blank_decision(glyph, v[:3])
                 cell.blank = blank
                 if unsure:
-                    cell.uncertain = True
+                    cell.only_blank = not cell.uncertain
+                    cell.uncertain = cell.blank_unsure = True
                     cell.reason = cell.reason or why
                 row.append(cell)
             cells.append(row)
@@ -670,7 +775,9 @@ class Recognizer:
                     self.cal.add_empty_glyph(key, glyph.vec)
                 continue
             state = RECENT if fix.played else TENTATIVE
-            near = [p for p in self.cal.tiles if p.distance(v) < MATCH]
+            near = [
+                p for p in self.cal.tiles if p.distance(v) < MATCH and not self._from_rack(v, p)
+            ]
             if not near:
                 self.cal.tiles.append(Proto(v.copy(), 8.0, state))
             elif not fix.played:
@@ -727,16 +834,8 @@ class Recognizer:
         return out
 
     def _sanity(self, cells, rack) -> list[str]:
-        counts: Counter = Counter()
-        for row in cells:
-            for c in row:
-                if c.letter:
-                    counts[BLANK if c.blank else c.letter] += 1
-        for t in rack:
-            if t.blank:
-                counts[BLANK] += 1
-            elif t.letter:
-                counts[t.letter] += 1
+        tiles = [tile for row in (*cells, rack) for tile in row if not tile.uncertain]
+        counts = Counter(BLANK if t.blank else t.letter for t in tiles if t.blank or t.letter)
         out = []
         for letter, n in counts.items():
             limit = (
@@ -790,7 +889,7 @@ def calibrate(
         grid = detect_grid(first, profile.height, profile.width, hint=board_hint)
     empty_samples: dict[str, list[np.ndarray]] = {}
     tile_samples: list[np.ndarray] = []
-    normal_ink, blank_ink, value_flags = [], [], []
+    normal_ink, blank_ink, value_flags, marks = [], [], [], []
     templates: list[tuple[str, np.ndarray]] = []
     rack_templates: list[tuple[str, np.ndarray]] = []
     empty_glyph_samples: list[tuple[str, np.ndarray]] = []
@@ -829,6 +928,10 @@ def calibrate(
                 else:
                     normal_ink.append(glyph.ink)
                     value_flags.append(glyph.value_mark)
+                    if glyph.value_ink is not None:
+                        marks.append(
+                            (float(np.linalg.norm(glyph.value_ink - v[:3])), glyph.value_ink)
+                        )
 
     if not tile_samples:
         raise CalibrationError("the calibration board needs at least one tile")
@@ -893,6 +996,9 @@ def calibrate(
     )
     ink_n = np.median(np.array(normal_ink), axis=0) if normal_ink else np.zeros(3, np.float32)
     ink_b = np.median(np.array(blank_ink), axis=0) if blank_ink else None
+    # small digits mix with the tile's color; the strongest quarter shows their own color best
+    marks.sort(key=lambda mark: -mark[0])
+    strongest = [ink for _, ink in marks[: max(1, len(marks) // 4)]]
     cal = Calibration(
         profile_fingerprint=profile.fingerprint(),
         image_size=size,
@@ -905,6 +1011,7 @@ def calibrate(
         normal_ink=ink_n.astype(np.float32),
         blank_ink=None if ink_b is None else ink_b.astype(np.float32),
         values_expected=bool(value_flags) and float(np.mean(value_flags)) > 0.8,
+        value_ink=np.median(strongest, axis=0).astype(np.float32) if strongest else None,
     )
     for letter, vec in templates:
         cal.add_template(letter, vec)

@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -25,6 +27,13 @@ def main() -> int:
     ap.add_argument("--out", type=Path)
     args = ap.parse_args()
 
+    with tempfile.TemporaryDirectory(prefix="tilelens-bench-") as home:
+        os.environ["TILELENS_HOME"] = home
+        os.environ["TILELENS_CACHE"] = str(Path(home) / "cache")
+        return benchmark(args)
+
+
+def benchmark(args: argparse.Namespace) -> int:
     from bench_solver import hardware
 
     from tilelens.app import versions

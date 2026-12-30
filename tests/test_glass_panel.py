@@ -179,6 +179,19 @@ def test_letter_keys_answer_an_unsure_tile(qapp, plays):
     panel.close()
 
 
+def test_letter_keys_offer_a_blank(qapp, plays):
+    panel = GlassPanel()
+    panel.show_snapshot(snap(plays, unsure=(("cell", (2, 3), "C", ("C", "c")),)), 0, 0.1)
+    keys = [k for k in panel.chip_btns if not k.isHidden()]
+    assert [k.text() for k in keys] == ["C", "C blank"]
+    assert keys[1].accessibleName() == "Letter C, a blank tile"
+    got = []
+    panel.chip_clicked.connect(lambda *a: got.append(a))
+    keys[1].clicked.emit()
+    assert got == [("cell", (2, 3), "c")]
+    panel.close()
+
+
 def test_compact_mode(qapp, plays):
     panel = GlassPanel()
     panel.show_snapshot(snap(plays), 0, 0.1)
@@ -205,6 +218,16 @@ def test_compact_mode(qapp, plays):
     panel.set_compact(False)
     assert not panel.is_compact() and flips == [True, False]
     assert panel.height() > 44 + 2 * 16
+    panel.close()
+
+
+def test_the_compact_dot_says_that_a_tile_needs_an_answer(qapp, plays):
+    panel = GlassPanel()
+    panel.set_compact(True)
+    panel.show_snapshot(snap(plays, unsure=(("rack", 4, "O", ("O", "Q")),)), 0, 0.1)
+    assert panel._bar.dot.tone == "warn" and panel._bar.dot.text() == "Check one tile"
+    panel.show_snapshot(snap(plays), 0, 0.1)
+    assert panel._bar.dot.tone == "ok"
     panel.close()
 
 

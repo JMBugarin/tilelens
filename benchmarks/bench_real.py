@@ -16,6 +16,7 @@ import copy
 import json
 import random
 import statistics
+import string
 import sys
 import time
 from collections import Counter
@@ -27,6 +28,7 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent))
 from bench_solver import hardware
 
+from tilelens.paths import words_dir
 from tilelens.rules.board import Tile
 from tilelens.rules.legality import IllegalPlacement, check_placement
 from tilelens.rules.lexicon import Lexicon
@@ -38,21 +40,16 @@ from tilelens.vision.cells import extract_glyph, find_tile_blobs, to_lab
 from tilelens.vision.lexfix import drop_isolated, settle
 from tilelens.vision.recognizer import (
     COMMITTED,
-    PRIOR_MARGIN,
-    PRIOR_MIN,
     RECENT,
     Calibration,
-    font_prior_scores,
+    stock_letter,
 )
-from tilelens.vision.values import tile_value
+from tilelens.vision.values import MAX_VALUE, sure_value
 
 ROOT = Path(__file__).resolve().parents[1]
 CASES = ROOT / "benchmarks" / "real" / "cases.json"
 RACK_TILE = np.array([0x66, 0x8E, 0xEF], np.uint8)
-WORD_FILES = (
-    Path.home() / "Library" / "Application Support" / "tilelens" / "words" / "enable1.txt",
-    Path("/usr/share/dict/words"),
-)
+WORD_FILES = (words_dir() / "enable1.txt", Path("/usr/share/dict/words"))
 BAG = (
     "AAAAAAAAABBCCDDDDEEEEEEEEEEEEFFGGGHHIIIIIIIIIJKLLLLMMNNNNNN"
     "OOOOOOOOPPQRRRRRRSSSSTTTTTTUUUUVVWWXYYZ"
@@ -210,6 +207,13 @@ def run_moves(case: dict, racks: int, seed: int) -> dict:
     build_s = time.perf_counter() - t0
     rng = random.Random(seed)
     times, checked, illegal, mis_scored, rank_wrong, empty = [], 0, [], [], 0, 0
+    plain, lost = board.with_stamps({}), []
+
+    def score(rack: Counter, move) -> int:
+        tiles = [Tile(t.row, t.col, t.letter, t.blank) for t in move.tiles]
+        words = check_placement(board, rack, tiles, profile, lexicon)
+        return score_words(words, len(tiles), profile, board.stamps).total
+
     for i in range(racks):
         rack = draw_rack(rng)
         result = gen.solve(board, rack, top_k=3)
@@ -219,23 +223,22 @@ def run_moves(case: dict, racks: int, seed: int) -> dict:
             continue
         every = gen.all_moves(board, rack)
         best = sorted(every.items(), key=lambda kv: (-kv[1], kv[0]))[:3]
-        if [m.score for m in result.moves] != [s for _, s in best]:
+        if [(m.tiles, m.score) for m in result.moves] != best:
             rank_wrong += 1
         for move in result.moves:
             checked += 1
-            tiles = [Tile(t.row, t.col, t.letter, t.blank) for t in move.tiles]
             try:
-                words = check_placement(board, rack, tiles, profile, lexicon)
+                if score(rack, move) != move.score:
+                    mis_scored.append(f"rack {i}: {move.word}")
             except IllegalPlacement as exc:
                 illegal.append(f"rack {i}: {move.word}: {exc}")
-                continue
-            if score_words(words, len(tiles), profile, board.stamps).total != move.score:
-                mis_scored.append(f"rack {i}: {move.word}")
+        blind = gen.solve(plain, rack, top_k=1).moves[0]
+        lost.append(result.moves[0].score - score(rack, blind))
     return {
         "id": case["id"],
         "kind": "moves-on-real-board",
         "racks_are_synthetic": True,
-        "word_list": str(word_file()),
+        "word_list": word_file().name,
         "word_count": len(lexicon.words),
         "racks": racks,
         "empty_results": empty,
@@ -243,6 +246,11 @@ def run_moves(case: dict, racks: int, seed: int) -> dict:
         "illegal": illegal,
         "score_disagrees_with_rules_module": mis_scored,
         "top3_differs_from_full_enumeration": rank_wrong,
+        "first_play_without_the_printed_numbers": {
+            "racks_where_it_scores_less": sum(1 for x in lost if x),
+            "points_less_mean": round(statistics.mean(lost), 1),
+            "points_less_worst": max(lost),
+        },
         "solve": stats(times) if times else None,
         "graph_build_s": round(build_s, 2),
         "scoring_vs_game": "not measured: needs the game's own score before and after a play",
@@ -265,15 +273,14 @@ def run_rack(case: dict, scales: list[float]) -> dict:
         letters, values, sure = [], [], 0
         for b in blobs:
             glyph = extract_glyph(b.crop, b.ring)
-            ranked = sorted(font_prior_scores(glyph.vec).items(), key=lambda kv: -kv[1])
-            (top, s1), (_, s2) = ranked[0], ranked[1]
-            letters.append(top)
-            if s1 >= PRIOR_MIN and s1 - s2 >= PRIOR_MARGIN:
-                sure += 1
-            values.append(tile_value(img, b.rect))
+            letter, clear = stock_letter(glyph.vec, string.ascii_uppercase)
+            letters.append(letter)
+            sure += clear
+            values.append(sure_value(img, b.rect, MAX_VALUE))
         ms = (time.perf_counter() - t0) * 1000
         truth = case["letters"]
         got = "".join(letters)
+        read = [(a, b) for a, b in zip(values, case["values"], strict=False) if a is not None]
         out.append(
             {
                 "scale": scale,
@@ -281,9 +288,8 @@ def run_rack(case: dict, scales: list[float]) -> dict:
                 "tiles_labelled": len(truth),
                 "letters_correct": sum(1 for a, b in zip(got, truth, strict=False) if a == b),
                 "letters_named_with_confidence": sure,
-                "values_correct": sum(
-                    1 for a, b in zip(values, case["values"], strict=False) if a == b
-                ),
+                "values_correct": sum(a == b for a, b in read),
+                "values_wrong": sum(a != b for a, b in read),
                 "read_ms": round(ms, 1),
                 "derived_from_real_frame": scale != 1.0,
             }
@@ -308,8 +314,9 @@ def main() -> None:
             report["cases"].append(run_moves(case, args.racks, args.seed))
         else:
             report["cases"].append(run_rack(case, args.scales))
-    args.out.write_text(json.dumps(report, indent=2))
-    print(json.dumps(report, indent=2))
+    text = json.dumps(report, indent=2)
+    args.out.write_text(text + "\n")
+    print(text)
 
 
 if __name__ == "__main__":

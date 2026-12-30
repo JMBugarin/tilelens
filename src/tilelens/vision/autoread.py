@@ -23,10 +23,12 @@ from tilelens.vision.cells import (
     extract_glyph,
     find_tile_blobs,
     median_over,
+    off_line,
+    one_digit,
     patch_features,
     to_lab,
 )
-from tilelens.vision.grid import Grid
+from tilelens.vision.grid import Grid, move_squares
 from tilelens.vision.locate import (
     BoardHint,
     BoardNotFound,
@@ -38,6 +40,8 @@ from tilelens.vision.locate import (
     with_extent,
 )
 from tilelens.vision.recognizer import (
+    BLANK_COLOR,
+    BLANK_OFF_LINE,
     COMMITTED,
     RECENT,
     TENTATIVE,
@@ -50,31 +54,35 @@ from tilelens.vision.recognizer import (
     Reading,
     Recognizer,
     premium_key,
+    stock_letter,
     tile_like,
 )
-from tilelens.vision.values import MAX_STAMP, ValueVotes, tile_value
+from tilelens.vision.values import MAX_STAMP, MAX_VALUE, ValueVotes, reachable, sure_value
 
 RING_OK = 16.0
+PANEL_COLOR = 4.0  # an empty square that is further from its color may be a panel
 UNIFORM = 9.0
 BLANK_MARK = 18.0
-BLANK_OFF_LINE = 15.0
 BLANK_LETTER = 30.0
-BLANK_CHROMA = 12.0
+_BLACK = np.zeros(3, np.float32)
+_WHITE = np.array([100, 0, 0], np.float32)
+_COLOR_ONLY = np.array([0, 1, 1], np.float32)
 NEW_COLOR_SUPPORT = 3
 NEW_COLOR = "tile color not seen yet"
 TILE_BACKGROUND = 14.0
 CORNER_COVERED = 30.0
 EDGE_COVERED = 45.0
 FIX_MATCH = 0.9
-REMEMBER_MATCH = 0.96
+SAME_TILE = 0.98
+SAME_TILE_LEAD = 0.02
 UNMARKED_LETTER = 0.9
 LABEL_INK = 25.0
 LABEL_MATCH = 0.85
 LABEL_CONTRAST = 35.0
 LETTER_CONTRAST = 45.0
 MIN_STAMP_PITCH = 44.0  # full-resolution pixels per square
-MIN_DIGIT_PX = 10.0
 STAR_FRACTION = 0.015
+STAR_EDGE = 0.15  # violet along this much of one side of a square is a panel, not the star
 EXTENT_EVERY = 0.7  # seconds between measurements of the board's edges
 LIGHT_INK = 60.0
 STAMP_LETTER_MIN = 0.9  # only a tile whose letter is certain is stamped
@@ -82,11 +90,35 @@ OBSTRUCTION_GRID = (96, 54)  # columns and rows of the screen-space map
 OBSTRUCTION_HEAT = 1.5
 OBSTRUCTION_MAX = 8.0
 OBSTRUCTION_DECAY = 0.93
+SAME_PIXEL = 8  # two pictures of a square are the same if no channel differs by more
 DEFAULT_RACK_ZONE = (0.0, 1.0, 0.35, 1.0)  # whole width: the game window can sit anywhere
 
 
 NO_CROP = np.zeros((CROP, CROP, 3), np.uint8)
 NO_CROP.flags.writeable = False
+
+
+def _gone(cell: CellRead, letter: str) -> bool:
+    """The square cannot show this letter."""
+    if cell.uncertain and not cell.only_blank:
+        return cell.letter is not None and letter not in (cell.letter, *cell.candidates)
+    return cell.state != UNSEEN and cell.letter != letter
+
+
+def _same_picture(a: np.ndarray, b: np.ndarray) -> bool:
+    return a.shape == b.shape and cv2.norm(a, b, cv2.NORM_INF) <= SAME_PIXEL
+
+
+def _same_lines(a: np.ndarray, b: np.ndarray) -> bool:
+    """Two pictures of a square show its lines at the same place. Noise and another brightness do
+    not count: their difference is about the same in each row and column."""
+    if a.shape != b.shape:
+        return False
+    if np.array_equal(a, b):
+        return True
+    off = cv2.subtract(a, b, dtype=cv2.CV_32F)
+    off -= off.mean(axis=(0, 1))
+    return max(np.abs(off.mean(axis=k)).max() for k in (0, 1)) <= SAME_PIXEL
 
 
 def _copy(cell: CellRead) -> CellRead:
@@ -347,12 +379,16 @@ def calibrate_auto(frame: np.ndarray, profile: Profile, rack: str) -> Calibratio
 
 
 def has_star(crop_: np.ndarray) -> bool:
-    """Violet pixels in the middle of a square: the star drawn on the start square."""
+    """Violet pixels in the middle of a square: the star drawn on the start square. A violet
+    panel over a part of the square comes in from a side."""
     hsv = cv2.cvtColor(crop_, cv2.COLOR_BGR2HSV)
     h, w = hsv.shape[:2]
-    mid = hsv[h // 8 : h - h // 8, w // 8 : w - w // 8].reshape(-1, 3)
-    violet = (mid[:, 0] >= 118) & (mid[:, 0] <= 158) & (mid[:, 1] >= 70) & (mid[:, 2] >= 90)
-    return float(violet.mean()) >= STAR_FRACTION
+    violet = cv2.inRange(hsv, (118, 70, 90), (158, 255, 255)) > 0
+    if violet[h // 8 : h - h // 8, w // 8 : w - w // 8].mean() < STAR_FRACTION:
+        return False
+    a, b = max(1, h // 24), max(1, w // 24)
+    sides = violet[:a], violet[-a:], violet[:, :b], violet[:, -b:]
+    return max(side.mean() for side in sides) < STAR_EDGE
 
 
 def _corner_covered(crop_: np.ndarray, feat: np.ndarray, lab: np.ndarray | None = None) -> bool:
@@ -398,12 +434,11 @@ def _flat(crop_: np.ndarray) -> bool:
     return float(crop_.std()) < 6
 
 
-def _off_line(p: np.ndarray, a: np.ndarray, b: np.ndarray) -> float:
-    """Distance from color p to the segment between colors a and b."""
-    a = a.astype(np.float32)
-    ab = b.astype(np.float32) - a
-    t = float(np.clip(np.dot(p - a, ab) / max(1e-6, float(np.dot(ab, ab))), 0.0, 1.0))
-    return float(np.linalg.norm(p - (a + t * ab)))
+def _without_line(raw: np.ndarray) -> bool:
+    """A side of the square shows no grid line, but the color of the square."""
+    middle = np.median(raw.reshape(-1, 3), axis=0)
+    sides = raw[0], raw[-1], raw[:, 0], raw[:, -1]
+    return any(np.abs(side - middle).max(axis=1).mean() < 0.5 for side in sides)
 
 
 def _covered_by(grid, rows: int, cols: int, rects) -> np.ndarray:
@@ -426,8 +461,8 @@ class ObstructionMap:
 
     The game's own panels and buttons stay where they are while the board moves under them, and
     other windows (Discord's own interface, another app) lie over everything. Squares that were
-    taken for foreign again and again are remembered in screen coordinates, so they are skipped
-    at once, are not learned from, and are forgotten again soon after the thing moves away."""
+    taken for foreign again and again are remembered in screen coordinates, so what moves there
+    is skipped at once and is not learned from. They are forgotten soon after the thing leaves."""
 
     def __init__(self) -> None:
         cols, rows = OBSTRUCTION_GRID
@@ -495,6 +530,8 @@ class ViewReader:
         self.expected = _expected_lab(profile)
         self.keys = self.rec._keys
         self.view: BoardView | None = None
+        self._place: Grid | None = None  # where the board was last, also in another game
+        self._confirmed_place: Grid | None = None  # and where it was in the last confirmed look
         app = profile.appearance
         rack_bgr = app.rack_tile if app and app.rack_tile else None
         self.rack_lab = (
@@ -504,22 +541,35 @@ class ViewReader:
         )
         self.locates = 0
         self.obstructions = ObstructionMap()
+        self._skipped: dict[int, np.ndarray] = {}  # the squares that the last look did not read
+        self.unchecked = False  # there are some
         self.sanitized = self.cal.sanitize()
         self._extent_at = 0.0
         self.hint = BoardHint()
         self.starts = {tuple(sq) for sq in profile.start_squares}
+        # with a repeating pattern, a view can be placed one period off: the star shows it
+        down, across = profile.period or (profile.height, profile.width)
+        self.star_squares = {
+            (r, c)
+            for r0, c0 in self.starts
+            for r in range(r0 % down, profile.height, down)
+            for c in range(c0 % across, profile.width, across)
+        }
         self._cache: dict[int, tuple] = {}
         self._rack_band: tuple[int, int, int, int] | None = None
         self._rack_count = 0
         self._rack_locates = -1
         self._blob_memo: dict = {}
         self._rings: dict[tuple[int, int], tuple[np.ndarray, np.ndarray]] = {}
+        self._anchors: dict[tuple[int, int], np.ndarray] = {}  # empty squares when it was found
         self._cache_rev: tuple | None = None
         self.values = ValueVotes()
         self.stamp_memory: dict[tuple[int, int, str], int] = {}
+        self.unconfirmed: set[tuple[int, int, str]] = set()  # numbers since the last confirmed look
         self.known_values: dict[str, int] = dict(profile.letter_values)
         # what the player said a square or rack tile shows, kept with the glyph it was said of
         self.board_fixes: dict[tuple[int, int], list[tuple[np.ndarray, str | None, bool]]] = {}
+        self.answers = 0  # how often board_fixes changed
         self.rack_fixes: list[tuple[np.ndarray, str]] = []
         self.rack_memory: list[tuple[np.ndarray, str]] = []
 
@@ -555,14 +605,24 @@ class ViewReader:
         pick = rng.choice(len(rows), size=min(60, len(rows)), replace=False)
         cells = [(int(rows[i]), int(cols[i])) for i in pick]
         rings = self._ring_colors(img, view.grid, cells)
-        ok = premium_seen = premium_ok = 0
+        shown = []
+        premium_seen = premium_ok = 0
         for (r, c), ring in zip(cells, rings, strict=True):
-            d = float(np.linalg.norm(ring - self.expected[r, c]))
-            ok += d < RING_OK
+            ok = float(np.linalg.norm(ring - self.expected[r, c])) < RING_OK
+            if ok:
+                shown.append((r, c))
             if self.profile.premium_at(r, c) is not None:
                 premium_seen += 1
-                premium_ok += d < RING_OK
-        return ok >= 0.45 * len(pick) and (premium_seen < 3 or premium_ok >= 0.6 * premium_seen)
+                premium_ok += ok
+        if len(shown) < 0.45 * len(pick) or (premium_seen >= 3 and premium_ok < 0.6 * premium_seen):
+            return False
+        # a small movement leaves most squares their color, but moves the lines in all of them
+        now = {square: self._rings[square][0] for square in shown}
+        same = [_same_lines(self._anchors[sq], now[sq]) for sq in shown if sq in self._anchors]
+        if 2 * sum(same) < len(same):
+            return False
+        self._anchors = now | self._anchors
+        return True
 
     def _refresh_extent(self, img: np.ndarray) -> None:
         """The board grows as words near its edge: measure its edges again now and then."""
@@ -570,9 +630,10 @@ class ViewReader:
         if now - self._extent_at < EXTENT_EVERY:
             return
         self._extent_at = now
-        measured = measure_extent(img, self.profile, self.view)
-        if measured[0] != self.view.extent or measured[1] != self.view.span:
-            self.view = with_extent(self.view, measured, self.profile)
+        view = self.view
+        measured = measure_extent(img, self.profile, view)
+        if measured != (view.extent, view.span, view.canvas):
+            self.view = with_extent(view, measured, self.profile)
 
     def is_aligned(self, img: np.ndarray) -> bool:
         """Cheap check that the last located board is still where it was in this frame."""
@@ -582,9 +643,17 @@ class ViewReader:
         if self.view is not None and self._still_aligned(img, self.view):
             self._refresh_extent(img)
             return self.view
-        self.view = locate_board(img, self.profile, hint=self.hint)
+        before = self.view
+        view = locate_board(img, self.profile, hint=replace(self.hint, grid=self._place))
+        if before is not None and view.stayed:  # a window hid too much of it
+            measured = view.extent, view.span, view.canvas
+            view = replace(view, extent=before.extent, seen=before.seen)
+            view = with_extent(view, measured, self.profile)
+        self.view, self._place = view, view.grid
         self._extent_at = time.monotonic()
         self._size = (img.shape[1], img.shape[0])
+        self._anchors = {}
+        self._still_aligned(img, view)  # keeps what the squares show now
         self.locates += 1
         return self.view
 
@@ -614,19 +683,23 @@ class ViewReader:
         )
 
     def _blank_decision(self, glyph, background) -> tuple[bool, bool, str]:
-        # normal letters are dark, so their ink mixes black and the tile; a blank drawn in a
-        # color of its own lies off that line
-        if _off_line(glyph.ink, np.zeros(3, np.float32), background) > BLANK_LETTER:
+        # normal letters are black or white, so their ink mixes that and the tile; a blank drawn
+        # in a color of its own lies off both lines
+        if min(off_line(glyph.ink, end, background) for end in (_BLACK, _WHITE)) > BLANK_LETTER:
             return True, False, ""
         if glyph.value_mark and glyph.value_ink is not None:
-            # a normal value is drawn in the letter's color, so its pixels mix letter ink and
-            # tile background; a blank's mark in its own color lies off that line. The learned
+            # a normal value is gray or drawn in the letter's color, and small digits mix with
+            # the tile's color; a blank's mark has a color that no such mix gives. The learned
             # blank mark color only confirms, since the background tints it.
-            neutral = float(np.hypot(glyph.value_ink[1], glyph.value_ink[2])) < BLANK_CHROMA
-            if neutral or _off_line(glyph.value_ink, glyph.ink, background) <= BLANK_OFF_LINE:
+            mark = glyph.value_ink
+            gray = off_line(mark * _COLOR_ONLY, _BLACK, background * _COLOR_ONLY)
+            off = min(gray, off_line(mark, glyph.ink, background))
+            if off <= BLANK_OFF_LINE:
                 return False, False, ""
             known = self.cal.blank_value_ink
-            if known is not None and float(np.linalg.norm(glyph.value_ink - known)) < BLANK_MARK:
+            sure = known is not None and float(np.linalg.norm(mark - known)) < BLANK_MARK
+            sure = sure or (off >= BLANK_COLOR and one_digit(glyph.value_mask))
+            if sure and not glyph.value_covered:
                 return True, False, ""
             return True, True, "possible blank"
         if self.cal.values_expected:
@@ -638,7 +711,7 @@ class ViewReader:
         try:
             view = self.locate(img)
         except BoardNotFound as exc:
-            self.view = None
+            self.view, self.unchecked = None, False
             rows, cols = self.profile.height, self.profile.width
             empty_cells = [[CellRead(state=UNSEEN) for _ in range(cols)] for _ in range(rows)]
             reading = Reading(empty_cells, [], self.cal.grid, False, time.perf_counter() - t0)
@@ -668,25 +741,30 @@ class ViewReader:
         board_h, board_w = board_img.shape[:2]
         spans = guard.spans(fxs, fys, fw, fh, frame_size)
         blocked = guard.blocked_map(spans) if watching else None
+        skipped: dict[int, np.ndarray] = {}
         live_rows, live_cols = np.nonzero(view.visible & ~covered)
         for r, c in zip(live_rows.tolist(), live_cols.tolist(), strict=True):
             key = r * cols + c
             frame_rect = (fxs[c], fys[r], fw, fh)
-            if watching and blocked[r, c]:
-                cells[r][c] = CellRead(state=UNSEEN, foreign=True)
-                continue
             x, y = bxs[c], bys[r]
             if x >= 0 and y >= 0 and x + bw <= board_w and y + bh <= board_h:
                 raw = board_img[y : y + bh, x : x + bw]
             else:
                 raw = crop(board_img, (x, y, bw, bh))
+            hidden = watching and blocked[r, c]
             hit = self._cache.get(key)
             if hit is not None and hit[0].shape == raw.shape and np.array_equal(hit[0], raw):
                 # the square shows exactly what it showed when it was last read
                 raw, feat, crop_, cell = hit
                 cell = _copy(cell)
             else:
+                before = self._skipped.get(key) if hit is None else hit[0]
                 raw = raw.copy()
+                if hidden and (before is None or not _same_picture(before, raw)):
+                    # what moves there is not the board; the next look reads what stays
+                    cells[r][c] = CellRead(state=UNSEEN, foreign=True)
+                    skipped[key] = raw
+                    continue
                 feat, crop_ = cell_sample(board_img, board_grid, r, c)
                 cell = self._read_cell(r, c, feat, crop_)
                 if (
@@ -695,16 +773,26 @@ class ViewReader:
                     and not cell.uncertain
                     and cell.letter_score >= STAMP_LETTER_MIN
                 ):
-                    cell.value = self._stamp(img, grid, r, c, cell.letter)
+                    number = self._stamp(img, grid, r, c, cell.letter)
+                    # a tile still showing its own value needs no stamp
+                    cell.own_value = number == self.known_values.get(cell.letter, 0)
+                    cell.value = None if cell.own_value else number
             feats[r, c] = feat
             crops[key] = crop_
             fresh[key] = (raw, feat, crop_, _copy(cell))
-            if cell.foreign:
+            if cell.foreign and not hidden:
                 guard.mark(frame_rect, frame_size)
                 watching = guard.active()
                 blocked = guard.blocked_map(spans) if watching else None
             cells[r][c] = cell
-        self._cache = fresh
+        self._cache, self._skipped, self.unchecked = fresh, skipped, bool(skipped)
+        if any(_gone(cells[r][c], letter) for r, c, letter in self.unconfirmed):
+            # those looks showed another board: the next look reads the numbers afresh
+            for square in self.unconfirmed:
+                self.stamp_memory.pop(square, None)
+            self.unconfirmed.clear()
+            self._cache = {}
+        self._mark_panels(cells, feats, fresh)
         if self._learn_new_colors():
             # read again the squares whose tile color was not known
             for r in range(rows):
@@ -723,6 +811,17 @@ class ViewReader:
         self._vote_values(img, reading, grid)
         return reading
 
+    def _mark_panels(self, cells, feats: np.ndarray, pictures: dict[int, tuple]) -> None:
+        """A panel can have nearly the color of an empty square. It hides the grid lines too,
+        and the squares beside it show the right color."""
+        off = np.linalg.norm(feats[:, :, :3] - self.expected, axis=2)
+        odd = (off > PANEL_COLOR) & (off < RING_OK)
+        if not odd.any() or (off <= PANEL_COLOR).sum() < odd.sum():
+            return
+        for r, c in np.argwhere(odd).tolist():
+            if cells[r][c] == CellRead() and _without_line(pictures[r * off.shape[1] + c][0]):
+                cells[r][c] = CellRead(state=UNSEEN)
+
     def _remember_tiles(self, reading: Reading) -> None:
         """Where tiles were last seen, so a later view of a repeating board lines up with them."""
         tiles = frozenset(
@@ -731,7 +830,7 @@ class ViewReader:
             for c, cell in enumerate(row)
             if cell.letter and cell.state in (COMMITTED, RECENT) and not cell.uncertain
         )
-        if tiles:
+        if tiles or reading.start_open:
             self.hint = BoardHint(tiles)
 
     def _mark_start(self, reading: Reading, view: BoardView, covered: np.ndarray) -> None:
@@ -740,6 +839,11 @@ class ViewReader:
         one."""
         seen = [(r, c) for r, c in self.starts if view.visible[r, c] and not covered[r, c]]
         if not any(reading.cells[r][c].star for r, c in seen):
+            if any(reading.cells[r][c].star for r, c in self.star_squares) and not any(
+                cell.letter and not cell.uncertain for row in reading.cells for cell in row
+            ):
+                # the tiles of another game put the view one period off: find the board again
+                self.hint, self.view, self._place = BoardHint(), None, None
             return
         if any(reading.cells[r][c].letter or reading.cells[r][c].state for r, c in seen):
             return
@@ -754,20 +858,15 @@ class ViewReader:
         is what the game counts whenever the tile is used again."""
         base = self.known_values.get(letter, 0)
         # a number only a few pixels tall is not worth reading; use what was seen before
-        value = None
+        value, tile = None, (r, c, letter)
         if grid.pitch_x >= MIN_STAMP_PITCH:
-            rect = grid.cell_rect(r, c)
-            # two readings from slightly different crops must agree, and the digits must be
-            # big enough to tell apart; a number that cannot be read counts at the letter's value
-            a = tile_value(img, rect, MAX_STAMP, base, 0.06, MIN_DIGIT_PX)
-            b = tile_value(img, rect, MAX_STAMP, base, 0.03, MIN_DIGIT_PX)
-            value = a if a == b else None
-        if value is not None:
-            self.stamp_memory[(r, c, letter)] = value
-        else:
-            value = self.stamp_memory.get((r, c, letter))
-        # a tile still showing its own value needs no stamp
-        return None if value is None or value == base else value
+            value = sure_value(img, grid.cell_rect(r, c), MAX_STAMP, base)
+        if value is None:
+            return self.stamp_memory.get(tile)
+        if self.stamp_memory.get(tile) != value:
+            self.stamp_memory[tile] = value
+            self.unconfirmed.add(tile)
+        return value
 
     def _revision(self) -> tuple:
         """Changes whenever what was learned could change how a square reads."""
@@ -777,7 +876,7 @@ class ViewReader:
             sum(len(v) for v in cal.rack_templates.values()),
             len(cal.tile_backgrounds),
             sum(len(v) for v in cal.empty_glyphs.values()),
-            sum(len(v) for v in self.board_fixes.values()),
+            self.answers,
             cal.blank_value_ink is None,
             cal.label_ink is None,
         )
@@ -789,18 +888,25 @@ class ViewReader:
             letter = tile.letter
             if tile.uncertain or tile.blank or not letter or letter in trusted:
                 continue
-            value = tile_value(img, tile.rect)
+            value = sure_value(img, tile.rect, MAX_VALUE)
             if value is not None:
                 self.values.add(letter, value)
 
+    def _own_color(self, r: int, c: int, feat: np.ndarray) -> bool:
+        """The square shows its own color: empty, or a tile that takes the square's color."""
+        return float(np.linalg.norm(feat[:3] - self.expected[r, c])) < RING_OK
+
+    def _outline(self, r: int, c: int, feat, crop_, lab=None):
+        """The letter on a square, found the same way for reading and for learning."""
+        return extract_glyph(crop_, feat, retry=not self._own_color(r, c, feat), lab=lab)
+
     def _read_cell(self, r: int, c: int, feat: np.ndarray, crop_: np.ndarray) -> CellRead:
-        ring_d = float(np.linalg.norm(feat[:3] - self.expected[r, c]))
-        ring_ok = ring_d < RING_OK
+        ring_ok = self._own_color(r, c, feat)
         if not ring_ok and not tile_like(feat[:3]):
             # dark: Discord's dark theme, another window, the letterbox. Never a tile's color,
             # whatever is written on it.
             return CellRead(state=UNSEEN, foreign=True)
-        if ring_ok and (r, c) in self.starts and has_star(crop_):
+        if ring_ok and (r, c) in self.star_squares and has_star(crop_):
             # the square still has its own color and shows violet: the spinning star that
             # marks where the first word goes, never a letter
             return CellRead(star=True)
@@ -809,15 +915,16 @@ class ViewReader:
         lab = to_lab(crop_)
         if _corner_covered(crop_, feat, lab):
             return CellRead(state=UNSEEN)
-        glyph = extract_glyph(crop_, feat, retry=not ring_ok, lab=lab)
+        glyph = self._outline(r, c, feat, crop_, lab)
         key = self.keys[r][c]
         if glyph is None or glyph.ink_fraction < 0.012:
             return CellRead() if ring_ok else CellRead(state=UNSEEN)
-        for vec, fixed, blank in self.board_fixes.get((r, c), ()):
-            if float(vec @ glyph.vec) > FIX_MATCH:
-                return CellRead(fixed, blank, COMMITTED) if fixed else CellRead()
-        contrast = float(np.linalg.norm(glyph.ink - feat[:3]))
         letter, s1, s2, cands, same = self.rec.match(glyph, "board")
+        for vec, fixed, blank in reversed(self.board_fixes.get((r, c), ())):
+            like = float(vec @ glyph.vec)
+            if like > FIX_MATCH and (like >= s1 or fixed == letter):
+                return CellRead(fixed, blank, COMMITTED, letter_score=1.0) if fixed else CellRead()
+        contrast = float(np.linalg.norm(glyph.ink - feat[:3]))
         label_score = max(
             (float(t @ glyph.vec) for t in self.cal.empty_glyphs.get(key, ())), default=0.0
         )
@@ -850,22 +957,28 @@ class ViewReader:
             # a rack tile's color with its light lettering is a rack tile or a button in the
             # game's interface (PASS TURN), never a tile that has been played on the board
             return CellRead(state=UNSEEN, foreign=True)
+        accepted = self.rec.surely(glyph.vec, "board", letter, s1, s2, same)
+        blank, unsure, why = self._blank_decision(glyph, feat[:3])
+        tile = CellRead(letter, blank, COMMITTED, True, "", s1, cands, blank_unsure=unsure)
         if not ring_ok and not self._tile_background(feat):
             # neither the square's color nor a known tile color: a tile in a new color (it
             # carries a point value) is asked about once; anything else covers the square
             if glyph.value_mark or not self.cal.values_expected:
-                if self.rec.accept("board", letter, s1, s2, same):
+                if accepted:
                     self._new_colors.append((r, c, feat[:3].copy()))
-                return CellRead(letter, False, COMMITTED, True, NEW_COLOR, s1, cands)
+                tile.reason = NEW_COLOR
+                return tile
             return CellRead(state=UNSEEN)
         if ring_ok and unmarked:
-            return CellRead(letter, True, COMMITTED, True, "square label or blank tile?", s1, cands)
-        state = COMMITTED
-        if self.rec.accept("board", letter, s1, s2, same):
-            blank, unsure, why = self._blank_decision(glyph, feat[:3])
-            return CellRead(letter, blank, state, unsure, why, s1, cands)
+            tile.blank = tile.blank_unsure = True
+            tile.reason = "square label or blank tile?"
+            return tile
+        if accepted:
+            tile.uncertain, tile.only_blank, tile.reason = unsure, unsure, why
+            return tile
         if contrast >= LETTER_CONTRAST:
-            return CellRead(letter, False, state, True, "letter is unclear", s1, cands)
+            tile.reason = "letter is unclear"
+            return tile
         return CellRead() if ring_ok else CellRead(state=UNSEEN)
 
     def _find_rack(self, img: np.ndarray, view: BoardView | None, radius: float) -> list[Blob]:
@@ -898,21 +1011,12 @@ class ViewReader:
             if glyph is None or glyph.ink_fraction < 0.01:
                 out.append(RackRead(None, True, rect=b.rect))
                 continue
-            fixed = max(
-                ((float(v @ glyph.vec), ch) for v, ch in self.rack_fixes), default=(0.0, "")
-            )
-            if fixed[0] > FIX_MATCH:
-                out.append(RackRead(fixed[1], False, False, "", b.rect, fixed[0]))
-                continue
             letter, s1, s2, cands, same = self.rec.match(glyph, "rack")
-            unsure = not self.rec.accept("rack", letter, s1, s2, same)
+            unsure = not self.rec.surely(glyph.vec, "rack", letter, s1, s2, same)
             if unsure:
-                seen = max(
-                    ((float(v @ glyph.vec), ch) for v, ch in self.rack_memory), default=(0.0, "")
-                )
-                if seen[0] > REMEMBER_MATCH:
-                    # this very tile looked like this when the rack was last confirmed
-                    out.append(RackRead(seen[1], False, False, "", b.rect, seen[0], cands))
+                known, score = self._known_rack_tile(glyph.vec)
+                if score > max(SAME_TILE, (s2 if letter == known else s1) + SAME_TILE_LEAD):
+                    out.append(RackRead(known, False, False, "", b.rect, score, cands))
                     continue
             out.append(
                 RackRead(
@@ -921,28 +1025,37 @@ class ViewReader:
             )
         return out
 
+    def _known_rack_tile(self, vec: np.ndarray) -> tuple[str, float]:
+        """The letter of a tile that looked like this when the player named it or when the rack
+        was confirmed. An answer for one tile says nothing about a similar letter."""
+        seen = {"": 0.0}
+        for v, ch in (*self.rack_fixes, *self.rack_memory):
+            seen[ch] = max(seen.get(ch, 0.0), float(v @ vec))
+        (known, score), *others = sorted(seen.items(), key=lambda kv: -kv[1])
+        clear = not others or score > others[0][1] + SAME_TILE_LEAD
+        return (known, score) if clear else ("", 0.0)
+
     def learn(self, img, reading: Reading, board_fixes, rack_fixes=None) -> None:
         """Teach letters (and the blank mark) from corrections on a located frame."""
         from tilelens.vision.recognizer import as_fix
 
         cols = self.profile.width
+        self.answers += 1
         for (r, c), raw in board_fixes.items():
             fix = as_fix(raw)
-            crop_ = reading.crops[r * cols + c]
             feat = reading.features[r, c]
-            glyph = extract_glyph(crop_, feat)
+            glyph = self._outline(r, c, feat, reading.crops[r * cols + c])
             if glyph is not None:
                 self.board_fixes.setdefault((r, c), []).append(
                     (glyph.vec, fix.letter if fix.played else None, fix.blank)
                 )
             if fix.letter is None:
                 # only a square showing its own color has its printed label in view
-                own = float(np.linalg.norm(feat[:3] - self.expected[r, c])) < RING_OK
-                if glyph is not None and own:
+                if glyph is not None and self._own_color(r, c, feat):
                     self.cal.add_empty_glyph(self.keys[r][c], glyph.vec)
                 continue
             if glyph is not None:
-                if float(np.linalg.norm(feat[:3] - self.expected[r, c])) >= RING_OK:
+                if not self._own_color(r, c, feat):
                     self.cal.add_tile_background(feat[:3])
                 self.cal.add_template(fix.letter, glyph.vec)
                 if fix.blank and glyph.value_ink is not None:
@@ -952,7 +1065,7 @@ class ViewReader:
             vec = glyphs[i] if i < len(glyphs) else None
             if vec is not None and letter != BLANK:
                 self.rack_memory = [
-                    (v, ch) for v, ch in self.rack_memory if float(v @ vec) <= REMEMBER_MATCH
+                    (v, ch) for v, ch in self.rack_memory if float(v @ vec) <= SAME_TILE
                 ]
                 self.rack_fixes.append((vec, letter))
                 self.cal.add_template(letter, vec, rack=True)
@@ -972,10 +1085,56 @@ class ViewReader:
             self.rack_memory.append((vec, tile.letter))
         del self.rack_memory[:-60]
 
+    def board_confirmed(self, reading: Reading, guessed=()) -> None:
+        """Keep the numbers of the tiles that this look shows clearly, and drop what was kept for
+        tiles on squares that are empty now. Guessed: tiles that the word list decided about."""
+
+        def clear(r, c, letter):
+            cell = reading.cells[r][c]
+            return cell.letter == letter and not cell.uncertain and (r, c) not in guessed
+
+        def empty(r, c):
+            return reading.cells[r][c].letter is None and reading.cells[r][c].state is None
+
+        if self.view is not None:
+            self._confirmed_place = self.view.grid
+        self.unconfirmed = {tile for tile in self.unconfirmed if not clear(*tile)}
+        for r, c, letter in [k for k in self.stamp_memory if empty(k[0], k[1])]:
+            del self.stamp_memory[(r, c, letter)]
+        for square in [k for k in self.board_fixes if empty(*k)]:
+            # an answer that no tile is here stays: it is about the square's own label
+            self.board_fixes[square] = [f for f in self.board_fixes[square] if f[1] is None]
+            self.answers += 1
+
+    def learn_values(self, values: dict[str, int]) -> None:
+        """Use the letter values that the game shows. The numbers on the played tiles had to fit
+        the old ones, so they are read again."""
+        self.known_values.update(values)
+        for tile, number in list(self.stamp_memory.items()):
+            if not reachable(number, self.known_values.get(tile[2], 0)):
+                del self.stamp_memory[tile]
+        self._cache = {}
+
+    def shift(self, down: int, across: int) -> None:
+        """The view before was placed wrongly, and this one is not. Corrections and numbers move
+        to their squares."""
+        self._confirmed_place = self._place
+        by = down, across, self.profile.height, self.profile.width
+        self.board_fixes = move_squares(self.board_fixes, *by)
+        self.stamp_memory = move_squares(self.stamp_memory, *by)
+        self.unconfirmed = set(move_squares(dict.fromkeys(self.unconfirmed), *by))
+        self._cache = {}
+
     def new_game(self) -> None:
-        """Corrections tied to squares belong to one game."""
+        """Corrections and numbers tied to squares belong to one game. A play that was taken back
+        looks like another game, so the board still is where it was. The tiles of the old game can
+        have put this look at a wrong place, so the place of the last confirmed one counts."""
         self.board_fixes.clear()
         self.stamp_memory.clear()
+        self.unconfirmed.clear()
+        self.hint, self.view = BoardHint(), None  # its board can be smaller
+        self._place = self._confirmed_place or self._place
+        self._cache = {}
 
     def consolidate(
         self,
@@ -1041,10 +1200,6 @@ class NeedsLetters(CalibrationError):
 
 def guess_rack(frame: np.ndarray, profile: Profile, view: BoardView | None = None):
     """Read the rack from stock-font shapes alone: (letters or None per tile, best letters)."""
-    from tilelens.vision.recognizer import PRIOR_MARGIN, PRIOR_MIN, font_priors
-
-    letters, vecs = font_priors()
-    alphabet = profile.alphabet
     out: list[str | None] = []
     best: list[str] = []
     for b in rack_tiles(frame, profile, view):
@@ -1053,14 +1208,9 @@ def guess_rack(frame: np.ndarray, profile: Profile, view: BoardView | None = Non
             out.append(BLANK)
             best.append(BLANK)
             continue
-        scores = (vecs @ glyph.vec).max(axis=0)
-        ranked = sorted(
-            ((float(s), ch) for ch, s in zip(letters, scores, strict=True) if ch in alphabet),
-            reverse=True,
-        )
-        best.append(ranked[0][1])
-        sure = ranked[0][0] >= PRIOR_MIN and ranked[0][0] - ranked[1][0] >= PRIOR_MARGIN
-        out.append(ranked[0][1] if sure else None)
+        letter, clear = stock_letter(glyph.vec, profile.alphabet)
+        best.append(letter)
+        out.append(letter if clear else None)
     return out, best
 
 

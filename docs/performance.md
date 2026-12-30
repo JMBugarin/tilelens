@@ -7,6 +7,8 @@ Hardware: Apple M5 Pro, 24 GB, macOS 26.6, Python 3.13.16.
 
 ## Solver
 
+The [December 27 repeat](../benchmarks/results/solver-2026-12-27.json) used the command below and the same 80 mid-game cases. It measured 1.98 ms median and 5.61 ms p95. The README uses this repeat. The original run below remains the reference for the before-and-after comparisons.
+
 `uv run python benchmarks/bench_solver.py --games 12 --racks 8`
 
 - Profile: Demo Garden (13x13, 7-tile rack, 2 blanks).
@@ -36,6 +38,20 @@ the standard anchor, cross-check and left-part pruning. The mid-game median went
 1.9 ms. The slowest dense boards got slower: with two blanks, p95 went from 95 to 113 ms.
 The search has its own process, so a slow one doesn't hold up the capture loop.
 
+On a real board the score bounds save more. `benchmarks/profile_solver.py` searched the same positions
+with `951a013`, the last commit before the bounds, and with `929ae90`. The board is the Discord capture
+in `tests/fixtures/discord`, played on by the program, with the ENABLE word list. Each cell is the median
+of 30 searches.
+
+| Position | [Before](../benchmarks/results/solver-bounds-before.json) | [After](../benchmarks/results/solver-bounds-after.json) |
+| --- | ---: | ---: |
+| Board as read from the screen, 2 blanks | 727 ms | 199 ms |
+| Full board (160 tiles), 2 blanks | 328 ms | 245 ms |
+| Full board (160 tiles), 1 blank | 73 ms | 59 ms |
+
+Both versions found the same plays with the same scores, in the same order (`plays_sha256` in the JSON).
+Measured on December 28, 2026. A second pair of runs gave 792 and 206 ms for the first row.
+
 ## Correctness checks
 
 - `tests/test_search.py` compares the complete set of legal placements and their scores
@@ -49,42 +65,94 @@ The search has its own process, so a slow one doesn't hold up the capture loop.
 
 ## End to end
 
-`uv run python benchmarks/bench_e2e.py --mode inproc --events 40`
+```bash
+QT_QPA_PLATFORM=offscreen uv run python benchmarks/bench_e2e.py --mode inproc --events 40 --seed 3
+uv run python benchmarks/bench_e2e.py --mode screen --events 40 --seed 3
+```
 
 This measures the time from a stable change in the fake game window (the last animation frame
 drawn) to the matching result being published to the panel. The full app runs in one process:
 the live controller at 10 Hz, the recognizer, the solver worker process, the overlay and the
-panel. In this mode in-process mode frames come straight from the fake game window; in screen mode they come
+panel. In in-process mode frames come straight from the fake game window; in screen mode they come
 from real screen capture.
 
-| Mode | Position changes | Median | p95 | Worst | Stale results shown |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| in-process frames, 40 game events | 20 | 490 ms | 517 ms | 520 ms | 0 |
-| real screen capture, 40 game events | 20 | 572 ms | 619 ms | 680 ms | 0 |
+Measured on December 28, 2026 at `929ae90`. Each run has 40 game events. The seed sets the
+moves.
+
+| Mode | Seed | Position changes | Median | p95 | Worst | Stale results shown |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| in-process frames | 3 | 20 | 255 ms | 295 ms | 342 ms | 0 |
+| in-process frames | 4 | 23 | 172 ms | 268 ms | 268 ms | 0 |
+| real screen capture | 3 | 20 | 252 ms | 294 ms | 388 ms | 0 |
+| real screen capture | 4 | 23 | 197 ms | 288 ms | 302 ms | 0 |
+
+Every change got its result. The README uses the real-screen run with seed 3, the slower of the
+two. With the same seed, the run of October 20 measured 572 ms median, 619 ms p95 and 680 ms
+worst.
 
 - Most of the time is spent waiting on purpose. A position must look the same on three
-  consecutive frames at 10 Hz before it is trusted, which is about 300 ms plus up to one frame
-  of alignment.
-- Reading takes about 25 ms per frame and the search takes a few ms on the demo list.
-- The real-screen row (`--mode screen`) is the full app, including real screen capture of the
-  fake game window and the overlay drawing ghost tiles on screen. It sampled the ghost-tile
-  squares in 99 captures, and the largest mean difference from the game's own frame was 4.7,
-  which is animation noise; a captured ghost tile differs by tens. The overlay was never
-  captured.
+  consecutive frames at 10 Hz before it is trusted: 200 ms from the first of them to the third,
+  and up to 100 ms until the first. That last part depends on how far apart the timers of the
+  game window and of the loop start, which is different in each run. So two runs with the same
+  seed can differ by some tens of milliseconds. An opponent's move fades in, and its tiles read
+  the same before the last animation frame. The count starts earlier then, so these changes can
+  take less than 200 ms.
+- Reading takes 17 to 23 ms per frame ([vision](vision.md#measured-accuracy)) and the search takes a
+  few ms on the demo list. The search starts on the second equal frame, so its result is usually
+  ready at the third.
+- In the slowest change of seed 3, a rack tile is unclear. The benchmark answers the question
+  the way a player would, and the time includes the answer.
+- An earlier run of this seed on the real screen ran while other programs used the processor. One of
+  its 20 changes took 1,561 ms ([raw JSON](../benchmarks/results/e2e-screen-busy.json)). The run in
+  the table did not show it again, and the cause is not known.
+- The real-screen rows (`--mode screen`) are the full app, including real screen capture of the
+  fake game window and the overlay drawing ghost tiles on screen. The two runs sampled the
+  ghost-tile squares in 280 captures, and the largest mean difference from the game's own frame
+  was 5.2, which is animation noise; a captured ghost tile differs by tens. The overlay was
+  never captured.
+- After two quiet seconds the loop looks four times a second instead of ten, so the first move
+  after a pause can take up to 0.15 s longer. This benchmark does not measure that case.
 - Hardware and versions: Apple M5 Pro, 24 GB, macOS 26.6, Python 3.13.16, PySide6 6.12.0,
   OpenCV 5.0.0.93, NumPy 2.5.4, mss 10.2.0. The raw JSON is in
-  `benchmarks/results/e2e-inproc.json` and `benchmarks/results/e2e-screen.json`.
+  `benchmarks/results/e2e-inproc.json` and `benchmarks/results/e2e-screen.json` (seed 3), and in
+  `e2e-inproc-seed4.json` and `e2e-screen-seed4.json` beside them.
 
-## Live Letter League captures
+## Letter League captures
 
-`uv run python benchmarks/bench_discord.py` reads two rack strips cropped from a real game
-(`tests/fixtures/discord`) with no calibration, at 100%, 75% and 50% of the captured size.
-Letters and printed point values were 14 of 14 correct at every size
-(`benchmarks/results/discord-rack.json`). A rack strip takes about 40 ms to find and read at
-full size.
+`uv run python benchmarks/bench_real.py` reads frames from the real game and compares the result
+with labels that were written by eye. The other sizes are resampled copies of the same frames.
+Measured on December 28, 2026 at `929ae90`; the raw JSON is in
+`benchmarks/results/real-replay.json`.
 
-`uv run tilelens check-screen` times the same steps on the live screen. On a 3456x2234 capture:
-the first read, which finds the board, takes about 0.5 s; later reads of an unchanged board take
-22 to 40 ms (squares that look as before are reused, and the rack is searched near where it
-was); and a settled position reaches the top three plays after about 0.25 s of compute. The
-three matching frames the loop waits for add 0.3 s at 10 Hz.
+**Racks.** Six rack strips with 42 tiles, read without a calibration. Four strips come from one
+game, and 12 of their tiles repeat an earlier tile in the same slot. That leaves 30 distinct
+tiles.
+
+| Size | Top letter correct | Read without a question | Printed value read | Read wrong |
+| --- | ---: | ---: | ---: | ---: |
+| 100% | 42 of 42 | 41 | 38 of 42 | 0 |
+| 80% | 42 of 42 | 40 | 39 of 42 | 0 |
+| 65% | 42 of 42 | 40 | 37 of 42 | 0 |
+| 50% | 42 of 42 | 40 | 37 of 42 | 0 |
+
+A printed value counts only if two slightly different cuts of the tile give the same number. If
+they do not, TileLens keeps the value that it already has for the letter. The values that it did
+not read here are on J and M tiles, and at 50% also on one P.
+
+**Board.** One board with 18 tiles, one of them a blank. At 50%, 65%, 80%, 100%, 125% and 150%,
+all 18 letters and the blank were correct, and no empty square was read as a tile. On 14 of the
+tiles the game prints a number that differs from the letter's own value. All 14 were read
+correctly at 100%, 125% and 150%. At 80% and below the squares are too small and none is read, see
+[limits](limits.md).
+
+The game counts these numbers when a play uses the tile again. If TileLens did not read them, its
+first play would score less than the best one for 13 of the 40 racks below, by up to 14 points.
+
+**Moves.** On that board, 40 random racks gave 120 moves. The rules module agreed with each move
+and its score, and the top three were always the same as in a full enumeration.
+
+**Time.** At 100% (1856x1228 pixels), the first read, which finds the board, took 0.22 s. Later
+reads of the same frame took 5 ms (median of 15). A rack strip took 8 to 9 ms.
+
+`benchmarks/bench_discord.py` is an older check of two of these racks, and
+`uv run tilelens check-screen` times the same steps on your own screen.

@@ -30,6 +30,7 @@ from tilelens.vision.recognizer import Calibration, CalibrationError, Recognizer
 
 BACKDROP_EVERY = 1.0
 PANEL_SAVE_MS = 600
+MIN_REST = 0.5
 VISIBLE_PLAYS = 3
 
 
@@ -110,6 +111,7 @@ class LiveSession(QObject):
         self.timer.timeout.connect(self._tick)
         self._load_words()
         self._load_calibration()
+        self._screens: list = []
         app = QGuiApplication.instance()
         if app is not None:
             app.screenAdded.connect(self._screens_changed)
@@ -196,14 +198,19 @@ class LiveSession(QObject):
     # setup
 
     def _watch_screen(self, screen) -> None:
+        if screen in self._screens:
+            return
+        self._screens.append(screen)
         screen.geometryChanged.connect(self._screens_changed)
         screen.logicalDotsPerInchChanged.connect(self._screens_changed)
 
     def _screens_changed(self, *args) -> None:
-        app = QGuiApplication.instance()
-        for screen in app.screens():
+        screens = QGuiApplication.instance().screens()
+        self._screens = [s for s in self._screens if s in screens]
+        for screen in screens:
             with contextlib.suppress(RuntimeError):
                 self._watch_screen(screen)
+        self._renew_source()
         self.refresh_overlay()
 
     def _load_words(self) -> None:
@@ -299,7 +306,7 @@ class LiveSession(QObject):
     def set_region(self, region: Region) -> None:
         self.settings.region = region.to_dict()
         if self.controller is not None:
-            self.controller.source = self._make_source()
+            self._renew_source()
             self.controller.rescan()
         self.refresh_overlay()
 
@@ -334,7 +341,7 @@ class LiveSession(QObject):
 
         if self.profile.appearance is None or self._custom_source is not None:
             return self.source_frame()
-        first = None
+        first, before = None, self.settings.board_screen
         for index in range(len(self.screen_regions())):
             self.settings.board_screen = index
             frame = self.source_frame()
@@ -345,10 +352,15 @@ class LiveSession(QObject):
                 locate_board(frame, self.profile)
             except BoardNotFound:
                 continue
+            self._renew_source()
             self.refresh_overlay()
             return frame
-        self.settings.board_screen = 0
+        self.settings.board_screen = before
         return first
+
+    def _renew_source(self) -> None:
+        if self.controller is not None:
+            self.controller.source = self._make_source()
 
     def source_frame(self) -> np.ndarray | None:
         return self._make_source().grab()
@@ -460,7 +472,22 @@ class LiveSession(QObject):
     def _tick(self) -> None:
         if self.controller is None:
             return
-        self.controller.tick()
+        started = time.monotonic()
+        try:
+            self._look()
+        finally:  # an error in one look does not stop the loop
+            # Count capture and recognition toward the frame period, but after a slow frame still
+            # leave this thread free for painting and clicks.
+            spent = time.monotonic() - started
+            pause = max(self.controller.interval() - spent, spent * MIN_REST)
+            self.timer.start(max(1, round(pause * 1000)))
+
+    def _look(self) -> None:
+        try:
+            self.controller.tick()
+        except Exception:
+            self.controller.rescan()  # the frame counts as seen, but nothing read it
+            raise
         self._sample_backdrop()
         self._check_values()
         self._check_words()
@@ -474,7 +501,6 @@ class LiveSession(QObject):
             self.refresh_overlay()
         if self.panel.isVisible() and snap.published_at is not None:
             self.panel.set_age(self.controller.clock() - snap.published_at)
-        self.timer.start(int(self.controller.interval() * 1000))
 
     def adopt_values(self, learned: dict[str, int]) -> None:
         """Use tile values read from the game itself: save them beside the profile and
@@ -489,12 +515,13 @@ class LiveSession(QObject):
         save_learned_values(path, merged)
         self.profile.letter_values.update(learned)
         reader = self.recognizer
-        if hasattr(reader, "known_values"):
-            reader.known_values.update(learned)
+        if hasattr(reader, "learn_values"):
+            reader.learn_values(learned)
         self._restart_solver()
         ctrl = self.controller
         ctrl.solver = self.solver
         ctrl.cache.clear()
+        ctrl.memory.forget()  # its numbers were read with the old values
         if ctrl.hold is None:
             ctrl.rescan()
         text = ", ".join(f"{k}={v}" for k, v in sorted(learned.items()))
@@ -589,6 +616,11 @@ class LiveSession(QObject):
 
     # actions
 
+    def wake(self) -> None:
+        """The player did something: look now, not at the end of a quiet interval."""
+        if self.timer.isActive():
+            self.timer.start(0)
+
     def save_debug_dump(self) -> Path | None:
         """Write the latest frame and what was read from it. Only ever called by the user."""
         import json
@@ -633,6 +665,7 @@ class LiveSession(QObject):
             return False
         if self.controller.paused:
             self.controller.resume()
+            self.wake()
         else:
             self.controller.pause()
         return self.controller.paused
@@ -640,6 +673,7 @@ class LiveSession(QObject):
     def rescan(self) -> None:
         if self.controller is not None:
             self.controller.rescan()
+            self.wake()
 
     def set_preview_hidden(self, hidden: bool) -> None:
         self.preview_hidden = hidden
@@ -654,6 +688,7 @@ class LiveSession(QObject):
                 return
             if ctrl.hold is not None and ctrl.hold.index == index and self.selected == index:
                 ctrl.release_hold()
+                self.wake()
                 self.refresh_overlay()
                 self.selection_changed.emit(index)
                 return
@@ -675,11 +710,14 @@ class LiveSession(QObject):
     def release_hold(self) -> None:
         if self.controller is not None:
             self.controller.release_hold()
+            self.wake()
         self.refresh_overlay()
 
-    def confirm_tile(self, kind: str, where, letter: str) -> None:
-        if self.controller is not None:
-            self.controller.confirm_tile(kind, where, letter)
+    def confirm_tile(self, kind: str, where, answer: str) -> bool:
+        if self.controller is None or not self.controller.confirm_tile(kind, where, answer):
+            return False
+        self.wake()
+        return True
 
     def next_card(self) -> None:
         snap = self.snapshot
