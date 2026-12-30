@@ -11,7 +11,7 @@ older position is never shown.
 | Solving | The position is stable and confirmed; the search runs in the worker process. |
 | Ready | The cards show the top placements for exactly the position on screen. A **banner** under the cards says when a tile is unsure or a letter was settled by the word list; the cards stay live. |
 | Holding | You clicked a card (or chose it with Ctrl+Shift+1, 2 or 3). The suggestion and its ghost tiles stay frozen while you place your tiles. Tracking resumes by itself when the view shows another position, for example after the rack refills. |
-| Check tiles | Only for what cannot be worked around: a board size change, a rack tile with no readable letter, more clear copies of a letter than the set holds. The check dialog lists the squares that need an answer. The answers count only for the position that the dialog shows: if the position changed while it was open, nothing is applied. |
+| Check tiles | Only for what cannot be worked around: a board size change, a rack tile with no readable letter, more clear copies of a letter than the set holds. The check dialog lists the squares that need an answer. The answers count only for the position that the dialog shows: if the position or the order of the rack changed while it was open, nothing is applied. |
 | Paused | Capturing is stopped and the search is cancelled. |
 | Game not visible | Capture failed (often a missing permission) or the board is not in view. |
 
@@ -55,8 +55,10 @@ When a tile is unclear the loop works in this order before it asks anything:
 Clicking a card selects it and holds it (`LiveController.hold_move`). While held, the loop only
 follows the board's position so the ghost tiles stay aligned; it does not recompute.
 
-The hold ends when the view shows another position for three looks in a row. A picture that does
-not change counts as a new look each time. These things show another position:
+The hold ends after at least three looks in a row show a change. At least two of those looks
+must show a clear change, or the change must last 5 seconds. A look that fits the held position
+starts both counts over. A picture that does not change counts as a new look each time.
+These things show another position:
 
 - The rack is full and has a new letter. If the rack was never seen short, it must have two new
   letters, because one can be a misread. An unclear rack tile proves nothing here, and it does
@@ -130,9 +132,11 @@ Every start and release is written, with its reason, to `events.log` in the data
      they are in the player's hand; after 5 seconds the loop accepts the short rack. Unclear rack
      tiles count too.
    - A new tile on the board counts as a missing one only if it shows a letter that left the
-     rack. A blank, an unclear tile on the board, and a rack tile that was unclear in the
-     confirmed position can be any letter. That rack tile is still the same one if an unclear
-     tile in the rack can be it. Other unclear tiles in the rack prove nothing, because your hand
+     rack. If only the blank status or color is in doubt, a tile beside another shape can
+     come only from that letter or a blank. The reader's other guesses do not count.
+     A blank, a tile with an unclear letter on the board, and a rack tile that was unclear
+     in the confirmed position can be any letter. That rack tile is still the same one if an
+     unclear tile in the rack can be it. Other unclear tiles in the rack prove nothing, because your hand
      can cover a part of them. A new tile that does not match is someone else's move, so the old
      plays go on that same frame.
    - The tile in your hand can lie over 2 x 2 squares. If the letter on one of them is unclear,
@@ -346,6 +350,9 @@ placement keeping the suggestion, and corrections that stick.
   tile for yours, and the old plays stay until your tile is back in the rack. If a play was taken
   back and that letter is now on the square of a known tile, the loop keeps the known tile until
   then.
+- When two or more tiles are out of the rack, an opponent can play two clear letters beside
+  an unclear one in the same 2 x 2 block. The loop can take both letters for parts of the tile
+  in your hand and keep the old plays while the tiles are out.
 - With an empty bag, a submitted play looks like tiles that are only placed, if the game does not
   highlight the last move. The loop then says "Waiting for board" until the board or the rack
   changes. An unclear tile that had no tile beside it counts as a label there.

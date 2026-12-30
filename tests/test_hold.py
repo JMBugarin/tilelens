@@ -542,6 +542,8 @@ def test_an_opponents_move_is_not_taken_for_a_lifted_tile(new, unclear):
     "lifted, new",
     [
         ("L", played("L")),
+        ("L", maybe_blank("L", "O")),
+        ("?", maybe_blank("C", "L")),
         ("?", played("C", blank=True)),
         ("?", played("C")),  # a game can draw a placed blank like any tile
         ("unclear", played("C")),
@@ -2116,3 +2118,66 @@ def test_a_hold_ends_when_its_view_was_placed_wrongly():
     tick(12)
     assert ctrl.hold is None and set(ctrl.memory.tiles) == set(CAT_BELOW)
     assert ctrl.snapshot.board.get(8, 5) == ("A", True) and ctrl.snapshot.result.moves
+
+
+@pytest.mark.parametrize("second", ["O", "L"])
+def test_a_possible_blank_c_cannot_be_the_lifted_l(second):
+    rec, ctrl, tick = make("TAXEL")
+    board = {(6, 6): "A", (6, 7): "T"}
+    rec.current = reading("TAXEL", board)
+    tick(12)
+    rec.current = reading("TAXE", board)
+    tick(6)
+    assert ctrl.snapshot.showing_result
+    rec.current.cells[6][5] = maybe_blank("C", second)
+    tick()
+    assert not ctrl.snapshot.showing_result
+    tick(11)
+    snap = ctrl.snapshot
+    assert snap.showing_result and snap.rack == Counter("TAXE")
+    assert list(snap.unsure) == [("cell", (6, 5), "C", ("C", "c"))]
+
+
+@pytest.mark.parametrize("letter", ["C", "L"])
+def test_a_possible_blank_must_fit_the_held_rack(letter):
+    rec, ctrl, tick = make("TAXEL")
+    board = {(6, 6): "A", (6, 7): "T"}
+    rec.current = reading("TAXEL", board)
+    tick(12)
+    assert ctrl.hold_move(0)
+    rec.current = reading("TAXE", board)
+    tick(6)
+    rec.current.cells[6][5] = maybe_blank(letter, "L" if letter == "C" else "O")
+    tick(49)
+    assert ctrl.hold is not None
+    tick(21)
+    assert (ctrl.hold is not None) == (letter == "L")
+
+
+def test_a_k_of_an_unknown_color_cannot_be_the_lifted_o():
+    rec, ctrl, tick = make()
+    board = {(6, 6): "A", (6, 7): "T"}
+    rec.current = reading("CATSO", board)
+    tick(12)
+    rec.current = reading("CATS", board)
+    tick(6)
+    assert ctrl.snapshot.showing_result
+    rec.current.cells[6][5] = replace(of_another_color("K"), candidates=("K", "O"))
+    tick()
+    assert not ctrl.snapshot.showing_result
+
+
+@pytest.mark.parametrize("rack", ["CATSO", "CATXY"])
+def test_one_clear_change_after_a_doubt_does_not_end_a_hold(rack):
+    rec, ctrl, tick = make()
+    board = {(6, 6): "A", (6, 7): "T"}
+    rec.current = reading("CATSO", board)
+    tick(12)
+    assert ctrl.hold_move(0)
+    rec.current = reading("CATSX", board)
+    tick(10)
+    rec.current = reading(rack, {**board, (6, 5): "C"} if rack == "CATSO" else board)
+    tick()
+    rec.current = reading("CATSO", board)
+    tick(12)
+    assert ctrl.hold is not None

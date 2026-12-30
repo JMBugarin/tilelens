@@ -85,7 +85,7 @@ def tile_answers(cell: CellRead) -> tuple[str, tuple[str, ...]]:
 
 def _look(reading: Reading) -> tuple:
     """All of a reading that decides what the player is shown and asked."""
-    return reading.signature(), reading.guesses()
+    return reading.signature(), reading.guesses(), reading.rack_order()
 
 
 def _alone(some: list[set], others: list[set]) -> list[int]:
@@ -141,8 +141,10 @@ def _looks(reading: Reading) -> tuple[Counter, list[set]]:
 
 def _shows(cell: CellRead) -> set:
     """What the tile on a square can be in the rack. A blank can show any letter."""
-    if cell.uncertain:
+    if cell.unclear_letter:
         return {BLANK, cell.letter, *cell.candidates}
+    if cell.only_blank or cell.only_color:
+        return {BLANK, cell.letter}
     return {BLANK} if cell.blank else {BLANK, cell.letter}
 
 
@@ -179,6 +181,7 @@ class HeldPlay:
     short_frames: int = 0
     other: float | None = None  # another position is on the board: how long that must last
     other_frames: int = 0
+    clear_frames: int = 0
     other_since: float = 0.0
     unseen_since: float | None = None
 
@@ -508,7 +511,13 @@ class LiveController:
         # an unclear tile can look different from frame to frame; only a look that lasts counts
         same_guesses = guesses == self._stable_guesses or self._guess_count < self.stable_frames
         shown = self._snapshot.status != Status.READING and not self._force
-        if sig == self._stable_sig and shown and same_guesses:
+        # Search ignores shuffles, but the check window teaches by rack slot.
+        shuffled = (
+            self._snapshot.status == Status.CHECK
+            and self._check_reading is not None
+            and reading.rack_order() != self._check_reading.rack_order()
+        )
+        if sig == self._stable_sig and shown and same_guesses and not shuffled:
             return
         if self._count >= self.stable_frames:
             self._force = False
@@ -592,7 +601,7 @@ class LiveController:
             hold.short = len(reading.rack) < hold.rack_size
             other = self._left_held_position(reading)
             if None in (other, hold.other):
-                hold.other_frames = 0
+                hold.other_frames = hold.clear_frames = 0
             hold.other = other
         elif hold.unseen_since is not None:
             self._held_unseen(now)
@@ -607,7 +616,11 @@ class LiveController:
         if not hold.other_frames:
             hold.other_since = now
         hold.other_frames += 1
-        if hold.other_frames >= self.stable_frames and now - hold.other_since >= hold.other:
+        if hold.other == 0:
+            hold.clear_frames += 1
+        if hold.other_frames >= self.stable_frames and (
+            hold.clear_frames >= 2 or now - hold.other_since >= HAND_AFTER
+        ):
             self.release_hold("another position is on the board")
 
     def _left_held_position(self, reading: Reading) -> float | None:
@@ -1234,7 +1247,7 @@ class LiveController:
                     # an unclear read of a known tile is fine; a new tile-like glyph is not
                     if was is None and cell.letter is not None:
                         news.unclear.add((r, c))
-                        if cell.only_color and self._touches_tile(reading, r, c, SHAPES):
+                        if not cell.unclear_letter and self._touches_tile(reading, r, c, SHAPES):
                             news.shown[(r, c)] = _shows(cell)
                     elif was is not None and cell.is_other(was[0]) and not hand:
                         news.changed.add((r, c))

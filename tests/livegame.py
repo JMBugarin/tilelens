@@ -145,6 +145,7 @@ class Reader:
         )
         self.locates = 0
         self.taught = set()
+        self.faults = []
         self.numbers = set()  # the tiles whose printed number was read
         self.most = None  # copies of a letter in the set; more of them need a check
         self.says = None  # or the warnings that another reader gave
@@ -226,8 +227,11 @@ class Reader:
         view = self.view(frame)
         for square, _ in board_fixes.items():
             self.taught |= {t.id for sq, t, _ in view.tiles if sq == square}
-        for i in rack_fixes or {}:
-            self.taught.add(view.rack[i].id)
+        for i, letter in (rack_fixes or {}).items():
+            tile = view.rack[i]
+            if letter != tile.letter:
+                self.faults.append(f"taught {letter} for {tile.letter} in rack slot {i}")
+            self.taught.add(tile.id)
 
 
 class ViewReader(Reader):
@@ -284,8 +288,7 @@ class ViewReader(Reader):
         for square, fix in board_fixes.items():
             shapes = [(sq, t.letter) for sq, t, _ in view.tiles if sq == square]
             self.fixes.update(dict.fromkeys(shapes, fix))
-        for i in rack_fixes or {}:
-            self.taught.add(view.rack[i].id)
+        super().learn_from_corrections(frame, reading, {}, rack_fixes)
 
     def board_confirmed(self, reading, guessed=()):
         for shape in [s for s in self.unconfirmed if s[0] not in guessed]:
@@ -341,7 +344,6 @@ class Game:
         self.more = more
         self.place, self.label, self.top, self.cut = (0, 0), None, None, None
         self.resized = False
-        self.checking = None, None  # a reading that needs a check, and its view
         self.checked = ()  # the position that the player checked, then and when it was applied
         self.log = []
         self.shots = []
@@ -360,7 +362,6 @@ class Game:
         self.at = None  # and the table then
         self.held = None
         self.counted = False  # the loop knew all tiles before the player put some down
-        self.faults = []
         self.lost = 0  # answers that still applied when the loop asked again
         self.board, self.placed, self.hand = {}, {}, None
         self.fresh, self.dim, self.over = frozenset(), frozenset(), ()
@@ -368,6 +369,7 @@ class Game:
         self.rack, self.last_play = self.deal(RACK), None
         see = ViewReader(self.shots, blind) if follows else Reader(self.shots, knows_color)
         self.reader = see
+        self.faults = self.reader.faults
         self.reader.most = 3 if checks else None
         self.ctrl = self.controller(self.reader, self.rng.choice((0, 0, 1, 3)))
 
@@ -465,8 +467,6 @@ class Game:
     def note(self, view):
         """What the loop may keep: tiles it showed rightly, and numbers it could read."""
         ctrl, snap = self.ctrl, self.ctrl.snapshot
-        if snap.reading is not self.checking[0]:
-            self.checking = snap.reading, view
         if not view.hidden and not ctrl.paused:
             now = {t.id for _, t, submitted in view.tiles if submitted}
             if self.on_board - now:
@@ -851,7 +851,7 @@ class Game:
 
     def check(self):
         """The player fills in the check window. The game can go on while it is open."""
-        asked, view = self.checking
+        asked, view = self.ctrl.snapshot.reading, self.view()
         if asked is None:
             return
         there = {sq: (t, submitted) for sq, t, submitted in view.tiles}
@@ -1082,7 +1082,7 @@ class Game:
         """As unsubmitted(), or one tile in the hand makes up to 2 x 2 squares unclear and shows its
         letter on one of them, but not in the color of a tile that was put down. If that color is
         not known, what shows there can be any tile."""
-        unclear = {sq for sq, t, _ in view.tiles if view.doubt(t) and view.sees(sq)}
+        unclear = {sq for sq, t, _ in view.tiles if view.doubt(t) == "letter" and view.sees(sq)}
         out = self.base[1] - Counter(t.letter for t in view.rack)
         known = self.reader.knows_color
         put_down = self.placed if known and not self.follows else ()
@@ -1105,10 +1105,16 @@ class Game:
         board, rack = self.base
         hidden = {*hand, *self.lone(view)}
         out = rack - Counter(t.letter for t in view.rack if not self.unclear(view, t))
-        now = {sq: face(t) for sq, t, _ in view.tiles if view.sees(sq)}
+        now = {sq: t for sq, t, _ in view.tiles if view.sees(sq)}
         new = {sq: t for sq, t in now.items() if board.get(*sq) is None and sq not in hidden}
-        letters = Counter("?" if t[1] else t[0] for t in new.values())
-        odd = sum((letters - out).values()) > out["?"] + self.doubts(view)
+        letters = Counter(
+            "?" if t.blank and view.doubt(t) != "blank" else t.letter
+            for t in new.values()
+            if view.doubt(t) != "letter"
+        )
+        # Each missing blank can cover one tile, including a certain blank.
+        blanks = out.pop("?", 0)
+        odd = sum((letters - out).values()) > blanks + self.size() - sum(rack.values())
         gone = any(view.sees((t.row, t.col)) and (t.row, t.col) not in now for t in board.tiles())
         return not gone and not odd and len(new) + bool(hand) <= self.size() - len(view.rack)
 
@@ -1140,14 +1146,6 @@ class Game:
 
     def size(self):
         return self.ctrl._confirmed_rack_size
-
-    def doubts(self, view):
-        """Rack tiles that were unclear, and new tiles that are, can be any letter."""
-        return (
-            self.size()
-            - sum(self.base[1].values())
-            + sum(bool(view.doubt(t)) for sq, t, _ in view.tiles if self.base[0].get(*sq) is None)
-        )
 
     def holds(self, view, got):
         """The held play stays while the board and all the player's tiles are as they were, or
