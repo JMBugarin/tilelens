@@ -119,9 +119,11 @@ nothing. Click the card again to go on with the tiles that are left.
 **You stop it** when you move the mouse, press Escape or press a mouse button, and when the board
 moves. A tile in the air goes back to its place in the rack first, which takes about 0.7 seconds.
 If the rack moved too, the other rack tiles or the board tell where that place is now. The last
-tile has no others beside it. Squares that are newly hidden around its old place show that the
-rack is still there. If nothing shows it, and the old place can lie over the board now, TileLens
-lets the tile go beside the board, and from there it goes back to the rack too.
+tile has no others beside it. If the board lies under its old place now, TileLens holds the tile
+over the middle of the board for half a second and looks at that place. A square in view there
+shows that the rack moved with the board. No square in view shows that the rack is still there.
+If TileLens cannot tell, it lets the tile go beside the board, and from there it goes back to the
+rack too.
 TileLens then looks for the rack where it was, because you can pan and zoom the board alone, and
 beside the board, because the whole window can move. So the next click goes on.
 
