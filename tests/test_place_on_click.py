@@ -298,6 +298,17 @@ def test_a_board_that_moves_under_the_hand_stops_it(start):
     assert not p.hand.down and p.panel.banner.text().startswith("The board moved")
 
 
+def test_changes_that_the_hand_makes_do_not_count_against_the_hold(start, monkeypatch):
+    p = start()
+    p.click(p.panel.cards[0])
+    p.until(lambda: p.hand.down)
+    hold = p.session.controller.hold
+    hold.other_frames = hold.clear_frames = 2
+    monkeypatch.setattr(p.session.controller, "tick", lambda: None)
+    p.session._look()
+    assert hold.other_frames == hold.clear_frames == 0
+
+
 def test_a_panel_over_a_square_is_named(start):
     p = start()
     target = p.moves[0].tiles[0]
