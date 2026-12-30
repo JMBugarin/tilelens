@@ -144,3 +144,131 @@ def test_the_placing_benchmark_starts_each_play_at_its_time(placing, monkeypatch
     assert all(2000.5 < at < 2010 for at in began)
     assert {kind for _, _, kinds, *_ in plays for kind in kinds} >= {"across", "down"}
     assert not any(wrong for *_, wrong in plays)
+
+
+@pytest.mark.parametrize(
+    "name,metrics",
+    [
+        ("pages-next", {"next_position"}),
+        ("pages-initial", {"search_three", "search_thirty", "first_three", "whole_list"}),
+        ("pages-paired", {"search_three", "search_thirty", "first_three", "whole_list"}),
+        ("panel-paired", {"board_to_panel"}),
+    ],
+)
+def test_published_pairs_keep_the_samples_for_both_versions(name, metrics):
+    from statistics import median
+
+    path = Path(__file__).parents[1] / "benchmarks" / "results" / f"{name}.json"
+    report = json.loads(path.read_text())
+    assert report["base"] == "e2e19d0"
+    assert len(report["pairs"]) == (5 if name.startswith("pages-") else 2)
+    for pair in report["pairs"]:
+        assert pair["before"].keys() == pair["after"].keys()
+        for scenario, before in pair["before"].items():
+            after = pair["after"][scenario]
+            assert before.keys() == after.keys() == metrics
+            for metric in metrics:
+                assert len(before[metric]["samples_ms"]) == len(after[metric]["samples_ms"])
+                for result in (before[metric], after[metric]):
+                    samples = result["samples_ms"]
+                    assert min(samples) > 0 and len(samples) == result["n"]
+                    assert round(median(samples), 2) == result["median_ms"]
+
+
+def test_performance_tables_match_the_paired_samples():
+    import re
+    from statistics import median
+
+    root = Path(__file__).parents[1]
+    doc = (root / "docs/performance.md").read_text()
+    results = root / "benchmarks/results"
+    for name in re.findall(r"\]\(\.\./benchmarks/results/([^)]+)\)", doc):
+        assert (results / name).is_file()
+
+    def pairs(name):
+        return json.loads((results / f"{name}.json").read_text())["pairs"]
+
+    def summary(values):
+        ordered = sorted(values)
+        return [median(values), ordered[round(0.95 * (len(values) - 1))], max(values)]
+
+    def rows(header):
+        table = doc.split(f"| {header} |", 1)[1].split("\n\n", 1)[0]
+        return [
+            [cell.strip() for cell in row.strip("|").split("|")] for row in table.splitlines()[2:]
+        ]
+
+    def times(values):
+        return [f"{value:.2f}" for value in values]
+
+    pages = pairs("pages-paired")
+    initial = pairs("pages-initial")
+    following = pairs("pages-next")
+    solver = []
+    later = []
+    worker = []
+    comparison = []
+    interrupted = []
+    for name in pages[0]["before"]:
+
+        def pooled(data, side, metric, scenario=name):
+            return [value for pair in data for value in pair[side][scenario][metric]["samples_ms"]]
+
+        short = pooled(pages, "after", "search_three")
+        long = pooled(pages, "after", "search_thirty")
+        first = pooled(pages, "after", "first_three")
+        base = pooled(pages, "before", "first_three")
+        whole = pooled(pages, "after", "whole_list")
+        label = name.capitalize()
+        solver.append(
+            [
+                label,
+                str(len(short)),
+                *times(
+                    [median(pooled(pages, "before", "search_three")), median(short), median(long)]
+                ),
+            ]
+        )
+        later.append([label, *times(summary(long) + summary(whole))])
+        worker.append([label, *times(summary(base) + summary(first))])
+        interrupted.append(
+            [
+                label,
+                *times(
+                    summary(pooled(following, "before", "next_position"))
+                    + summary(pooled(following, "after", "next_position"))
+                ),
+            ]
+        )
+        comparison.append(
+            [
+                label,
+                *times(
+                    [
+                        median(pooled(initial, "before", "first_three")),
+                        median(pooled(initial, "after", "first_three")),
+                        median(base),
+                        median(first),
+                        median(whole),
+                    ]
+                ),
+            ]
+        )
+    assert rows("Solver scenario") == solver
+    assert rows("Later plays scenario") == later
+    assert rows("First three scenario") == worker
+    assert rows("Next position") == interrupted
+    assert rows("Delivery scenario") == comparison
+    expected = []
+    for i, pair in enumerate(pairs("panel-paired"), 1):
+        samples = [
+            pair[side]["seed 3"]["board_to_panel"]["samples_ms"] for side in ("before", "after")
+        ]
+        expected.append(
+            [
+                str(i),
+                "Base" if next(iter(pair)) == "before" else "Branch",
+                *[f"{stat(s):.2f} ms" for stat in (median, max) for s in samples],
+            ]
+        )
+    assert rows("Pair") == expected

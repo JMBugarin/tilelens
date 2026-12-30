@@ -599,3 +599,93 @@ def test_auto_place_beside_the_board_and_remembers_a_drag(qapp, plays):
     panel.reset_user_position()
     assert not panel.user_moved
     panel.close()
+
+
+@pytest.mark.parametrize("coverage", [Coverage.FULL, Coverage.PARTIAL])
+@pytest.mark.parametrize("compact", [False, True])
+@pytest.mark.parametrize("complete", [False, True])
+def test_panel_reports_search_and_coverage_on_every_page(qapp, plays, coverage, compact, complete):
+    panel = GlassPanel()
+    panel.set_compact(compact)
+    panel.show()
+    moves = many(plays, 8)
+    for count, selected in [(3, 0), (5, 0), (5, 3), (8, 7)]:
+        result = SearchResult(moves[:count], complete, 100, 0.01)
+        panel.show_snapshot(snap(plays, result=result, coverage=coverage), selected)
+        if compact and complete:
+            assert panel._bar.notice.isHidden()
+            assert panel._bar.where.isVisible()
+            continue
+        label = panel._bar.notice if compact else panel.subtitle
+        assert label.isVisible()
+        assert ("found so far" in label.text()) == (not complete)
+        assert ("in view" in label.text()) == (coverage == Coverage.PARTIAL)
+        if not complete:
+            assert QFontMetricsF(label.font()).horizontalAdvance(label.text()) <= label.width()
+    panel.close()
+
+
+@pytest.mark.parametrize("scale", [0.85, 1.0, 1.5])
+@pytest.mark.parametrize("compact", [True, False])
+@pytest.mark.parametrize("coverage", [Coverage.FULL, Coverage.PARTIAL, Coverage.TRACKING])
+@pytest.mark.parametrize("complete", [True, False])
+def test_play_details_stay_visible_with_search_status(
+    qapp, plays, scale, compact, coverage, complete
+):
+    from tilelens.ui.cards import where_text
+
+    panel = GlassPanel()
+    panel.set_scale(scale)
+    panel.set_compact(compact)
+    panel.show()
+    for word in ("OX", "QUIZZIFICATIONS", "W" * 15):
+        moves = [dataclasses.replace(plays[i % 3], word=word, score=128) for i in range(30)]
+        result = SearchResult(moves, complete, 100, 0.01)
+        for held in (True, False):
+            lines = []
+            for at in (0, 29):
+                state = snap(
+                    plays,
+                    result=result,
+                    coverage=coverage,
+                    held=at if held else None,
+                    detail=HELD if held else "",
+                )
+                panel.show_snapshot(state, at)
+                qapp.processEvents()
+                if compact:
+                    bar = panel._bar
+                    place = where_text(moves[at]).rsplit(" · ", 1)[0]
+                    assert bar.where.text() == f"{at + 1} of 30 · {'holding' if held else place}"
+                    lines.append(bar.where.text())
+                    labels = [bar.word, bar.where]
+                    if not complete:
+                        labels.append(bar.notice)
+                        assert "found so far" in bar.notice.text()
+                    else:
+                        assert bar.notice.isHidden()
+                else:
+                    labels = [panel.cards[at % 3].word, panel.subtitle]
+                    assert ("found so far" in panel.subtitle.text()) == (not complete)
+                assert labels[0].text() == word
+                for label in labels:
+                    assert label.isVisible()
+                    assert (
+                        QFontMetricsF(label.font()).horizontalAdvance(label.text()) <= label.width()
+                    ), label.text()
+            if compact:
+                assert lines[0] != lines[1]
+    panel.close()
+
+
+@pytest.mark.parametrize("coverage", [Coverage.FULL, Coverage.PARTIAL, Coverage.TRACKING])
+@pytest.mark.parametrize("compact", [True, False])
+def test_empty_interrupted_search_is_inconclusive(qapp, plays, coverage, compact):
+    panel = GlassPanel()
+    panel.set_compact(compact)
+    panel.show()
+    panel.show_snapshot(snap(plays, result=SearchResult([], False, 0, 0), coverage=coverage), 0)
+    title = panel._bar.status if compact else panel.empty.title
+    assert title.isVisible() and "Search incomplete" in title.text()
+    assert "No word fits" not in panel.empty.reason.text()
+    panel.close()

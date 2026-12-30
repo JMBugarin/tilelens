@@ -1,6 +1,8 @@
 """The answer "Not a tile": the square counts as empty, or the rack place as no tile, and the same
 picture is not asked about again until the player rescans."""
 
+import copy
+import json
 from collections import Counter
 
 import cv2
@@ -19,8 +21,11 @@ from tilelens.vision.evaluate import calibrate_on
 from tilelens.vision.recognizer import Calibration, Recognizer
 
 ODD = (22, 32)  # an empty square beside the last letter of a word
+SIDE = (22, 25)  # the one before its first letter
 PITCH = 51.1454
 BOARD_AT = (-361.85, -383.59 - gameui.TOP)  # the first square on the picture of the board
+VIEW = (1.0, 0, gameui.TOP)  # of gameui.screen, if no other is given
+SMALLER = (0.9, 30, 150)
 
 
 class Game:
@@ -91,6 +96,17 @@ def without(square, img):
     return img
 
 
+def copied(source, square, img=None):
+    """The board with the picture of one square on another one."""
+    img = gameui.board() if img is None else img
+    (x, y), (x0, y0) = (
+        [round(BOARD_AT[i] + at[1 - i] * PITCH) for i in (0, 1)] for at in (square, source)
+    )
+    side = round(PITCH)
+    img[y : y + side, x : x + side] = img[y0 : y0 + side, x0 : x0 + side]
+    return img
+
+
 def test_the_square_is_empty_after_the_answer():
     game = Game(new_reader())
     frame = gameui.screen(bag_at=None, world=on_board(ODD))
@@ -138,11 +154,7 @@ def test_a_real_tile_on_the_square_is_read_later():
     game = Game(new_reader())
     game.show(gameui.screen(bag_at=None, world=on_board(ODD)))
     game.answer("cell", ODD)
-    img = gameui.board()
-    x, y = (round(BOARD_AT[i] + ODD[1 - i] * PITCH) for i in (0, 1))
-    side = round(PITCH)
-    from_ = round(BOARD_AT[0] + 27 * PITCH)  # the E of DENIED
-    img[y : y + side, x : x + side] = img[y : y + side, from_ : from_ + side]
+    img = copied((22, 27), ODD)  # the E of DENIED
     assert game.show(gameui.screen(bag_at=None, world=img)) == []
     assert game.at(ODD) == ("E", False)
 
@@ -156,6 +168,24 @@ def test_a_rescan_takes_the_answer_back():
     assert game.show(frame) == []
     game.loop.rescan(take_back=True)
     assert game.show(frame) == [("cell", ODD)]
+
+
+@pytest.mark.parametrize("answer", [NO_TILE, "E", "e"])
+def test_the_loop_tells_of_each_answer_and_of_each_one_taken_back(answer):
+    """The session writes the calibration to its file then."""
+    game, told = Game(new_reader()), []
+    cal = game.loop.recognizer.cal
+    game.loop.on_answers = lambda: told.append(len(cal.no_tiles))
+    assert not game.loop.confirm_tile("cell", ODD, answer)  # nothing is asked yet
+    game.show(gameui.screen(bag_at=None, world=on_board(ODD)))
+    assert told == []
+    assert game.loop.confirm_tile("cell", ODD, answer)
+    assert told == [answer == NO_TILE]
+    game.loop.rescan()
+    game.show(rack_screen())
+    assert game.loop.confirm_tile("rack", 2, NO_TILE)
+    game.loop.rescan(take_back=True)
+    assert told == [answer == NO_TILE, 1 + (answer == NO_TILE), 0]
 
 
 def test_a_known_tile_stays_under_a_picture_that_is_no_tile():
@@ -212,6 +242,121 @@ def test_a_rack_tile_can_be_named_a_blank():
     assert later.loop.snapshot.rack == Counter("AN?AIKW")
 
 
+def as_tile(answer):
+    """A small letter is a blank."""
+    return None if answer == NO_TILE else (answer.upper(), answer.islower())
+
+
+@pytest.mark.parametrize(
+    "square, answer, view",
+    [
+        (ODD, "e", VIEW),
+        (ODD, "e", (0.8, 60, 250)),
+        (ODD, "q", (1.4, -300, -200)),
+        (ODD, "E", (1.0, 60, 90)),
+        (ODD, "Z", (0.8, 60, 250)),
+        (ODD, "q", SMALLER),
+        (SIDE, "q", VIEW),
+        ((23, 27), "e", (1.0, 60, 90)),
+        ((21, 31), "x", (0.8, 60, 250)),
+        ((24, 29), "B", (1.4, -300, -200)),
+    ],
+)
+def test_what_a_square_was_named_is_kept_with_the_calibration(square, answer, view):
+    """A small letter names a blank. The loop that starts with the calibration knows the tile and
+    its game, as the loop of the answer does."""
+    game = Game(new_reader())
+    game.show(gameui.screen(bag_at=None, world=on_board(square)))
+    assert game.answer("cell", square, answer) == []
+    cal = Calibration.from_json(game.loop.recognizer.cal.to_json())
+    assert cal.to_json() == Calibration.from_json(cal.to_json()).to_json()
+    later, new = (Game(ViewReader(copy.deepcopy(cal), game.loop.recognizer.profile)) for _ in "ab")
+    assert later.loop.memory.tiles.keys() == game.loop.memory.tiles.keys()
+    assert later.loop.memory.tiles[square] == game.loop.memory.tiles[square]
+    tile = as_tile(answer)
+    first, frame = (gameui.screen(*v, bag_at=None, world=on_board(square)) for v in (VIEW, view))
+    for loop in (game, later):
+        assert loop.show(first) == [] and loop.at(square) == tile
+        assert loop.show(frame) == [] and loop.at(square) == tile
+    # in some views the reader takes the sign for something that lies over the square: a loop
+    # that never saw the square does not know it then, and it does not take another tile for it
+    assert new.show(frame) == [] and new.at(square) in (tile, "wall")
+    assert new.at(square) == tile or view not in (VIEW, SMALLER)
+
+
+@pytest.mark.parametrize(
+    "first, second",
+    [
+        ((ODD, "e"), (SIDE, "q")),
+        ((SIDE, "q"), (ODD, "e")),
+        ((SIDE, "E"), (ODD, "z")),
+        ((ODD, NO_TILE), (SIDE, "q")),
+        ((SIDE, "e"), (ODD, NO_TILE)),
+    ],
+)
+def test_each_named_square_is_kept_with_the_calibration(first, second):
+    """Two questions are on show, and the loop takes one answer in a look. The order of the
+    answers does not count."""
+    game = Game(new_reader())
+    frame = gameui.screen(bag_at=None, world=on_board(ODD, on_board(SIDE, text="%")))
+    assert sorted(game.show(frame)) == [("cell", SIDE), ("cell", ODD)]
+    assert game.answer("cell", *first) == [("cell", second[0])]
+    assert game.answer("cell", *second) == []
+    cal = Calibration.from_json(game.loop.recognizer.cal.to_json())
+    later = Game(ViewReader(cal, game.loop.recognizer.profile))
+    for loop in (game, later):
+        assert loop.show(frame) == []
+        assert [loop.at(square) for square, _ in (first, second)] == [
+            as_tile(answer) for _, answer in (first, second)
+        ]
+
+
+@pytest.mark.parametrize(
+    "key, entry",
+    [
+        ("known_tiles", [22, 32, "E"]),
+        ("known_tiles", [22, 32, "E", True, 51.0, None, 3]),
+        ("board_fixes", [22, 32, "E", True]),
+        ("board_fixes", [22, 32, "no picture", "E", True]),
+    ],
+)
+def test_a_damaged_answer_in_the_file_is_reported(key, entry):
+    data = json.loads(new_reader().cal.to_json())
+    data[key] = [entry]
+    with pytest.raises(ValueError):
+        Calibration.from_json(json.dumps(data))
+
+
+def test_a_named_square_that_the_board_does_not_have_is_left_out():
+    """The profile can give the board more or less room, and the calibration stays valid."""
+    game = Game(new_reader())
+    frame = gameui.screen(bag_at=None, world=on_board(ODD))
+    game.show(frame)
+    game.answer("cell", ODD, "e")
+    profile = game.loop.recognizer.profile
+    cal = Calibration.from_json(game.loop.recognizer.cal.to_json())
+    for far in [(profile.height, 2), (3, profile.width + 4)]:
+        cal.board_fixes[far], cal.known_tiles[far] = cal.board_fixes[ODD], cal.known_tiles[ODD]
+    later = Game(ViewReader(cal, profile))
+    assert list(cal.board_fixes) == [ODD]
+    assert later.loop.memory.tiles.keys() == game.loop.memory.tiles.keys()
+    assert later.show(frame) == [] and later.at(ODD) == ("E", True)
+
+
+def test_the_tiles_of_a_named_square_end_with_the_game():
+    """They tell the next start of TileLens which game the answer was for."""
+    game = Game(new_reader())
+    game.show(gameui.screen(bag_at=None, world=on_board(ODD)))
+    cal = game.loop.recognizer.cal
+    assert not cal.known_tiles and not cal.board_fixes
+    game.answer("cell", ODD, "e")
+    assert len(cal.known_tiles) == 19 and cal.known_tiles[ODD][:2] == ("E", True)
+    assert list(cal.board_fixes) == [ODD]
+    game.show(gameui.screen(bag_at=None, world=without((21, 23), on_board(ODD))))
+    assert not cal.known_tiles and not cal.board_fixes
+    assert game.at(ODD) == ("E", False)
+
+
 @pytest.fixture
 def by_hand():
     """The reader that is calibrated by hand, a drawn board, and an empty square on it that
@@ -251,6 +396,23 @@ def test_the_answers_are_kept_with_the_calibration(by_hand):
     cell = again.read(odd).cells[square[0]][square[1]]
     assert cell.no_tile and cell.letter is None
     assert np.allclose(again.cal.no_tiles[0].spot, reader.cal.no_tiles[0].spot)
+
+
+@pytest.mark.parametrize("answer", ["e", "E", "q", "S"])
+def test_the_reader_by_hand_reads_a_named_square_the_same_after_a_restart(by_hand, answer):
+    """It keeps no shape with the answer, so a blank counts only if the tile has the look of one.
+    The loop that starts with the calibration takes the square as the loop of the answer does."""
+    reader, img, square = by_hand
+    x, y = reader.grid_for(img).cell_rect(*square)[:2]
+    odd = symbol(img.copy(), x, y, 44)
+    game = Game(reader)
+    assert game.show(odd) == [("cell", square)]
+    assert game.loop.confirm_tile("cell", square, answer) and game.show(odd) == []
+    later = Game(Recognizer(Calibration.from_json(reader.cal.to_json()), reader.profile))
+    for _ in range(2):
+        assert later.show(odd) == [] and later.at(square) == game.at(square)
+        assert later.loop.memory.tiles.keys() == game.loop.memory.tiles.keys()
+    assert game.at(square)[0] == answer.upper()
 
 
 def test_the_status_stays_ready_while_answering():

@@ -251,11 +251,13 @@ class App:
         return dlg
 
     def shutdown(self) -> None:
-        if not self.demo:
-            self.settings.save()
-        self.session.stop()
-        if self.fake is not None:
-            self.fake.close()
+        try:
+            if not self.demo:
+                self.settings.save()
+        finally:
+            self.session.stop()
+            if self.fake is not None:
+                self.fake.close()
 
 
 def run(argv: list[str] | None = None, demo: bool = False) -> int:

@@ -1,6 +1,7 @@
 """The plays after the first three: found by a second search, and dropped with their position."""
 
 import queue
+import socket
 import time
 from dataclasses import replace
 from types import SimpleNamespace
@@ -142,11 +143,10 @@ def run_worker(monkeypatch, second):
         return second(result, generation) if top_k == PLAYS else result
 
     monkeypatch.setattr(MoveGenerator, "solve", patched)
-    monkeypatch.setattr(worker.sys, "setswitchinterval", lambda _seconds: None)
     jobs, results = queue.Queue(), queue.Queue()
     jobs.put((1, "a", EMPTY, "AEINRST", (), None))
     jobs.put(None)
-    worker._worker_main(str(PROFILE), None, jobs, results, generation, 10.0)
+    worker._worker_main(str(PROFILE), None, jobs, results.put, generation, 10.0)
     return [results.get_nowait() for _ in range(results.qsize())][1:]
 
 
@@ -206,3 +206,97 @@ def test_a_search_that_is_cut_short_has_no_later_plays():
         assert only.result.label == "best found so far" and not only.result.more
     finally:
         solver.close()
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("changed,delay", [(False, 0), (False, 15), (True, 5)])
+def test_later_plays_wake_the_panel_before_the_next_look(live, changed, delay):
+    qt = pytest.importorskip("PySide6.QtCore")
+    from PySide6.QtWidgets import QApplication
+
+    from tilelens.ui.session import LiveSession
+    from tilelens.ui.settings import Settings
+
+    app = QApplication.instance() or QApplication([])
+    session = LiveSession(Settings(hz=8), region_provider=lambda: None)
+    reader, writer = socket.socketpair()
+    live.solver.result_fd = reader.fileno()
+    session.controller = live.ctrl
+    session.solver = live.solver
+    live.ctrl.hz = 8
+    live.ctrl.on_update = session._on_update
+    updates = []
+    session.updated.connect(lambda snap: updates.append((qt.QThread.currentThread(), snap)))
+    try:
+        first = live.settle()
+        assert first.result.more and live.ctrl.interval() == 0.125
+        assert not session.panel.pager.next.isEnabled()
+        updates.clear()
+        session.timer.start(1000)
+        if changed:
+            move = live.game.opponent_move(frames=4)
+            next(move)
+
+        def finish():
+            live.solver.release = True
+            writer.send(b"!")
+
+        qt.QTimer.singleShot(delay, finish)
+        loop = qt.QEventLoop()
+        session.updated.connect(loop.quit)
+        qt.QTimer.singleShot(300, loop.quit)
+        loop.exec()
+        assert updates and all(thread == app.thread() for thread, _ in updates)
+        if changed:
+            assert all(snap.result is None for _, snap in updates)
+            assert not session.panel.calm
+        else:
+            assert session.panel.pager.next.isEnabled()
+            assert plays(session.snapshot) == all_plays(live)
+    finally:
+        session.stop()
+        reader.close()
+        writer.close()
+
+
+@pytest.mark.parametrize("rack", [None, "AEINR??", "TONES"])
+def test_closed_solver_has_no_results_or_descriptor(rack):
+    solver = ProcessSolver(PROFILE)
+    try:
+        assert solver.wait_ready(60)
+        if rack:
+            solver.submit("a", EMPTY, rack)
+    finally:
+        solver.close()
+    for _ in range(2):
+        assert solver.poll() == []
+        assert solver.result_fd is None
+        assert not solver.busy
+        solver.close()
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("action", ["stop", "reload"])
+def test_closing_during_a_look_does_not_resume_the_old_solver(live, action, monkeypatch, tmp_path):
+    widgets = pytest.importorskip("PySide6.QtWidgets")
+    from tilelens.ui.session import LiveSession
+    from tilelens.ui.settings import Settings
+
+    app = widgets.QApplication.instance() or widgets.QApplication([])
+    session = LiveSession(Settings(calibration=str(tmp_path / "missing.json")))
+    first = live.settle()
+    solver = ProcessSolver(PROFILE)
+    session.controller = live.ctrl
+    session.solver = live.ctrl.solver = solver
+    try:
+        assert solver.wait_ready(60)
+        session._watch_later(first)
+        monkeypatch.setattr(live.ctrl, "_observe", lambda now: getattr(session, action)())
+        monkeypatch.setattr(solver, "poll", lambda: pytest.fail("polled after close"))
+        session._tick()
+        assert session._later is None and not session.timer.isActive()
+        session._tick()
+        assert session._later is None and not session.timer.isActive()
+    finally:
+        session.stop()
+        app.processEvents()

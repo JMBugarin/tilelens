@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QObject, QPoint, QRectF, Qt, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QRectF, QSocketNotifier, Qt, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 
 from tilelens.capture.source import PermissionGate, ScreenSource
@@ -18,7 +18,7 @@ from tilelens.placing.plan import astray, view_of
 from tilelens.platforms import PlatformAdapter, Region
 from tilelens.rules.lexicon import Lexicon, WordListError, lexicon_for
 from tilelens.rules.profile import Profile, ProfileError, demo_profile_dir, load_profile
-from tilelens.state.controller import LiveController, Snapshot, Status
+from tilelens.state.controller import SOLVE_INTERVAL, LiveController, Snapshot, Status
 from tilelens.state.worker import InlineSolver, ProcessSolver
 from tilelens.ui import notify
 from tilelens.ui.design import Appearance
@@ -128,8 +128,11 @@ class LiveSession(QObject):
         self._words_seen = None
         self.needs_letters = None
         self._saved_mark = None
+        # the reader whose calibration is in a file, that file, and the calibration it has
+        self._kept: tuple = (None, None, None)
         self.selected = 0
         self._shown_pid: str | None = None
+        self._later: QSocketNotifier | None = None
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self._tick)
@@ -261,17 +264,30 @@ class LiveSession(QObject):
         if cal.profile_fingerprint != self.profile.fingerprint():
             self.message.emit("Saved calibration is for a different profile; please recalibrate.")
             return
-        self.recognizer = self._make_reader(cal)
+        self._read_with(cal, path)
+
+    def _still_for(self, cal: Calibration, path: Path) -> bool:
+        return (
+            path == self.calibration_path()
+            and cal.profile_fingerprint == self.profile.fingerprint()
+        )
 
     def _make_reader(self, cal: Calibration):
         if cal.auto and self.profile.appearance is not None:
             return ViewReader(cal, self.profile)
         return Recognizer(cal, self.profile)
 
-    def set_calibration(self, cal: Calibration) -> None:
-        cal.save(self.calibration_path())
-        self.settings.calibration = str(self.calibration_path())
+    def _read_with(self, cal: Calibration, path: Path) -> None:
+        """Use a calibration that this file has."""
+        text = cal.to_json()  # a new reader can change it
         self.recognizer = self._make_reader(cal)
+        self._kept = (self.recognizer, path, text)
+
+    def set_calibration(self, cal: Calibration) -> None:
+        path = self.calibration_path()
+        cal.save(path)
+        self.settings.calibration = str(path)
+        self._read_with(cal, path)
         if self.controller is not None:
             self.controller.set_recognizer(self.recognizer)
         else:
@@ -409,6 +425,10 @@ class LiveSession(QObject):
     def start(self) -> bool:
         if not self.ready_to_run:
             return False
+        cal = getattr(self.recognizer, "cal", None)
+        if self._kept[0] is not self.recognizer and isinstance(cal, Calibration):
+            # no file gave this reader: only what it learns from now on is saved
+            self._kept = (self.recognizer, self.calibration_path(), cal.to_json())
         if self.solver is None:
             if self.use_process and self.profile.source is not None:
                 self.solver = ProcessSolver(self.profile.source, self.settings.words)
@@ -430,6 +450,7 @@ class LiveSession(QObject):
         )
         self.controller.on_misaligned = self._clear_preview
         self.controller.on_event = self._log_event
+        self.controller.on_answers = self._save_calibration
         self._install_window_hooks()
         if self.adapter is not None:
             # stay over the game, on every Space, also after another app is clicked
@@ -457,7 +478,9 @@ class LiveSession(QObject):
         """Re-read the profile, word list and calibration after a settings change."""
         self.stop_placing("The settings changed", now=True)
         self.timer.stop()
+        unsaved = None if self._save_calibration() else (self.recognizer.cal, self._kept[1])
         if self.solver is not None:
+            self._stop_watching()
             self.solver.close()
             self.solver = None
         self.controller = None
@@ -473,14 +496,21 @@ class LiveSession(QObject):
             return
         self.recognizer = None
         self._load_words()
-        self._load_calibration()
+        if unsaved is not None and self._still_for(*unsaved):
+            # the file could not take it: go on with it, and a later save tries again
+            self.recognizer = self._make_reader(unsaved[0])
+            self._kept = (self.recognizer, unsaved[1], None)
+        else:
+            self._load_calibration()
         self.start()
         self.updated.emit(self.snapshot)
 
     def stop(self) -> None:
         self.stop_placing("TileLens is closing", now=True)
         self.timer.stop()
+        self._save_calibration()
         if self.solver is not None:
+            self._stop_watching()
             self.solver.close()
             self.solver = None
         self._offset_timer.stop()
@@ -497,34 +527,50 @@ class LiveSession(QObject):
     # loop
 
     def _tick(self) -> None:
-        if self.controller is None:
+        controller = self.controller
+        if controller is None or self.solver is None:
             return
         started = time.monotonic()
         try:
             self._look()
         finally:  # an error in one look does not stop the loop
-            # Count capture and recognition toward the frame period, but after a slow frame still
-            # leave this thread free for painting and clicks.
-            spent = time.monotonic() - started
-            interval = self.controller.interval()
-            if self.placing:
-                interval = min(interval, PLACING_LOOK)
-            pause = max(interval - spent, spent * MIN_REST)
-            self.timer.start(max(1, round(pause * 1000)))
+            if self.controller is controller and self.solver is not None:
+                self._schedule_look(started)
+
+    def _schedule_look(self, started: float) -> None:
+        # Count capture and recognition toward the frame period, but after a slow frame still
+        # leave this thread free for painting and clicks.
+        spent = time.monotonic() - started
+        interval = self.controller.interval()
+        if self.placing:
+            interval = min(interval, PLACING_LOOK)
+        pause = max(interval - spent, spent * MIN_REST)
+        if self._later is not None:
+            if getattr(self.solver, "fatal", None):
+                self._stop_watching()
+            else:
+                self._later.setEnabled(True)
+        elif self.snapshot.result and self.snapshot.result.more and self.solver.busy:
+            pause = min(pause, SOLVE_INTERVAL)
+        self.timer.start(max(1, round(pause * 1000)))
 
     def _look(self) -> None:
-        hold = self.controller.hold
+        controller = self.controller
+        hold = controller.hold
         if self.placing and hold is not None:
             hold.other_frames = hold.clear_frames = 0  # the hand checks the position itself
         try:
-            self.controller.tick()
+            controller.tick()
         except Exception:
-            self._failed += 1
-            if self.controller.hold is None or self._failed > FAILED_LOOKS:
-                self.controller.rescan()  # the frame counts as seen, but nothing read it
-            elif self._hand_works:  # before it starts, it waits for the next good look
-                self.stop_placing("A look at the game failed")
+            if self.controller is controller and self.solver is not None:
+                self._failed += 1
+                if controller.hold is None or self._failed > FAILED_LOOKS:
+                    controller.rescan()  # the frame counts as seen, but nothing read it
+                elif self._hand_works:  # before it starts, it waits for the next good look
+                    self.stop_placing("A look at the game failed")
             raise
+        if self.controller is not controller or self.solver is None:
+            return
         self._failed = 0
         if self._hand_works:
             self.placer.look(self._game_view())
@@ -582,15 +628,35 @@ class LiveSession(QObject):
             sum(len(v) for v in cal.empty_glyphs.values()),
             [n.spot for n in cal.no_tiles],
             len(cal.blanks),
+            [(square, len(fixes)) for square, fixes in cal.board_fixes.items()],
+            list(cal.known_tiles),
         )
-        if mark != self._saved_mark:
-            if self._saved_mark is not None:
-                with contextlib.suppress(OSError):
-                    cal.save(self.calibration_path())
+        if mark != self._saved_mark and self._save_calibration():
             self._saved_mark = mark
+
+    def _save_calibration(self) -> bool:
+        """Write the calibration in use to its file, unless the file has it as it is. The loop
+        calls this for each answer of the player and for each one taken back. False: the file
+        does not have it."""
+        cal = getattr(self.recognizer, "cal", None)
+        if not isinstance(cal, Calibration):
+            return True
+        if self._kept[0] is not self.recognizer:
+            self._kept = (self.recognizer, self.calibration_path(), None)
+        _, path, on_file = self._kept
+        text = cal.to_json()
+        if text != on_file:
+            try:
+                cal.save(path)
+            except OSError:
+                self._saved_mark = None  # the next look that saves tries again
+                return False
+            self._kept = (self.recognizer, path, text)
+        return True
 
     def _restart_solver(self) -> None:
         if self.solver is not None:
+            self._stop_watching()
             self.solver.close()
         self.solver = None
         if self.use_process and self.profile.source is not None:
@@ -659,7 +725,27 @@ class LiveSession(QObject):
             self._keep_rack(None)
             self._say("")
         self.refresh_overlay(snap)
+        self._watch_later(snap)
         self.updated.emit(snap)
+
+    def _stop_watching(self) -> None:
+        if self._later is not None:
+            self._later.setEnabled(False)
+            self._later.deleteLater()
+            self._later = None
+
+    def _watch_later(self, snap: Snapshot) -> None:
+        self._stop_watching()
+        if snap.result is None or not snap.result.more:
+            return
+        fd = getattr(self.solver, "result_fd", None)
+        if fd is not None:
+            self._later = QSocketNotifier(fd, QSocketNotifier.Type.Read, self)
+            self._later.activated.connect(self._later_ready)
+
+    def _later_ready(self) -> None:
+        self._later.setEnabled(False)
+        self.wake()
 
     # actions
 

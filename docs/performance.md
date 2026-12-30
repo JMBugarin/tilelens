@@ -38,6 +38,22 @@ the standard anchor, cross-check and left-part pruning. The mid-game median went
 1.9 ms. The slowest dense boards got slower: with two blanks, p95 went from 95 to 113 ms.
 The search has its own process, so a slow one doesn't hold up the capture loop.
 
+A separate [paired benchmark](../benchmarks/results/pages-paired.json) used two seeded games
+and reversed the order of `e2e19d0` and this branch on alternate runs. Each row counts the
+searches per revision and list length across five runs. The three timing columns give the
+median solver call in milliseconds for three plays before the change, three plays after it
+and 30 plays after it.
+
+| Solver scenario | Searches | Three before | Three after | Thirty after |
+| --- | ---: | ---: | ---: | ---: |
+| Opening, 7 tiles | 100 | 0.84 | 0.76 | 2.19 |
+| Mid-game, 7 tiles | 80 | 1.85 | 1.86 | 2.73 |
+| Dense, 5 tiles + 2 blanks | 50 | 16.10 | 15.90 | 23.97 |
+| Dense, 1 blank | 50 | 4.48 | 4.61 | 6.96 |
+| Late game, 2-4 tiles | 50 | 0.36 | 0.36 | 0.46 |
+
+The one-blank search median rose in all five pairs. The search algorithm is unchanged.
+
 On a real board the score bounds save more. `benchmarks/profile_solver.py` searched the same positions
 with `951a013`, the last commit before the bounds, and with `929ae90`. The board is the Discord capture
 in `tests/fixtures/discord`, played on by the program, with the ENABLE word list. Each cell is the median
@@ -63,38 +79,90 @@ to find them:
 
 Both are fast enough for the median. TileLens uses the second search, because the later plays are
 then ready before a click, also on a slow board. One search for 30 plays in place of both would
-make the first three slower: 3.6 ms in place of 2.1 ms for the mid-game median.
+make the first three slower. The mid-game median was 2.73 ms for 30 plays and 1.86 ms for three.
 
-| Scenario | Search when asked: median | p95 | Worst | Second search, list ready: median | p95 | Worst |
+The tables below pool individual samples from five pairs by scenario and revision, in
+milliseconds. For sorted samples indexed from zero, p95 uses the index nearest to
+0.95 × (sample count − 1), rounding ties to even. Worst is the largest sample.
+
+The [first three columns of times](../benchmarks/results/pages-paired.json) measure the
+search for 30 alone as an estimate of the wait after a click. The last three measure
+submission through delivery of the whole list by the worker, including both searches
+when there are three plays to extend.
+
+| Later plays scenario | On demand median | p95 | Worst | List ready median | p95 | Worst |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Opening, 7 tiles | 2.7 ms | 4.8 ms | 8.4 ms | 4.7 ms | 7.1 ms | 8.6 ms |
-| Mid-game, 7 tiles | 3.6 ms | 9.5 ms | 12.2 ms | 5.7 ms | 13.6 ms | 16.6 ms |
-| Dense, 5 tiles + 2 blanks | 20.4 ms | 142.9 ms | 188.5 ms | 49.1 ms | 167.0 ms | 197.5 ms |
-| Dense, 6 tiles + 1 blank | 9.1 ms | 39.1 ms | 48.3 ms | 16.4 ms | 46.0 ms | 57.1 ms |
-| Late game, 2 to 4 tiles | 0.5 ms | 1.4 ms | 1.9 ms | 1.3 ms | 2.3 ms | 2.4 ms |
+| Opening, 7 tiles | 2.19 | 3.88 | 5.79 | 3.70 | 6.66 | 8.62 |
+| Mid-game, 7 tiles | 2.73 | 8.63 | 8.94 | 5.54 | 18.35 | 19.04 |
+| Dense, 5 tiles + 2 blanks | 23.97 | 62.53 | 65.43 | 44.78 | 136.00 | 137.22 |
+| Dense, 1 blank | 6.96 | 33.70 | 35.79 | 13.14 | 72.79 | 73.95 |
+| Late game, 2-4 tiles | 0.46 | 1.27 | 1.29 | 1.21 | 2.67 | 2.69 |
 
-The left columns are the search alone (`bench_solver.py --games 12 --racks 8 --top 30`). The right
-columns are the time from a new position to the whole list, through the worker process
-(`bench_pages.py --games 6`). The panel takes the list at its next look, at most 0.1 s later while
-the game is active.
+The search for three plays itself did not change. The next table measures submission
+through the first worker response on [the base and the branch](../benchmarks/results/pages-paired.json).
+The pooled median rose by 0.07 ms on dense boards with one blank and fell in the other four cases.
 
-The first three plays, through the worker process, before and after this change:
-
-| Scenario | Before: median | p95 | After: median | p95 | After, second search interrupted: median | p95 |
+| First three scenario | Base median | p95 | Worst | Pipe median | p95 | Worst |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| Opening, 7 tiles | 1.4 ms | 2.6 ms | 1.6 ms | 2.7 ms | 3.7 ms | 4.9 ms |
-| Mid-game, 7 tiles | 2.3 ms | 6.1 ms | 2.5 ms | 6.0 ms | 3.0 ms | 6.6 ms |
-| Dense, 5 tiles + 2 blanks | 22.2 ms | 73.8 ms | 23.1 ms | 77.8 ms | 25.1 ms | 77.6 ms |
-| Dense, 6 tiles + 1 blank | 7.1 ms | 18.5 ms | 7.5 ms | 22.5 ms | 8.1 ms | 19.8 ms |
-| Late game, 2 to 4 tiles | 0.6 ms | 0.8 ms | 0.8 ms | 1.0 ms | 0.9 ms | 1.4 ms |
+| Opening, 7 tiles | 1.13 | 2.27 | 3.34 | 1.09 | 2.20 | 3.27 |
+| Mid-game, 7 tiles | 2.41 | 8.49 | 8.77 | 2.38 | 8.19 | 8.55 |
+| Dense, 5 tiles + 2 blanks | 18.14 | 66.42 | 67.56 | 17.86 | 66.59 | 67.51 |
+| Dense, 1 blank | 5.26 | 34.61 | 34.92 | 5.33 | 34.78 | 35.66 |
+| Late game, 2-4 tiles | 0.60 | 1.06 | 1.09 | 0.59 | 1.05 | 1.07 |
 
-The search for three plays itself did not change. The median time to the first three plays is up to
-1 ms longer, and up to 3 ms longer when a new position has to stop a second search.
-The time from the board to the panel does not change: two in-process runs with seed 3 gave medians of
-233 and 246 ms before, and 254 and 229 ms after.
+The [next-position runs](../benchmarks/results/pages-next.json) submit a new position as soon as
+the worker returns the first three plays for a dense board with two blanks. Both groups
+time the new submission through its first response. The base has finished the previous job,
+while the branch must cancel any remaining work on the longer list. The largest median
+increase was 2.20 ms for mid-game positions.
 
-Measured on December 28, 2026 at `6576d11`, on AC power. The raw JSON is in
-`benchmarks/results/pages.json`, `pages-before.json` and `solver-30-plays.json`.
+| Next position | Base median | p95 | Worst | Pipe median | p95 | Worst |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Opening, 7 tiles | 1.06 | 2.14 | 3.26 | 2.69 | 4.53 | 6.08 |
+| Mid-game, 7 tiles | 2.32 | 8.12 | 8.29 | 4.52 | 9.14 | 9.52 |
+| Dense, 5 tiles + 2 blanks | 17.37 | 65.10 | 65.75 | 17.97 | 66.60 | 68.22 |
+| Dense, 1 blank | 5.12 | 34.54 | 35.95 | 6.28 | 36.03 | 36.66 |
+| Late game, 2-4 tiles | 0.73 | 1.06 | 1.09 | 2.20 | 3.46 | 3.51 |
+
+In the [first comparison](../benchmarks/results/pages-initial.json), a queue thread sent the
+first three while the worker started the second search. Four of the five scenarios had a
+higher first-three median in every pair. The worker now writes the first result directly
+to a pipe before starting the next search. In the [repeat](../benchmarks/results/pages-paired.json)
+no scenario had a higher first-three median in every pair.
+
+The first four columns give pooled medians from submission to the first three plays for
+each comparison and its own baseline. The last gives the pooled median to the full list
+using the pipe.
+
+| Delivery scenario | Base | Queue | Base in repeat | Pipe | Whole list via pipe |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Opening, 7 tiles | 1.12 | 1.26 | 1.13 | 1.09 | 3.70 |
+| Mid-game, 7 tiles | 2.32 | 2.58 | 2.41 | 2.38 | 5.54 |
+| Dense, 5 tiles + 2 blanks | 17.69 | 17.84 | 18.14 | 17.86 | 44.78 |
+| Dense, 1 blank | 5.27 | 5.35 | 5.26 | 5.33 | 13.14 |
+| Late game, 2-4 tiles | 0.66 | 0.83 | 0.60 | 0.59 | 1.21 |
+
+On macOS the result pipe wakes the UI thread for a fresh look. At 8 Hz, the median from
+the end of the longer search to an enabled next arrow was 0.82 ms with the wake and
+85.82 ms without it. The slowest wake took 1.03 ms in [20 pairs](../benchmarks/results/panel-delivery-pipe.json)
+on one unchanged offscreen board. These times exclude display refresh.
+
+### Reproduce the paired runs
+
+Run each command separately on a quiet machine. The driver loads each revision from its
+own source directory. The first archive predates later plays and the second still uses the queue.
+
+```bash
+base=$(mktemp -d)
+queued=$(mktemp -d)
+git archive e2e19d0 | tar -x -C "$base"
+git archive 2ae7089 | tar -x -C "$queued"
+uv run python benchmarks/bench_paired.py --base "$base" --candidate "$queued" --mode pages --out benchmarks/results/pages-initial.json
+uv run python benchmarks/bench_paired.py --base "$base" --mode pages --out benchmarks/results/pages-paired.json
+uv run python benchmarks/bench_paired.py --base "$base" --mode next --out benchmarks/results/pages-next.json
+uv run python benchmarks/bench_paired.py --base "$base" --mode panel --out benchmarks/results/panel-paired.json
+QT_QPA_PLATFORM=offscreen uv run python benchmarks/bench_delivery.py --out benchmarks/results/panel-delivery-pipe.json
+```
 
 ## Correctness checks
 
@@ -162,6 +230,20 @@ worst.
   OpenCV 5.0.0.93, NumPy 2.5.4, mss 10.2.0. The raw JSON is in
   `benchmarks/results/e2e-inproc.json` and `benchmarks/results/e2e-screen.json` (seed 3), and in
   `e2e-inproc-seed4.json` and `e2e-screen-seed4.json` beside them.
+
+The [paired offscreen replay](../benchmarks/results/panel-paired.json) times the last stable
+frame of a change in the synthetic game through the matching update of the panel. Each run
+uses seed 3, six events and five measured changes. The controller reads frames at 10 Hz,
+checks stability and starts the solver on the second equal frame. The timing depends on
+when the next capture falls relative to the change.
+
+| Pair | First version run | Base median | Branch median | Base worst | Branch worst |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 1 | Base | 265.63 ms | 264.72 ms | 309.88 ms | 341.48 ms |
+| 2 | Branch | 266.02 ms | 267.56 ms | 340.01 ms | 341.90 ms |
+
+The median fell in one pair and rose in the other. The worst sample was slower on the branch
+in both pairs. These short runs do not establish a bound on latency.
 
 ## Letter League captures
 

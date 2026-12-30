@@ -746,11 +746,26 @@ class ViewReader:
         self.stamp_memory: dict[tuple[int, int, str], int] = {}
         self.unconfirmed: set[tuple[int, int, str]] = set()  # numbers since the last confirmed look
         self.known_values: dict[str, int] = dict(profile.letter_values)
-        # what the player said a square or rack tile shows, kept with the glyph it was said of
-        self.board_fixes: dict[tuple[int, int], list[tuple[np.ndarray, str | None, bool]]] = {}
         self.answers = 0  # how often board_fixes changed
+        # the profile can give the board another size than it had when the calibration was saved
+        self.board_fixes = {
+            (r, c): fixes
+            for (r, c), fixes in self.board_fixes.items()
+            if 0 <= r < profile.height and 0 <= c < profile.width
+        }
+        # what the player said a rack tile shows, kept with the glyph it was said of
         self.rack_fixes: list[tuple[np.ndarray, str]] = []
         self.rack_memory: list[tuple[np.ndarray, str]] = []
+
+    @property
+    def board_fixes(self) -> dict[tuple[int, int], list[tuple[np.ndarray, str | None, bool]]]:
+        """What the player said a square shows, kept with the glyph it was said of. The
+        calibration has them, so they are there after a restart too."""
+        return self.cal.board_fixes
+
+    @board_fixes.setter
+    def board_fixes(self, fixes: dict) -> None:
+        self.cal.board_fixes = fixes
 
     def _ring_colors(self, img: np.ndarray, grid: Grid, cells: list[tuple[int, int]]):
         """Ring colors of cells; a square that looks as it did at the last call keeps its color."""
