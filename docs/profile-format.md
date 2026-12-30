@@ -111,6 +111,10 @@ first = [-4.4, -8.0]
 step = [1.1, 1.2]
 ```
 
+TileLens clicks a letter only if a look at the game tells where the middle of the whole rack is,
+with its empty places. The tiles that are left in the rack do not tell it. The readers of
+TileLens do not tell it yet, so the panel asks you to choose the letter.
+
 Check a profile with:
 
 ```bash

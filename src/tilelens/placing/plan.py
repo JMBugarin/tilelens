@@ -43,6 +43,9 @@ class View:
     guesses: dict[Square, str] = field(default_factory=dict, compare=False)
     # the middle of a rack tile that the game holds selected after a click, if a look can tell
     picked: Point | None = None
+    # the middle of the whole rack with its empty places, and the width of one tile, if a look
+    # can tell
+    whole_rack: tuple[Point, float] | None = None
 
 
 @dataclass(frozen=True)

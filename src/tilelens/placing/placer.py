@@ -317,7 +317,6 @@ class Placer:
         for step in steps:
             self._check_window(step.start, f"the {step.letter} in your rack")
             self._check_window(step.end, f"square {square_name(*step.square)}")
-        whole = view.rack if len(steps) == len(self.play.tiles) else ()
         self.left = len(steps)
         tries: Counter = Counter()
         while steps:
@@ -338,7 +337,7 @@ class Placer:
                     self._lies.add(step.square)
                     self.left = len(steps) - 1
                     if step.blank:
-                        view = yield from self._name_blank(step, whole, view)
+                        view = yield from self._name_blank(step, view)
             view, steps = yield from self._steps(view)
         for tile in self.play.tiles:
             if tile.blank and view.tiles.get((tile.row, tile.col)) == BLANK:
@@ -493,21 +492,14 @@ class Placer:
             tiles[step.square] = step.letter.lower() if step.blank else step.letter
         return replace(view, tiles=tiles)
 
-    def _name_blank(self, step: Step, whole, view: View) -> Iterator[float]:
+    def _name_blank(self, step: Step, view: View) -> Iterator[float]:
         yield ASKS
         if self.way.blank == "type":
             before, _ = yield from self._sure(self._plan)
             self._gate(None)
             self.hand.type(step.letter)
-        elif self.way.blank == "click" and whole and step.letter in self.way.picker:
-            right, down = self.way.picker[step.letter]
-            xs, size = [t.at[0] for t in whole], whole[0].width
-            at = ((min(xs) + max(xs)) / 2 + right * size, whole[0].at[1] + down * size)
-            yield from self._glide(at)
-            yield REST
-            before, _ = yield from self._sure(self._plan)
-            self._gate(at, f"the letter {step.letter}")
-            yield from self._click(at)
+        elif self.way.blank == "click" and step.letter in self.way.picker:
+            before = yield from self._click_letter(step)
         else:
             raise CannotPlace(_choose(step.letter))
         was = before.tiles.get(step.square), before.guesses.get(step.square)
@@ -523,6 +515,33 @@ class Placer:
             if letter == step.letter or (letter is None and self.clock() > start + STAYS):
                 return view
         raise CannotPlace(_choose(step.letter))
+
+    def _click_letter(self, step: Step) -> Iterator[float]:
+        """Click the letter of this blank in the list of the game. The look after the last
+        movement tells where that letter is. If no look tells, the player chooses it."""
+        at, until = None, self.clock() + LANDS
+        while True:
+            view, (to, reach) = yield from self._sure(lambda view: self._listed(view, step))
+            if at is not None and _near(at, to, reach):
+                break
+            if self.clock() >= until:
+                raise CannotPlace(_choose(step.letter))
+            at = to
+            yield from self._glide(at)
+            yield REST
+        self._gate(at, f"the letter {step.letter}")
+        yield from self._click(at)
+        return view
+
+    def _listed(self, view: View, step: Step) -> tuple[Point, float]:
+        """Where this look has the letter of the blank in the list of the game, and how far from
+        there the pointer is still on it."""
+        self._plan(view)
+        if view.whole_rack is None:
+            raise CannotPlace(_choose(step.letter))
+        (x, y), size = view.whole_rack
+        right, down = self.way.picker[step.letter]
+        return (x + right * size, y + down * size), AIM * size
 
     # movements
 

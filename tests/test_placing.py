@@ -167,7 +167,9 @@ def truth(game, unclear=()):
         if letter is not None
     )
     x, y, w, h = geo.rack_slots[game.taken] if game.picked else (0, 0, 0, 0)
-    return View(squares, geo.pitch, tiles, rack, picked=(x + w / 2, y + h / 2) if w else None)
+    picked = (x + w / 2, y + h / 2) if w else None
+    whole = ((x0 + x1) / 2, (y0 + y1) / 2), float(geo.rack_slots[0][2])
+    return View(squares, geo.pitch, tiles, rack, picked=picked, whole_rack=whole)
 
 
 class Table:
@@ -1344,6 +1346,69 @@ def test_a_rack_that_changes_while_a_tile_is_on_its_way_is_the_reason(tiles, way
             assert why.split(". The ")[0] == RACK_CHANGES[change], (at_step, why)
         else:  # only the last look of the play was left
             assert table.game.tentative == wanted(tiles), at_step
+
+
+# the list of letters for a blank
+
+
+def lists(tiles="drag", **game):
+    way = Placing(tiles=tiles, blank="click", picker=PICKER)
+    return {"lists_letters": True, "way": way, **game}
+
+
+RACKS = {
+    "a blank alone at the left": ["?", None, None, None, None, None, None],
+    "a blank alone at the right": [None, None, None, None, None, None, "?"],
+    "a blank alone in the middle": [None, None, None, "?", None, None, None],
+    "two tiles at the right": [None, None, None, None, None, "E", "?"],
+    "three tiles with gaps": ["?", None, "C", None, None, "E", None],
+    "a full rack": list("CATSEE?"),
+}
+
+
+def clicks_after_the_drop(table):
+    """The presses that the hand sent after the tile lay on the board."""
+    presses = [e for e in table.hand.log if e[0] == "press"]
+    return presses[2 if table.placer.way.tiles == "click" else 1 :]
+
+
+@pytest.mark.parametrize("letter", "AIJRSZEW")
+@pytest.mark.parametrize("rack", RACKS)
+@pytest.mark.parametrize("tiles", ["drag", "click"])
+def test_the_letter_list_has_its_place_from_the_whole_rack(tiles, rack, letter):
+    """Each corner of the list and two letters inside it, for a rack with empty places."""
+    for closes in (False, True):
+        table = Table(rack=RACKS[rack], **lists(tiles, closes_gaps=closes))
+        assert table.run((6, 6, letter, True)) == "", (closes, table.game.tentative)
+        assert table.game.tentative == {(6, 6): (letter, True)}
+        assert len(clicks_after_the_drop(table)) == 1
+
+
+@pytest.mark.parametrize("looks", [0, 2, 4, None], ids=lambda n: f"{n} looks")
+@pytest.mark.parametrize("rack", RACKS)
+@pytest.mark.parametrize("tiles", ["drag", "click"])
+def test_a_rack_whose_middle_no_look_tells_leaves_the_letter_to_the_player(tiles, rack, looks):
+    """No look tells the middle of the whole rack, for some looks after the blank lies or for
+    good. The hand does not take the tiles that are left for the whole rack."""
+    for letter in "WE":
+        table = Table(rack=RACKS[rack], **lists(tiles))
+        left = [looks]
+
+        def see(table=table, left=left):
+            shown = truth(table.game)
+            if table.game.naming is None or left[0] == 0:
+                return shown
+            left[0] = left[0] and left[0] - 1
+            return replace(shown, whole_rack=None)
+
+        table.see = see
+        why = table.run((6, 6, letter, True))
+        if looks is None:
+            assert why == f"Choose {letter} for the blank in the game"
+            assert table.game.tentative == {(6, 6): ("", True)}
+            assert not clicks_after_the_drop(table)
+        else:
+            assert why == "" and table.game.tentative == {(6, 6): (letter, True)}, why
 
 
 # what the profile says
