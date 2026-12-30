@@ -169,7 +169,8 @@ def truth(game, unclear=()):
     x, y, w, h = geo.rack_slots[game.taken] if game.picked else (0, 0, 0, 0)
     picked = (x + w / 2, y + h / 2) if w else None
     whole = ((x0 + x1) / 2, (y0 + y1) / 2), float(geo.rack_slots[0][2])
-    return View(squares, geo.pitch, tiles, rack, picked=picked, whole_rack=whole)
+    letters = game.letter_places() if game.naming is not None and game.lists_letters else {}
+    return View(squares, geo.pitch, tiles, rack, picked=picked, whole_rack=whole, letters=letters)
 
 
 class Table:
@@ -1409,6 +1410,99 @@ def test_a_rack_whose_middle_no_look_tells_leaves_the_letter_to_the_player(tiles
             assert not clicks_after_the_drop(table)
         else:
             assert why == "" and table.game.tentative == {(6, 6): (letter, True)}, why
+
+
+ELSEWHERE = {"S": (0.0, -3.0), "A": (4.4, -8.0), "Q": (-4.4, 5.6)}
+
+
+@pytest.mark.parametrize("picker", ["of the game", "elsewhere"])
+@pytest.mark.parametrize("shows", ["no list", "a list"])
+@pytest.mark.parametrize("rack", ["a blank alone at the left", "a full rack"])
+@pytest.mark.parametrize("tiles", ["drag", "click"])
+def test_no_click_goes_to_a_letter_that_no_look_shows_at_its_place(tiles, rack, shows, picker):
+    """The game shows no list of letters, or the profile has the letters at other places than
+    the game. A game window is at each of these places."""
+    for letter in "SAQ":
+        way = Placing(tiles=tiles, blank="click", picker=PICKER | ELSEWHERE)
+        way = way if picker == "elsewhere" else lists(tiles)["way"]
+        table = Table(rack=RACKS[rack], lists_letters=shows == "a list", way=way)
+        why = table.run((6, 6, letter, True))
+        if (shows, picker) == ("a list", "of the game"):
+            assert why == "" and table.game.tentative == {(6, 6): (letter, True)}
+            continue
+        assert why == f"Choose {letter} for the blank in the game"
+        assert table.game.tentative == {(6, 6): ("", True)}
+        assert not clicks_after_the_drop(table)
+
+
+@pytest.mark.parametrize(
+    "right,down,clicks",
+    [
+        (0.0, 0.0, True),
+        (0.1, 0.0, True),
+        (-0.15, 0.2, True),
+        (0.3, 0.0, False),
+        (0.0, -0.4, False),
+        (1.1, 0.0, False),
+        (-1.1, 0.0, False),
+        (0.0, 1.2, False),
+        (2.2, -1.2, False),
+    ],
+)
+@pytest.mark.parametrize("tiles", ["drag", "click"])
+def test_a_list_at_another_place_than_the_profile_says_gets_no_click(tiles, right, down, clicks):
+    """The list of the game lies so many rack tiles beside its place in the profile. A step of
+    the list puts another letter at the place of each letter."""
+    (x, y) = FakeGame.LETTERS_FIRST
+    for rack, letter in itertools.product(RACKS, "AEMRSZ"):
+        table = Table(rack=RACKS[rack], LETTERS_FIRST=(x + right, y + down), **lists(tiles))
+        why = table.run((6, 6, letter, True))
+        named = table.game.tentative[(6, 6)]
+        assert named in ((letter, True), ("", True)), "no other letter for the blank"
+        if clicks:
+            assert why == "" and named == (letter, True), (rack, letter, why)
+        else:
+            assert why == f"Choose {letter} for the blank in the game", (rack, letter, why)
+            assert not clicks_after_the_drop(table)
+
+
+@pytest.mark.parametrize("looks", [1, 3, None], ids=lambda n: f"{n} looks")
+@pytest.mark.parametrize("gone", ["the list", "the letter", "the middle of the rack"])
+@pytest.mark.parametrize("tiles", ["drag", "click"])
+def test_a_list_that_goes_before_the_click_gets_no_click(tiles, gone, looks):
+    """The look loses the list, its letter or the middle of the rack before each step from the
+    drop of the blank to the click on the letter, for some looks or for good."""
+    play_ = [(6, 6, "R", True)]
+
+    def make():
+        return Table(rack=RACKS["three tiles with gaps"], **lists(tiles))
+
+    def lose(table):
+        left, see = [looks], table.see
+
+        def without():
+            shown = see()
+            if left[0] == 0:
+                return shown
+            left[0] = left[0] and left[0] - 1
+            if gone == "the middle of the rack":
+                return replace(shown, whole_rack=None)
+            letters = (
+                {} if gone == "the list" else {k: v for k, v in shown.letters.items() if k != "R"}
+            )
+            return replace(shown, letters=letters)
+
+        table.see = without
+        shown_now(table)
+
+    presses = [n for n, kind in steps_of(make, play_) if kind == "press"]
+    for at_step in range(presses[-2] + 1, presses[-1] + 1):
+        table, why, then = run_with(make, play_, at_step, lose)
+        if looks is None:
+            assert why == "Choose R for the blank in the game", (at_step, why)
+            assert "press" not in then.after and table.game.tentative == {(6, 6): ("", True)}
+        else:
+            assert why == "" and table.game.tentative == {(6, 6): ("R", True)}, (at_step, why)
 
 
 # what the profile says

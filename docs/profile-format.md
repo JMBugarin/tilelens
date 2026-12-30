@@ -89,7 +89,7 @@ path = "demo_words.txt"
 | `appearance.rack_tile` | no | Hex color of a tile in the rack. Needed for automatic calibration. |
 | `appearance.rack_zone` | no | `[left, top, right, bottom]` fractions of the frame where the rack sits. Defaults to the lower middle. |
 | `placing.tiles` | no | How the game takes a tile when TileLens [puts a play on the board](overlay.md#a-click-places-the-play): `drag` (default) from the rack to the square, or `click` on the tile and then on the square. |
-| `placing.blank` | no | How the game learns the letter of a blank: `type` (default) presses the key of the letter, `click` clicks it in the game's list of letters, `ask` leaves it to you. |
+| `placing.blank` | no | How the game learns the letter of a blank: `type` (default) presses the key of the letter, `click` clicks it in the game's list of letters if a look shows that list ([not yet](#a-list-of-letters-for-blanks)), `ask` leaves it to you. |
 | `placing.picker` | with `blank = "click"` | Where the game's list of letters is: `rows` (one string of letters for each row), `first` (the middle of the first letter) and `step` (to the next letter and the next row). `first` and `step` are `[right, down]` from the middle of the full rack, in widths of a rack tile. No row can be less than 2 tiles from the rack, because the game's own buttons are there. |
 
 ## Scoring rules applied
@@ -111,9 +111,12 @@ first = [-4.4, -8.0]
 step = [1.1, 1.2]
 ```
 
-TileLens clicks a letter only if a look at the game tells where the middle of the whole rack is,
-with its empty places. The tiles that are left in the rack do not tell it. The readers of
-TileLens do not tell it yet, so the panel asks you to choose the letter.
+TileLens clicks a letter only if a look at the game shows that letter of the list at the place
+that the profile gives. A game window at that place is no proof that a letter is there. The look
+must also tell where the middle of the whole rack is, with its empty places: the tiles that are
+left in the rack do not tell it. The readers of TileLens show neither the list nor that middle
+yet. So with `blank = "click"` TileLens sends no click for the letter, and the panel asks you to
+choose it in the game.
 
 Check a profile with:
 

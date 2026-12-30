@@ -518,7 +518,7 @@ class Placer:
 
     def _click_letter(self, step: Step) -> Iterator[float]:
         """Click the letter of this blank in the list of the game. The look after the last
-        movement tells where that letter is. If no look tells, the player chooses it."""
+        movement shows that letter under the pointer. If no look shows it, the player chooses."""
         at, until = None, self.clock() + LANDS
         while True:
             view, (to, reach) = yield from self._sure(lambda view: self._listed(view, step))
@@ -534,14 +534,18 @@ class Placer:
         return view
 
     def _listed(self, view: View, step: Step) -> tuple[Point, float]:
-        """Where this look has the letter of the blank in the list of the game, and how far from
-        there the pointer is still on it."""
+        """Where this look shows the letter of the blank in the list of the game, and how far
+        from there the pointer is still on it. A game window at the place that the profile gives
+        is no list: the look must show the letter there."""
         self._plan(view)
-        if view.whole_rack is None:
+        shown = view.letters.get(step.letter)
+        if view.whole_rack is None or shown is None:
             raise CannotPlace(_choose(step.letter))
         (x, y), size = view.whole_rack
         right, down = self.way.picker[step.letter]
-        return (x + right * size, y + down * size), AIM * size
+        if not _near(shown, (x + right * size, y + down * size), AIM * size):
+            raise CannotPlace(_choose(step.letter))
+        return shown, AIM * size
 
     # movements
 

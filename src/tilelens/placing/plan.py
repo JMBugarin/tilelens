@@ -46,6 +46,8 @@ class View:
     # the middle of the whole rack with its empty places, and the width of one tile, if a look
     # can tell
     whole_rack: tuple[Point, float] | None = None
+    # the middle of each letter that the look shows in the game's list of letters for a blank
+    letters: dict[str, Point] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)

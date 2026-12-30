@@ -76,8 +76,10 @@ Then, in the real game, on your turn:
 6. **A tile of your own.** Lay one tile beside the play by hand, then click a card. No tile may
    move, and the panel must ask you to take yours back.
 7. **A play with a blank.** Look at how the game asks for the letter. TileLens presses the key of
-   the letter. If the game does not take it, choose the letter yourself, and set `blank = "ask"` or
-   the [list of letters](profile-format.md#a-list-of-letters-for-blanks) in the profile.
+   the letter. If the game does not take it, choose the letter yourself, and set `blank = "ask"`
+   in the profile. If the game shows a
+   [list of letters](profile-format.md#a-list-of-letters-for-blanks), note how it looks: TileLens
+   does not click in a list that it cannot see.
 8. **Two equal letters** in one play, and a zoomed board. Each tile must land on its square.
 9. **Off.** Turn off **Place the play that you click** in the settings. A click must only hold.
 
