@@ -148,12 +148,12 @@ def scanned(theme):
 
 
 def test_the_panel_says_that_a_rack_tile_is_covered():
-    """The bag hides the lower edge of the K, and a panel the upper edge of the Q."""
+    """The bag hides the lower edges of the K and W, and a panel the upper edge of the Q."""
     reader = new_reader()
     reader.read(gameui.screen(bag_at=None))
     asked, loop = watch(reader, [gameui.screen(bag_at=(1200, 1560))] * 12)
-    assert "K" not in rack_of(loop.last_reading) and asked == []
-    assert loop.snapshot.notice == "A rack tile is partly covered; plays leave it out."
+    assert not set("KW").intersection(rack_of(loop.last_reading)) and asked == []
+    assert loop.snapshot.notice == "2 rack tiles are partly covered; plays leave them out."
 
     scene = random_scene(5610, theme="apricot", cell=44, tentative=False, min_turn=6)
     img, labels = render_view(scene, random_view(random.Random(5610), (1600, 1000)))

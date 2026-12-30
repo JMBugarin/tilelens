@@ -1,5 +1,6 @@
 """Rack tiles that something hides in part, and played tiles that lie near the rack."""
 
+import copy
 import random
 
 import gameui
@@ -17,7 +18,7 @@ def places():
 
 
 def over_two(clean, first, second, right=0.3):
-    """One cover hides a part of a tile and the first tenth of the next, which is read."""
+    """One cover hides a part of a tile and the first tenth of the next, which is also cut."""
     x, y, w, h = first
     img = clean.copy()
     img[y - 20 : y + h + 20, round(x + w * (1 - right)) : round(second[0] + w * 0.1)] = 60
@@ -31,14 +32,14 @@ def test_one_cover_over_two_tiles(slot, right):
     reader = new_reader()
     reader.read(clean)
     reading = reader.read(over_two(clean, at[slot], at[slot + 1], right))
-    assert len(reading.rack) == 6 and reading.rack_covered == 1, rack_of(reading)
+    assert len(reading.rack) == 5 and reading.rack_covered == 2, rack_of(reading)
     assert type(reading.rack_covered) is int  # a numpy number breaks the comparison of two looks
 
 
 def test_the_panel_counts_a_tile_beside_one_that_is_cut():
     clean, at = places()
     _, loop = watch(new_reader(), [over_two(clean, at[1], at[2])] * 12)
-    assert loop.snapshot.notice == "A rack tile is partly covered; plays leave it out."
+    assert loop.snapshot.notice == "2 rack tiles are partly covered; plays leave them out."
 
 
 @pytest.mark.parametrize("side", ["right", "bottom"])
@@ -142,3 +143,41 @@ def test_a_square_just_above_the_rack_stays_in_view(height):
     cell = loop.last_reading.cells[7][8]
     assert cell.letter == "A" and not cell.uncertain
     assert loop.snapshot.board.get(7, 8) == ("A", False)
+
+
+def test_a_letter_cut_from_the_first_look_is_left_out_of_plays():
+    clean, at = places()
+    frame = covered(clean, at[1], "top", 0.17)
+    _, loop = watch(new_reader(), [frame] * 15)
+    assert rack_of(loop.last_reading) == "AJAIKW"
+    assert loop.last_reading.rack_covered == 1
+    assert not loop.snapshot.rack["N"]
+
+
+@pytest.mark.parametrize("intact_first", [False, True])
+@pytest.mark.parametrize("side", ["top", "bottom", "left", "right"])
+@pytest.mark.parametrize("shares", [(5, 10, 15, 17, 20, 25)])
+def test_the_rack_leaves_out_and_counts_each_cut_tile(side, intact_first, shares):
+    clean = gameui.screen(bag_at=None)
+    reader = new_reader()
+    first = new_reader().read(clean)
+    if intact_first:
+        reader.remember_rack(reader.read(clean))
+    for slot, tile in enumerate(first.rack):
+        expected = "ANJAIKW"[:slot] + "ANJAIKW"[slot + 1 :]
+        for percent in shares:
+            frame = covered(clean, tile.rect, side, percent / 100)
+            look = copy.copy(reader)
+            rack = look._read_rack(frame, first.view)
+            assert "".join(t.letter or "?" for t in rack) == expected, (slot, percent)
+            assert look.last_rack_covered == 1, (slot, percent)
+            assert len(look.last_rack_glyphs) == len(rack)
+
+
+def test_a_small_difference_in_the_sides_can_be_rounding():
+    clean, at = places()
+    reader = new_reader()
+    for share, expected in [(0.02, "ANJAIKW"), (0.05, "AJAIKW"), (0, "ANJAIKW")]:
+        reading = reader.read(covered(clean, at[1], "top", share))
+        assert rack_of(reading) == expected
+        assert reading.rack_covered == 7 - len(expected)

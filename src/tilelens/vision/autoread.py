@@ -120,7 +120,6 @@ OBSTRUCTION_GRID = (96, 54)  # columns and rows of the screen-space map
 OBSTRUCTION_HEAT = 1.5
 OBSTRUCTION_MAX = 8.0
 OBSTRUCTION_DECAY = 0.93
-CUT = 0.92
 RACK_ROW = 3  # this many tiles side by side are the rack, in whatever size
 LAID_PART = 0.7  # of a square: a tile in the hand is this large
 LAID_LEAST = 0.2  # of that part; the letter and what flies over it have other colors
@@ -1580,6 +1579,8 @@ class ViewReader:
         self.last_rack_glyphs, self.last_rack_covered = [], 0
         blobs = self._find_rack(img, view, radius)
         side = np.median([s for b in blobs for s in b.rect[2:]]) if blobs else 0
+        tolerance = max(2, RACK_SIZE * side)
+        blobs = [b for b in blobs if abs(b.rect[2] - b.rect[3]) <= tolerance]
         for b in blobs:
             glyph = extract_glyph(b.crop, b.ring)
             self.last_rack_glyphs.append(None if glyph is None else glyph.vec)
@@ -1594,9 +1595,6 @@ class ViewReader:
                     blank = known == BLANK
                     letter = None if blank else known
                     out.append(RackRead(letter, blank, False, "", b.rect, score, cands))
-                    continue
-                if min(b.rect[2:]) < CUT * side:  # something lies over a part of this tile
-                    self.last_rack_glyphs.pop()
                     continue
             out.append(
                 RackRead(

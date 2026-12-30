@@ -16,8 +16,9 @@
     place on the screen.
   - TileLens keeps the last 40 of these answers. **Rescan** and a new calibration by hand delete
     them. A new automatic calibration keeps them.
-  - A tile that an icon hides in part is not read until the icon is gone, unless it was read
-    before. For a tile in the rack, the panel says so while two of its corners are in view.
+  - A board tile that an icon hides in part is not read until the icon is gone, unless it was read
+    before. TileLens leaves a visibly cut rack tile out of plays even if it read the tile before.
+    The panel says so while two of its corners are in view.
     This works only if TileLens knows the places of the rack: from tiles in full view, or from an
     earlier look. If something covers a part of every tile at the first look, the panel says that
     the rack is empty.
