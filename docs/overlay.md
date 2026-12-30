@@ -20,11 +20,12 @@ board** once it was dragged, and **Compact view** (a single play with arrows) is
   selected card also shows the per-word breakdown, crossing words and blanks. The pointer over a
   card shows that play on the board; when it leaves, the play that was on show comes back. A
   card click [places the play](#a-click-places-the-play) and **holds** it: nothing is recomputed
-  until the turn is over, and tracking resumes by itself when your rack refills. Click the held
-  card again, or press Resume tracking, to let go early. The arrows of the compact view hold the
-  next play and place nothing; a click on its word places it. Discord forbids automation of a
-  normal account and can ban it for this. To keep a click from moving tiles, turn off **Place the
-  play that you click** in the settings.
+  until the turn is over, and tracking resumes by itself when your rack refills. Press Resume
+  tracking to let go early. A click on the held card moves the tiles that are left, and it lets go
+  only if none is left or placing is off. The arrows of the compact view hold the next play and
+  place nothing; a click on its word places it. Discord forbids automation of a normal account and
+  can ban it for this. To keep a click from moving tiles, turn off **Place the play that you
+  click** in the settings.
 - **More plays:** the arrows above the cards replace the three cards with the next or the previous
   three plays by score, up to play 30. The text between them says which plays are on show, for
   example `4 to 6`. An arrow is off when there is no page on its side. The board then shows the
@@ -177,6 +178,9 @@ with is a banner.
 
 Shortcuts work while a TileLens window is in front. The panel does not take focus, so while the
 game is in front the cards are chosen by clicking. System-wide hotkeys are not implemented.
+A shortcut only shows and holds a play, and a click also moves its tiles. Discord forbids
+automation of a normal account and can ban it for this. The setting **Place the play that you
+click** turns placing off.
 
 | Action | Default |
 | --- | --- |

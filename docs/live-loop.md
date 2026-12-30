@@ -53,7 +53,10 @@ When a tile is unclear the loop works in this order before it asks anything:
 ## Holding a suggestion
 
 Clicking a card selects it and holds it (`LiveController.hold_move`). While held, the loop only
-follows the board's position so the ghost tiles stay aligned; it does not recompute.
+follows the board's position so the ghost tiles stay aligned; it does not recompute. On macOS the
+click also moves the tiles of the play from your rack to the board. Discord forbids automation of a
+normal account and can ban it for this. The setting **Place the play that you click** turns placing
+off: a click then only holds.
 
 The hold ends after at least three looks in a row show a change. At least two of those looks
 must show a clear change, or the change must last 5 seconds. A look that fits the held position
@@ -88,7 +91,13 @@ These things do not end it:
 If the board stays hidden for more than four seconds, the ghost tiles go and the hold stays.
 A look that fails with an error stops the hand if it moves tiles, and keeps the hold. After more
 than five of them in a row the loop starts again without it. Tile values that were learned during a
-hold count after it. Clicking the held card again, Rescan or Pause also releases it.
+hold count after it. **Resume tracking** on the banner, Rescan or Pause also releases it.
+
+A click on the held card releases the hold only if TileLens has no tile left to move: every tile of
+the play lies on the board, you must choose the letter of a blank, or placing is off or not
+possible. In each other case that click moves the tiles that are left from your rack to the board,
+also if a shortcut or a key held the play. Discord forbids automation of a normal account and can
+ban it for this. The setting **Place the play that you click** turns placing off.
 
 Every start and release is written, with its reason, to `events.log` in the data folder
 (`~/Library/Application Support/tilelens/` on macOS), so an unexpected release can be traced.

@@ -74,7 +74,7 @@
 - **Tentative tiles.** A game that draws placed-but-unplayed tiles exactly like played ones
   cannot be told apart by color. TileLens then goes by the rack: the suggestion stays while
   tiles are missing from it. A tile that you hold in your hand for more than 5 seconds, away from
-  the board, counts as gone. Clicking a card holds the suggestion, so your own placing never
+  the board, counts as gone. A held suggestion stays, so your own placing never
   counts as a change. If a label appears on the board while a tile is missing from the rack,
   TileLens can take it for that tile. If the letters of your placed tiles are unclear, or if one of
   them stands alone, TileLens can take one new tile of the other player for a tile of yours. A
@@ -93,7 +93,7 @@
   automatic calibration, or in a game that does not highlight the last move, TileLens cannot
   know that the move is complete. It keeps the old suggestion with "Waiting for board" until
   the next player's tiles are on the board. If some of the new tiles are unclear or behind a
-  panel of the game, it can wait longer. A held suggestion stays held; click its card again to
-  let it go.
+  panel of the game, it can wait longer. A held suggestion stays held; press **Resume tracking**
+  to let it go.
 - **One turn only.** TileLens maximizes this turn's score, with no strategy, rack-leave
   evaluation or opponent modeling.
