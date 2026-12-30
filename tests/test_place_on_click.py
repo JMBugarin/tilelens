@@ -462,6 +462,22 @@ def test_the_hand_does_not_start_if_the_plays_changed_since_the_click(start, mon
         assert p.panel.banner.text() == "The plays changed after your click. Click the play again."
 
 
+@pytest.mark.parametrize("after", [0.0, 0.1])
+@pytest.mark.parametrize("what", ["placing is turned off", "the play is let go"])
+def test_a_wait_that_ends_without_a_start_ends_the_watch_and_moves_nothing(start, what, after):
+    p = start()
+    moves = count_moves(p.hand)
+    p.click(p.panel.cards[0])
+    p.pause(after)
+    if what == "placing is turned off":
+        p.session.turn_placing_off()
+    else:
+        p.session.rescan()
+    p.wait_for_hand()
+    p.pause(0.3)
+    assert not moves and not p.hand.log and not p.laid() and not p.hand.watching
+
+
 def test_the_hand_watches_the_player_from_the_click_to_the_end(start):
     p = start()
     p.click(p.panel.cards[0])
