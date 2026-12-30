@@ -126,6 +126,8 @@ class PanelView:
 
 
 def _empty_reason(snap: Snapshot) -> tuple[str, str]:
+    if snap.result is not None and not snap.result.complete:
+        return "Search incomplete", "No plays found so far."
     detail = (snap.detail or "").strip()
     if detail.lower().startswith("rack is empty"):
         return "Rack is empty", "Plays return when your next tiles arrive."
@@ -985,6 +987,7 @@ class CompactBar(QWidget):
         self.word = Label("", "headline", elide=True)
         self.where = Label("", "caption", "secondary", elide=True)
         self.points = ScoreText()
+        self.notice = Label("", "caption", "secondary", elide=True)
         self.status = Label("", "headline", elide=True)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(Space.M, Space.XS + 2, Space.XS + 2, Space.XS + 2)
@@ -996,6 +999,7 @@ class CompactBar(QWidget):
         self.center.addStretch(1)
         self.center.addWidget(self.word)
         self.center.addWidget(self.where)
+        self.center.addWidget(self.notice)
         self.center.addWidget(self.status)
         self.center.addStretch(1)
         lay.addWidget(self.dot)
@@ -1015,7 +1019,8 @@ class CompactBar(QWidget):
 
     def set_scale(self, scale: float) -> None:
         self._scale = scale
-        self.setFixedHeight(round(BAR_HEIGHT * scale))
+        restyle(self.notice, "caption", scale)
+        self._set_notice(self.notice.text())
         self._lay.setContentsMargins(
             round(Space.M * scale), round(6 * scale), round(6 * scale), round(6 * scale)
         )
@@ -1028,7 +1033,14 @@ class CompactBar(QWidget):
         restyle(self.status, "headline", scale)
         self.points.set_scale(scale)
 
-    def show_play(self, move: Move, position: int, total: int, held: bool) -> None:
+    def _set_notice(self, text: str) -> None:
+        self.notice.set_text(text)
+        self.notice.setVisible(bool(text))
+        extra = self.notice.sizeHint().height() if text else 0
+        self.setFixedHeight(round(BAR_HEIGHT * self._scale) + extra)
+
+    def show_play(self, move: Move, position: int, total: int, held: bool, notice: str) -> None:
+        self._set_notice(notice)
         self.word.set_text(move.word)
         place = where_text(move).rsplit(" · ", 1)[0]
         self.where.set_text(
@@ -1044,6 +1056,7 @@ class CompactBar(QWidget):
         self.setAccessibleName(f"Play {position} of {total}: {move.word}, {move.score} points")
 
     def show_status(self, text: str, tone: str, working: bool = False) -> None:
+        self._set_notice("")
         self.status.set_text(text)
         self.status.set_tone({"error": "danger", "warn": "warning"}.get(tone, "primary"))
         for w in (self.word, self.where, self.points, self.prev, self.next):
@@ -1512,22 +1525,12 @@ class GlassPanel(GlassWindow):
     def _render_bar(self, view: PanelView) -> None:
         if view.moves:
             at = self._selected if 0 <= self._selected < len(view.moves) else 0
-            self._bar.show_play(view.moves[at], at + 1, len(view.moves), view.held == at)
-            snap = self._snap
-            if not snap.result.complete or snap.coverage == Coverage.PARTIAL:
-                parts = (
-                    []
-                    if not snap.result.complete and snap.coverage == Coverage.PARTIAL
-                    else [f"{at + 1}/{len(view.moves)}"]
-                )
-                if not snap.result.complete:
-                    parts.append("found so far")
-                if snap.coverage == Coverage.PARTIAL:
-                    parts.append("in view")
-                self._bar.where.setToolTip(self._bar.where.text())
-                self._bar.where.set_text(" · ".join(parts))
-            else:
-                self._bar.where.setToolTip("")
+            notice = ""
+            if not self._snap.result.complete:
+                notice = "found so far"
+                if self._snap.coverage == Coverage.PARTIAL:
+                    notice += " · in view"
+            self._bar.show_play(view.moves[at], at + 1, len(view.moves), view.held == at, notice)
             asks = view.chips is not None  # the letter keys are on the full panel only
             self._bar.dot.set_status(
                 "Check one tile" if asks else view.label, "warn" if asks else view.tone
@@ -1547,15 +1550,36 @@ class GlassPanel(GlassWindow):
         self.layout().invalidate()
         self.layout().activate()
 
+    def _fit_text(self, label: Label, role: str) -> None:
+        if label.isHidden() or not label.text():
+            return
+        font = type_font(role, self._scale)
+        while (
+            font.pixelSize() > 1
+            and QFontMetricsF(font).horizontalAdvance(label.text()) > label.width() - 1
+        ):
+            font.setPixelSize(font.pixelSize() - 1)
+        if label.font() != font:
+            label.setFont(font)
+
     def _fit(self) -> None:
         lay = self.layout()
         self._settle_layouts()
         if self._compact:
-            h = round(BAR_HEIGHT * self._scale) + 2 * SHADOW_BLEED
-        elif lay.hasHeightForWidth():
-            h = lay.totalHeightForWidth(self.width())
+            self._fit_text(self._bar.word, "headline")
+            self._fit_text(self._bar.where, "caption")
+            self._fit_text(self._bar.notice, "caption")
+            h = self._bar.height() + 2 * SHADOW_BLEED
         else:
-            h = lay.sizeHint().height()
+            self._fit_text(self.subtitle, "footnote")
+            for card in self.cards:
+                if not card.isHidden():
+                    self._fit_text(card.word, "word")
+            h = (
+                lay.totalHeightForWidth(self.width())
+                if lay.hasHeightForWidth()
+                else lay.sizeHint().height()
+            )
         if h != self.height():
             self.setFixedHeight(h)
 
