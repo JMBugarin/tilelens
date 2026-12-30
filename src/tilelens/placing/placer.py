@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import itertools
 import math
 import time
@@ -87,7 +88,7 @@ class Placer:
                     raise CannotPlace("The board moved")
             return next(self._work)
         except StopIteration:
-            self._end(self._why or "")
+            self.stop(self._why or "", now=True)
         except CannotPlace as exc:
             self.stop(str(exc))
         except BaseException:
@@ -103,21 +104,32 @@ class Placer:
             if self._why is None:
                 self._why, self._work = why, self._bring_back()
             return
-        if self._down:
-            self._down = False
-            try:
+        try:
+            if self._down:
+                self._lift()
+        finally:
+            self._end(self._why or why)
+
+    def _lift(self) -> None:
+        """The button comes up now, whatever fails: over the rack if a tile is in the hand."""
+        at = self._from
+        try:
+            with contextlib.suppress(Exception):
                 at = self._back(tell=True)
-            except Exception:
-                at = self._from  # the button must come up in any case
             self.hand.move(at)
+        finally:
+            self._down = False
             self.hand.release(at)
-        self._end(self._why or why)
 
     def _end(self, why: str) -> None:
         self.running = False
-        self.hand.unwatch()
-        self.hand.move(self._home)
-        self.finished(why)
+        try:
+            try:
+                self.hand.unwatch()
+            finally:
+                self.hand.move(self._home)
+        finally:
+            self.finished(why)
 
     def _bring_back(self) -> Iterator[float]:
         self._trail.append(self.hand.position())

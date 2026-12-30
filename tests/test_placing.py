@@ -576,6 +576,46 @@ def test_the_button_comes_up_when_the_window_cannot_be_asked():
     assert not table.hand.down and not table.hand.watching
 
 
+@pytest.mark.parametrize("escape", [False, True], ids=["", "also on the way back"])
+@pytest.mark.parametrize("lasts", [1, 3, None], ids=["once", "three times", "for good"])
+@pytest.mark.parametrize("tiles", ["drag", "click"])
+@pytest.mark.parametrize("fails", ["move", "release"])
+def test_a_hand_that_fails_ends_with_the_button_up_and_the_watch_off(fails, tiles, lasts, escape):
+    """The system refuses one kind of event from some call on: tried for each call of a play."""
+
+    def table_that_fails(first=None):
+        table = Table(way=Placing(tiles=tiles))
+        over, act, calls = drags(table), getattr(table.hand, fails), []
+
+        def refused(at):
+            calls.append(at)
+            if first is not None and first < len(calls) <= first + (lasts or len(calls)):
+                raise RuntimeError("the system takes no event")
+            act(at)
+
+        def press_escape():
+            if escape and over():
+                table.hand.player = "You pressed Escape"
+
+        setattr(table.hand, fails, refused)
+        table.each_step = press_escape
+        return table, calls
+
+    table, calls = table_that_fails()
+    table.run(*SEATS[:2])
+    assert len(calls) > (20 if fails == "move" else 0)
+    for first in range(len(calls)):
+        table, _ = table_that_fails(first)
+        with pytest.raises(RuntimeError):
+            table.run(*SEATS[:2])
+        assert len(table.ended) == 1 and not table.placer.running and not table.hand.watching
+        if table.ended[0] not in ("Placing failed", "You pressed Escape"):
+            # only the way home of the pointer failed
+            assert table.ended[0] == "" and len(table.game.tentative) == 2
+        if fails == "move" or lasts == 1:  # a second release gets through
+            assert not table.hand.down, first
+
+
 @pytest.mark.parametrize("hides", ["nothing", "the tile", "the tile far behind", "a bubble"])
 @pytest.mark.parametrize("now", [False, True])
 def test_the_last_tile_goes_back_when_the_game_moves_in_its_window(now, hides):
