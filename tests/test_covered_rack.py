@@ -191,3 +191,47 @@ def test_the_rack_background_extends_past_the_last_letter(theme):
     assert not labels["view"]["visible"][8][12]
     reading = scanned(theme).read(img)
     assert reading.cells[8][12].state == UNSEEN
+
+
+@pytest.mark.parametrize(
+    "theme,strip,size",
+    [
+        *(("apricot", 79, size) for size in [(1280, 720), (960, 640), (1100, 800)]),
+        *(
+            (theme, strip, (1500, 1000))
+            for theme, strip in [
+                ("apricot", 102),
+                ("apricot", 128),
+                ("meadow", 111),
+                ("meadow", 127),
+                ("mosaic", 128),
+                ("mosaic", 134),
+                ("slate", 131),
+                ("ember", 131),
+            ]
+        ),
+    ],
+)
+def test_whole_tiles_can_be_wider_than_tall(theme, strip, size):
+    scene = random_scene(400 + strip, theme=theme, cell=48, tentative=False, min_turn=8)
+    img, _ = render_view(
+        scene, ViewSpec(size, zoom=1.6, center=(0.5, 0.45), rack_height=strip / size[1])
+    )
+    _, loop = watch(scanned(theme), [img] * 12)
+    assert len(loop.last_reading.rack) == 7 and not loop.last_reading.rack_covered
+    assert "covered" not in loop.snapshot.notice
+    assert sum(loop.snapshot.rack.values()) + sum(t[0] == "rack" for t in loop.snapshot.unsure) == 7
+
+
+def test_a_lifted_n_keeps_its_place():
+    import cv2
+
+    clean, at = places()
+    reader = new_reader()
+    reader.read(clean)
+    x, y, w, h = at[1]
+    tile = cv2.resize(clean[y - 4 : y + 108, x - 3 : x + 104], None, fx=1.08, fy=1.08)
+    top, left = y + 52 - tile.shape[0] // 2, x + 50 - tile.shape[1] // 2
+    clean[top : top + tile.shape[0], left : left + tile.shape[1]] = tile
+    reading = reader.read(clean)
+    assert rack_of(reading) == "ANJAIKW" and not reading.rack_covered

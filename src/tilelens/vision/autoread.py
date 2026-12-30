@@ -690,7 +690,7 @@ def _covered_by(img: np.ndarray, grid, rows: int, cols: int, rects) -> np.ndarra
 def _place_of(rects, size: tuple[int, int], grid: Grid) -> RackPlace:
     _, y, w, h = np.median(rects, axis=0)
     xs = tuple(rect[0] + rect[2] / 2 for rect in rects)
-    return RackPlace(size, grid, xs, float(y + h / 2), float(w))
+    return RackPlace(size, grid, xs, float(y + h / 2), float(w), float(h))
 
 
 class ObstructionMap:
@@ -763,6 +763,7 @@ class RackPlace:
     xs: tuple[float, ...]  # the middles of its tiles
     y: float
     side: float
+    height: float
 
     @property
     def step(self) -> float:
@@ -788,7 +789,7 @@ class RackPlace:
         was, f = self.grid, grid.pitch_x / self.grid.pitch_x
         xs = tuple(grid.x0 + (x - was.x0) * f for x in self.xs)
         y = grid.y0 + (self.y - was.y0) * f
-        return replace(self, grid=grid, xs=xs, y=y, side=self.side * f)
+        return replace(self, grid=grid, xs=xs, y=y, side=self.side * f, height=self.height * f)
 
     def apart(self, other: RackPlace) -> float:
         """How far one place lies from the other, in tiles."""
@@ -1602,8 +1603,23 @@ class ViewReader:
         self.last_rack_glyphs, self.last_rack_covered = [], 0
         blobs = self._find_rack(img, view, radius)
         side = np.median([s for b in blobs for s in b.rect[2:]]) if blobs else 0
-        tolerance = max(2, RACK_SIZE * side)
-        blobs = [b for b in blobs if abs(b.rect[2] - b.rect[3]) <= tolerance]
+        if blobs:
+            middle = (len(blobs) - 1) // 2
+            width, height = (sorted(b.rect[i] for b in blobs)[middle] for i in (2, 3))
+            row = self._rack_row
+            if (
+                row
+                and row.size == img.shape[1::-1]
+                and len(blobs) < RACK_ROW
+                and _same(max(width, height), row.side)
+            ):
+                width, height = row.side, row.height
+            tolerance = max(2, RACK_SIZE * side)
+            blobs = [
+                b
+                for b in blobs
+                if b.rect[2] >= width - tolerance and b.rect[3] >= height - tolerance
+            ]
         for b in blobs:
             glyph = extract_glyph(b.crop, b.ring)
             self.last_rack_glyphs.append(None if glyph is None else glyph.vec)
