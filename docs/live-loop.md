@@ -353,6 +353,17 @@ placement keeping the suggestion, and corrections that stick.
 - While a tile is in your hand, a new lone shape that looks a little like a letter can be taken for
   that tile. The plays for all your tiles then stay until the tile is back in the rack or on the
   board.
+- The loop can confirm a rack while one of your tiles is out of it, for example in your hand beside
+  the window. If you then place that tile and its letter is unclear, the tile counts as a label. Its
+  square is a wall, and the plays for the rest of the rack stay until the letter is clear.
+- While a tile is out of your rack, an opponent's new tile that may be a blank, or that has an
+  unknown color, ends the old plays only if a tile beside it can be read. At the edge of a zoomed
+  view, or with your hand over that tile, the old plays stay until it can be read.
+- Two rack tiles can look the same to the reader, for example two unclear tiles with the same best
+  guess. If only these two change places while the check dialog is open, the loop does not see it.
+  The answers can then teach the wrong letter for both tiles.
+- If a warning is gone for one look in the same moment as a shuffle, the check goes away. The loop
+  shows plays for about a second and then asks again.
 - With more than two players, someone can play out of view after the move that you saw. The panel
   can then say "Partial view, tracking" although a square out of view changed.
 - The cursor is not part of macOS screen captures. If it ever is, hovering over a square for
