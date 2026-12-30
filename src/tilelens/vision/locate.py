@@ -324,6 +324,10 @@ def _register(lattice, layout, plain, n_classes, period=None):
             premium_total += count
     if premium_total < 4:
         return None
+    # Binary masks give whole counts. Remove TM_CCORR roundoff before comparing offsets
+    # or applying the match and margin thresholds.
+    np.rint(score, out=score)
+    np.rint(premium_hits, out=premium_hits)
     flat = score.ravel()
     best = int(np.argmax(flat))
     by, bx = np.unravel_index(best, score.shape)
