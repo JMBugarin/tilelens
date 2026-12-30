@@ -12,8 +12,8 @@
    and stops. **You press the game's play button.** Move the mouse or press Escape to stop it
    earlier, then click the card again to go on. The first time, macOS asks for the Accessibility
    permission. The ghost tiles stay (the panel says **Holding**) until your rack is full again
-   with new letters; then TileLens reads it and resumes by itself. Click the card again, or
-   **Resume tracking**, to let go early.
+   with new letters; then TileLens reads it and resumes by itself. Press **Resume tracking** to
+   let go early. A click on the held card lets go only if no tile is left to move.
 
    Discord forbids automation of a normal account and can ban it for this. Turn off **Place the
    play that you click** in the settings to lay your tiles over the ghost tiles yourself. See
@@ -29,7 +29,7 @@ The panel states and what to do:
 | Aligning | The board moved and is being found again | Nothing |
 | Reading rack | The rack or board is still changing | Nothing |
 | Calculating | The search is running | Nothing |
-| Holding | A card was clicked; the suggestion is frozen | Press the game's play button when the tiles are on the board |
+| Holding | A card was clicked; the suggestion is frozen. On macOS the click moves the tiles of the play. Discord forbids automation of a normal account and can ban it for this; the setting **Place the play that you click** turns placing off | Press the game's play button when the tiles are on the board |
 | Check one tile | A tile cannot be worked around | Tap the letter it names |
 | Board obscured | A menu, popup or window covers the board | Bring the board back into view |
 | Paused | You paused tracking | Press Resume |

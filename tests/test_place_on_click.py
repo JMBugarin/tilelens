@@ -1,6 +1,8 @@
 """A click on a card, from the pointer over the panel to the tiles on the fake game's board."""
 
 import copy
+import math
+import re
 import time
 from collections import Counter
 from dataclasses import replace
@@ -13,9 +15,9 @@ pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
 
 from fakehand import FakeHand  # noqa: E402
 from PySide6.QtCore import QEvent, QPoint, QPointF, Qt  # noqa: E402
-from PySide6.QtGui import QEnterEvent, QKeyEvent, QMouseEvent  # noqa: E402
+from PySide6.QtGui import QEnterEvent, QFontMetricsF, QKeyEvent, QMouseEvent  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
-from PySide6.QtWidgets import QApplication  # noqa: E402
+from PySide6.QtWidgets import QApplication, QDialog  # noqa: E402
 from test_placing import PLAYER, player_does  # noqa: E402
 
 from tilelens.capture.source import CallableSource  # noqa: E402
@@ -27,7 +29,7 @@ from tilelens.state.controller import Status  # noqa: E402
 from tilelens.synth.game import FakeGame, calibration_samples  # noqa: E402
 from tilelens.ui.fakegame import FakeGameWindow  # noqa: E402
 from tilelens.ui.main_window import MainWindow  # noqa: E402
-from tilelens.ui.session import LiveSession  # noqa: E402
+from tilelens.ui.session import FAILED_LOOKS, LiveSession  # noqa: E402
 from tilelens.ui.settings import Settings  # noqa: E402
 from tilelens.vision.recognizer import calibrate  # noqa: E402
 
@@ -332,6 +334,100 @@ def test_each_look_reads_the_picture_anew_while_the_hand_works(start):
     assert p.session.placing and len(reads) == 4
 
 
+class BrokenLooks:
+    """Makes looks of the session raise: in the controller ("tick"), while the view for the hand
+    is made ("view") or in the hand ("hand"). Each look uses up the first entry of `plan`, and
+    "." is a look that works. The loop goes on, and `errors` keeps what it met."""
+
+    def __init__(self, p, monkeypatch):
+        self.plan, self.errors = [], []
+        session = p.session
+        places = {
+            "tick": (session.controller, "tick"),
+            "view": (session, "_game_view"),
+            "hand": (session.placer, "look"),
+        }
+        for what, (owner, name) in places.items():
+            monkeypatch.setattr(owner, name, self._breaks(what, getattr(owner, name)))
+        monkeypatch.setattr(session, "_look", self._keeps(session._look))
+
+    def _breaks(self, what, real):
+        def run(*args):
+            if self.plan[:1] == [what]:
+                raise RuntimeError(f"the {what} broke")
+            return real(*args)
+
+        return run
+
+    def _keeps(self, look):
+        def run():
+            try:
+                look()
+            except RuntimeError as exc:
+                self.errors.append(exc)
+            finally:
+                del self.plan[:1]
+
+        return run
+
+
+MOMENTS = {
+    "before the first tile": lambda p: p.session._hand_works and not p.hand.log,
+    "the first tile in the air": lambda p: p.hand.down and not p.laid(),
+    "between two tiles": lambda p: len(p.laid()) == 1 and not p.hand.down,
+    "the second tile in the air": lambda p: len(p.laid()) == 1 and p.hand.down,
+}
+
+
+@pytest.mark.parametrize(
+    "moment, what, times",
+    [(moment, what, 1) for moment in MOMENTS for what in ("tick", "view", "hand")]
+    + [("the first tile in the air", what, 1000) for what in ("tick", "view", "hand")]
+    + [("between two tiles", "view", 3)],
+)
+def test_the_first_look_that_fails_stops_the_hand(start, monkeypatch, moment, what, times):
+    p = start(rack="STONEAR")
+    letters = sorted(p.game.rack)
+    p.click(p.panel.cards[0])
+    p.until(lambda: MOMENTS[moment](p))
+    laid, sent, in_the_air = dict(p.laid()), len(p.hand.log), p.hand.down
+    looks = BrokenLooks(p, monkeypatch)
+    looks.plan += [what] * times
+    p.session._tick()
+    assert len(looks.errors) == 1
+    p.wait_for_hand()
+    assert p.laid() == laid and not p.hand.down
+    assert [kind for kind, _ in p.hand.log[sent:]] == ["release"] * in_the_air
+    assert sorted([t for t in p.game.rack if t] + [t for t, _ in laid.values()]) == letters
+    ended = [text for _, text in p.session.controller.events if text.startswith("placing ended")]
+    assert ended == ["placing ended: A look at the game failed"]
+
+
+@pytest.mark.parametrize(
+    "row",
+    [
+        "view " * 6,
+        "hand " * 6,
+        "tick view " * 3,
+        "view hand tick tick hand view",
+        "view view view view view . hand hand tick view view tick",
+        "tick . view . hand . " + "hand " * 6,
+    ],
+)
+def test_failed_looks_of_each_kind_count_in_a_row(start, monkeypatch, row):
+    p = start(rack="STONEAR")
+    p.click(p.panel.cards[0])
+    p.until(lambda: p.hand.down)
+    looks, in_a_row = BrokenLooks(p, monkeypatch), 0
+    for what in row.split():
+        assert p.session.controller.hold is not None
+        looks.plan.append(what)
+        p.session._look()
+        in_a_row = 0 if what == "." else in_a_row + 1
+        assert (p.session.controller.hold is None) == (in_a_row > FAILED_LOOKS), (what, in_a_row)
+    assert in_a_row == FAILED_LOOKS + 1
+
+
 def test_a_panel_over_a_square_is_named(start):
     p = start()
     target = p.moves[0].tiles[0]
@@ -361,6 +457,314 @@ def test_the_compact_view_places_the_play_that_is_clicked_not_the_ones_passed(st
     QTest.mouseClick(p.panel, Qt.MouseButton.LeftButton, pos=at)
     p.wait_for_hand()
     assert p.session.controller.hold.index == 1 and p.laid() == wants(p.moves[1])
+
+
+LEFT, RIGHT, MIDDLE = (
+    Qt.MouseButton.LeftButton,
+    Qt.MouseButton.RightButton,
+    Qt.MouseButton.MiddleButton,
+)
+NO_KEYS = Qt.KeyboardModifier.NoModifier
+
+
+class Pointer:
+    """The player's mouse over the panel. Its events go through the window as real ones do: to
+    the widget under the pointer, or to the widget that the button went down on."""
+
+    def __init__(self, p):
+        self.p, self.panel, self.window = p, p.panel, p.panel.windowHandle()
+        bar = self.panel._bar
+        self.card, self.word = self.panel.cards[1], bar.word
+        self.target = self.word if self.panel.is_compact() else self.card
+        self.at = self.on(self.target)
+        p.session._place_panel = lambda: None  # the panel stays where the pointer is
+
+    def on(self, widget, at=None):
+        return widget.mapTo(self.panel, widget.rect().center() if at is None else at)
+
+    def press(self, at=None, button=LEFT):
+        QTest.mousePress(self.window, button, NO_KEYS, self.at if at is None else at)
+
+    def release(self, at=None, button=LEFT):
+        QTest.mouseRelease(self.window, button, NO_KEYS, self.at if at is None else at)
+
+    def click(self, at=None, button=LEFT):
+        self.press(at, button)
+        self.release(at, button)
+
+    def beside_the_word(self, by):
+        """A point in the row of the word, that far right of its last letter."""
+        letters = QFontMetricsF(self.word.font()).horizontalAdvance(self.word.text())
+        at = self.on(self.word, QPoint(math.ceil(letters) + by, self.word.height() // 2))
+        assert at.x() < self.on(self.panel._bar.points, QPoint(0, 0)).x()
+        return at
+
+    def under_the_button(self, change):
+        self.press()
+        change()
+        self.p.qapp.processEvents()
+        self.release()
+
+    def another_position(self):
+        snap = self.p.session.snapshot
+        result = replace(snap.result, moves=snap.result.moves[::-1])
+        self.p.session.controller._publish(replace(snap, pid="another", result=result))
+
+    def a_new_rack(self):
+        p, before = self.p, self.p.session.snapshot.pid
+        p.game.rack = list("STONEAR")
+        p.window.redraw()
+        p.until(lambda: p.session.snapshot.pid != before and p.session.snapshot.result)
+
+    def out_of_view_and_back(self):
+        self.panel.hide()
+        self.p.qapp.processEvents()
+        self.panel.show()
+
+    def with_a_dialog(self):
+        dialog = QDialog()
+        dialog.setModal(True)
+        dialog.show()
+        self.p.qapp.processEvents()
+        self.click()
+        QTest.mouseClick(self.target, LEFT)
+        dialog.close()
+
+    def with_the_menu(self):
+        self.panel.menu.show()
+        self.p.qapp.processEvents()
+        assert QApplication.activePopupWidget() is self.panel.menu
+        QTest.mouseClick(self.target, LEFT)
+        self.click()
+        assert not self.panel.menu.isVisible()
+
+    def after_a_lost_release(self, down, up=None):
+        """The button goes down on the play, and a dialog takes the release. Some looks later
+        the button goes down on another widget and comes up on the play."""
+        self.press()
+        dialog = QDialog()
+        dialog.setModal(True)
+        dialog.show()
+        self.p.qapp.processEvents()
+        self.release()
+        dialog.close()
+        self.p.pause(0.3)
+        assert not self.p.session.placing and self.p.session.controller.hold is None
+        if up is None:
+            self.press(self.on(down))
+            self.release()
+        else:
+            QTest.mousePress(down, LEFT)
+            QTest.mouseRelease(up, LEFT)
+
+
+def moved(m, by):
+    m.panel.move(m.panel.pos() + by)
+    m.p.qapp.processEvents()
+    m.release(m.at - by)
+
+
+def pages(m):
+    m.panel.pager.next.click()
+    m.panel.pager.prev.click()
+
+
+NO_CLICK = {  # what the player does, and the play that is held after it
+    "the right button": (lambda m: m.click(button=RIGHT), None),
+    "the middle button": (lambda m: m.click(button=MIDDLE), None),
+    "the right button while the left one is down": (
+        lambda m: m.under_the_button(lambda: m.click(button=RIGHT)),
+        None,
+    ),
+    "the left button while the right one is down": (
+        lambda m: (m.press(button=RIGHT), m.click(), m.release(button=RIGHT)),
+        None,
+    ),
+    "a release without a press": (lambda m: QTest.mouseRelease(m.target, LEFT), None),
+    "another position under the button": (
+        lambda m: m.under_the_button(m.another_position),
+        None,
+    ),
+    "a new rack under the button": (lambda m: m.under_the_button(m.a_new_rack), None),
+    "a panel that goes out of view under the button": (
+        lambda m: m.under_the_button(m.out_of_view_and_back),
+        None,
+    ),
+    "a click while a dialog is open": (Pointer.with_a_dialog, None),
+    "a click while the menu is open": (Pointer.with_the_menu, None),
+}
+NO_CLICK_ON_A_CARD = {
+    "a press on the title": (lambda m: (m.press(m.on(m.panel.title)), m.release()), None),
+    "a press on another card": (lambda m: (m.press(m.on(m.panel.cards[0])), m.release()), None),
+    "a release on another card": (
+        lambda m: (m.press(), m.release(m.on(m.panel.cards[2]))),
+        None,
+    ),
+    "a release on the title": (lambda m: (m.press(), m.release(m.on(m.panel.title))), None),
+    "another page under the button": (
+        lambda m: m.under_the_button(m.panel.pager.next.click),
+        None,
+    ),
+    "another page and back under the button": (
+        lambda m: m.under_the_button(lambda: pages(m)),
+        None,
+    ),
+    "a panel that moves under the button": (lambda m: (m.press(), moved(m, QPoint(0, 120))), None),
+    "the arrows above the cards": (pages, None),
+    "the space key on a card": (lambda m: QTest.keyClick(m.card, Qt.Key.Key_Space), 1),
+    "the return key on a card": (lambda m: QTest.keyClick(m.card, Qt.Key.Key_Return), 1),
+    "the enter key on a card": (lambda m: QTest.keyClick(m.card, Qt.Key.Key_Enter), 1),
+    "a click that no pointer made": (lambda m: m.card.click(), 1),
+    "a press on an arrow after a lost release": (
+        lambda m: m.after_a_lost_release(m.panel.pager.next, m.card),
+        None,
+    ),
+    "a press on the pause button after a lost release": (
+        lambda m: m.after_a_lost_release(m.panel.pause_btn, m.card),
+        None,
+    ),
+}
+NO_CLICK_ON_THE_BAR = {
+    "the top edge of the bar": (
+        lambda m: m.click(QPoint(m.at.x(), m.on(m.panel._bar, QPoint(0, 2)).y())),
+        None,
+    ),
+    "the line below the word": (lambda m: m.click(m.on(m.panel._bar.where)), None),
+    "the room close beside the word": (lambda m: m.click(m.beside_the_word(3)), None),
+    "the room far beside the word": (lambda m: m.click(m.beside_the_word(30)), None),
+    "a press beside the word": (
+        lambda m: (m.press(m.beside_the_word(1)), m.release(m.beside_the_word(-1))),
+        None,
+    ),
+    "a release beside the word": (
+        lambda m: (m.press(m.beside_the_word(-1)), m.release(m.beside_the_word(1))),
+        None,
+    ),
+    "the score": (lambda m: m.click(m.on(m.panel._bar.points)), None),
+    "a press above the word": (
+        lambda m: (m.press(m.on(m.word, QPoint(40, -1))), m.release(m.on(m.word, QPoint(40, 0)))),
+        None,
+    ),
+    "a release above the word": (
+        lambda m: (m.press(m.on(m.word, QPoint(40, 0))), m.release(m.on(m.word, QPoint(40, -1)))),
+        None,
+    ),
+    "the next play under the button": (
+        lambda m: m.under_the_button(lambda: m.p.session.select(1, hold=False)),
+        None,
+    ),
+    "a press on the next arrow after a lost release": (
+        lambda m: m.after_a_lost_release(m.panel._bar.next),
+        None,
+    ),
+    "a press on the previous arrow after a lost release": (
+        lambda m: m.after_a_lost_release(m.panel._bar.prev),
+        None,
+    ),
+    "a press on the arrow that opens the panel after a lost release": (
+        lambda m: m.after_a_lost_release(m.panel._bar.expand),
+        None,
+    ),
+    "an arrow of the bar": (lambda m: m.panel._bar.next.click(), 1),
+    "an arrow of the bar under the button": (
+        lambda m: m.under_the_button(m.panel._bar.next.click),
+        1,
+    ),
+}
+
+
+@pytest.mark.parametrize(
+    "compact, what",
+    [
+        *((False, what) for what in (*NO_CLICK, *NO_CLICK_ON_A_CARD)),
+        *((True, what) for what in (*NO_CLICK, *NO_CLICK_ON_THE_BAR)),
+    ],
+)
+def test_what_is_no_click_on_a_play_moves_no_tile(start, compact, what):
+    p = start(panel_compact=compact)
+    m = Pointer(p)
+    before = p.hand.position()
+    act, held = {**NO_CLICK, **NO_CLICK_ON_A_CARD, **NO_CLICK_ON_THE_BAR}[what]
+    act(m)
+    assert not p.session.placing
+    p.pause(0.4)
+    assert not p.session.placing and not p.hand.log and not p.hand.through and not p.laid()
+    assert p.hand.position() == before
+    hold = p.session.controller.hold
+    assert (hold and hold.index) == held
+
+
+@pytest.mark.parametrize("compact", [False, True])
+@pytest.mark.parametrize("clicks", [1, 2])
+def test_a_click_on_a_play_moves_the_tiles_of_that_play(start, compact, clicks):
+    p = start(panel_compact=compact)
+    m = Pointer(p)
+    move = p.moves[0 if compact else 1]
+    if clicks == 2:
+        QTest.mouseDClick(m.window, LEFT, NO_KEYS, m.at)
+    else:
+        m.click()
+    assert p.session.placing
+    p.wait_for_hand()
+    assert p.laid() == wants(move)
+    assert [kind for kind, _ in p.hand.log].count("press") == len(move.tiles)
+
+
+def stopped_on_the_way(p, m):
+    m.click()
+    if p.session.placing:
+        p.until(lambda: p.hand.down)
+        p.session.stop_placing("You moved the mouse")
+        p.wait_for_hand()
+
+
+HELD_BY = {  # ways to a held play with tiles left in the rack, and the views that have them
+    "a shortcut": (lambda p, m: p.session.select(1), (False, True)),
+    "a key on the card": (lambda p, m: QTest.keyClick(m.card, Qt.Key.Key_Space), (False,)),
+    "an arrow of the bar": (lambda p, m: p.panel._bar.next.click(), (True,)),
+    "a click, stopped on the way if it places": (stopped_on_the_way, (False, True)),
+}
+NO_PLACING = {
+    "placing on": {},
+    "placing off": {"place_on_click": False},
+    "no permission": {},
+}
+
+
+@pytest.mark.parametrize(
+    "held_by, compact",
+    [(by, compact) for by, (_, views) in HELD_BY.items() for compact in views],
+)
+@pytest.mark.parametrize("placing", NO_PLACING)
+def test_a_click_on_the_held_play_lets_go_only_when_no_tile_is_left_to_move(
+    start, held_by, compact, placing
+):
+    p = start(panel_compact=compact, **NO_PLACING[placing])
+    m = Pointer(p)
+    if compact and held_by != "an arrow of the bar":
+        p.session.select(1, hold=False)
+        p.qapp.processEvents()
+    p.hand.trusted = placing != "no permission"
+    HELD_BY[held_by][0](p, m)
+    p.qapp.processEvents()
+    hold = p.session.controller.hold
+    assert hold is not None and hold.index == 1 and not p.session.placing
+    move, sent = p.moves[1], len(p.hand.log)
+    m.click(m.on(m.target))
+    if placing != "placing on":
+        assert p.session.controller.hold is None and not p.session.placing
+        p.pause(0.4)
+        assert p.hand.log[sent:] == [] and not p.laid()
+        return
+    assert p.session.placing and p.session.controller.hold.index == 1, "the click goes on"
+    p.wait_for_hand()
+    assert p.laid() == wants(move)
+    assert [kind for kind, _ in p.hand.log[sent:]].count("press") >= 1
+    sent = len(p.hand.log)
+    m.click(m.on(m.target))
+    assert p.session.controller.hold is None and not p.session.placing
+    p.pause(0.4)
+    assert p.hand.log[sent:] == [], "with every tile on the board the click only lets go"
 
 
 def test_a_shortcut_shows_and_holds_and_a_click_then_places(start):
@@ -671,6 +1075,181 @@ def test_the_readme_warns_in_the_step_that_places():
     step = " ".join(readme.split("7. **Place.**")[1].split("\n\n")[0].split())
     assert "Discord forbids" in step and "ban" in step
     assert "you press the game's play button" in step and "only in our test game" in step
+
+
+PLACES = re.compile(  # a text that tells how a click, or TileLens, gets tiles on the board
+    r"a-click-places-the-play\)"
+    r"|\b(click|TileLens)\b[^.|]*\bmoves? [^.|]{0,20}\btiles\b"
+    r"|\bplaces (the play|it|and holds)\b|\bto place it\b"
+    r"|`placing\.|\[placing\b"
+    r"|\b(presses the key of|clicks) the letter\b|\bclicks it in the game",
+    re.IGNORECASE,
+)
+ITEM = re.compile(r"(-|\d+\.) ")
+
+
+def warns(text):
+    off = "Place the play that you click" in text or "setting turns it off" in text
+    return "Discord forbids automation" in text and re.search(r"\bban\b", text) and off
+
+
+def pieces(text):
+    """What a reader takes in at once, with the first piece under the same heading: a
+    paragraph, a row of a table, or a list item with all that is indented below it. A block of
+    code goes with the text above it."""
+    out, lines, first, gap, fenced = [], [], "", False, False
+
+    def end():
+        nonlocal first, lines
+        if lines:
+            piece = " ".join(" ".join(lines).split())
+            first = piece if first is None else first
+            out.append((piece, first))
+        lines = []
+
+    for line in text.splitlines():
+        if fenced or line.startswith("```"):
+            fenced ^= line.startswith("```")
+        elif not line.strip():
+            gap = True
+            continue
+        elif line.startswith("#"):
+            end()
+            first = None
+            continue
+        elif line.startswith("|") or ITEM.match(line) or (gap and not line.startswith(" ")):
+            end()
+        lines.append(line)
+        gap = False
+    end()
+    return out
+
+
+SETTING = "Place the play that you click"
+CLICKS = re.compile(  # a text that tells of a click on a card or on a play
+    r"\bclick(s|ed|ing)?\b[^.|]*\b(card|play)s?\b|\bcards?\b[^.|]*\bclick(s|ed|ing)?\b",
+    re.IGNORECASE,
+)
+
+
+def tells(piece):
+    """The piece tells how tiles get on the board, or of the click that puts them there."""
+    return PLACES.search(piece) or CLICKS.search(piece.replace(SETTING, ""))
+
+
+def unwarned(text):
+    """The pieces that tell how tiles get on the board with no warning beside them. A warning
+    at the start of a section is beside each piece of that section."""
+    return [
+        piece
+        for piece, first in pieces(text)
+        if tells(piece) and not warns(piece) and not warns(first)
+    ]
+
+
+LETS_GO = re.compile(  # a click on the held card that lets go of it
+    r"\bclick(s|ed|ing)?\b[^.|]*\b(held (card|play)|(card|play) again)\b[^.|]*"
+    r"\b(releases?|lets? (it )?go)\b",
+    re.IGNORECASE,
+)
+
+
+def promises(text):
+    """The sentences that say without a condition that a click on the held card lets go."""
+    return [
+        sentence
+        for piece, _ in pieces(text)
+        for sentence in re.split(r"(?<=[.:;]) ", piece)
+        if LETS_GO.search(sentence) and not re.search(r"\b(if|when|unless)\b", sentence)
+    ]
+
+
+WARNING = (
+    "Discord forbids automation of a normal account and can ban it for this. "
+    "Turn off **Place the play that you click**."
+)
+HOW = "A click on a card moves its tiles from the rack to the board."
+CODE = '```toml\n[placing]\nblank = "click"\n```'
+TEXTS = {
+    "in the paragraph": (f"{HOW}\n{WARNING}\n", 0),
+    "in the next paragraph": (f"{HOW}\n\n{WARNING}\n", 1),
+    "at the start of a text without a heading": (f"{WARNING}\n\nOther.\n\n{HOW}\n", 1),
+    "at the start of the section": (f"## Placing\n\n{WARNING}\n\nOther.\n\n{HOW}\n", 0),
+    "later in the section": (f"## Placing\n\nOther.\n\n{WARNING}\n\nOther.\n\n{HOW}\n", 1),
+    "at the start of the section before": (f"## Placing\n\n{WARNING}\n\n## Next\n\n{HOW}\n", 1),
+    "in the next item of the list": (f"- One.\n- {HOW}\n- {WARNING}\n", 1),
+    "in the second paragraph of the item": (f"1. {HOW}\n   More.\n\n   {WARNING}\n2. Two.\n", 0),
+    "below the list": (f"1. One.\n2. {HOW}\n\n{WARNING}\n", 1),
+    "in the next row": (f"| `placing.tiles` | how |\n| other | {WARNING} |\n", 1),
+    "in each row": (f"| `placing.tiles` | {WARNING} |\n| `placing.blank` | {WARNING} |\n", 0),
+    "without the ban": (f"{HOW} Discord forbids automation of a normal account.\n", 1),
+    "without the setting": (f"{HOW} Discord forbids automation and can ban it.\n", 1),
+    "below a link": (f"See [the hand](overlay.md#a-click-places-the-play).\n\n{WARNING}\n", 1),
+    "a profile alone": (f"{CODE}\n", 1),
+    "above a profile": (f"## Blanks\n\n{WARNING}\n\n{CODE}\n", 0),
+    "a key for a blank": ("TileLens presses the key of the letter.\n", 1),
+    "no word about placing": ("A look that fails stops the hand. The loop goes on.\n", 0),
+    "a click on a card that holds": ("Clicking a card selects it and holds it.\n", 1),
+    "a click on the held card": ("Click the held card again to go on.\n", 1),
+    "a click on a play": (f"1. Click a play.\n2. {WARNING}\n", 1),
+    "cards that are chosen by clicking": ("The cards are chosen by clicking.\n", 1),
+    "a card that was clicked, in a table": ("| Holding | A card was clicked | wait |\n", 1),
+    "a click on a card with the warning": (f"Click a card to hold it. {WARNING}\n", 0),
+    "the name of the setting alone": (f"To keep a click away, turn off **{SETTING}**.\n", 0),
+    "a click on a button": ("Click **Not a tile**. The play stays.\n", 0),
+    "a click and a search": ("The player waits for that search after the click.\n", 0),
+}
+
+
+@pytest.mark.parametrize("case", TEXTS)
+def test_a_text_about_placing_needs_the_warning_beside_it(case):
+    text, missing = TEXTS[case]
+    assert len(unwarned(text)) == missing
+
+
+def documents():
+    root = Path(__file__).parents[1]
+    return [root / "README.md", *sorted((root / "docs").glob("*.md"))]
+
+
+def test_each_document_warns_beside_what_it_says_about_placing():
+    texts = documents()
+    told = {
+        path.name: [piece for piece, _ in pieces(path.read_text()) if tells(piece)]
+        for path in texts
+    }
+    for name in ("README.md", "overlay.md", "profile-format.md", "manual-verification.md"):
+        assert len(told[name]) >= 2, name
+    for name in ("usage.md", "live-loop.md"):
+        assert len(told[name]) >= 2, name
+    assert not {path.name: bare for path in texts if (bare := unwarned(path.read_text()))}
+
+
+PROMISES = {
+    "a click that lets go": ("Click the held card again to let go early.\n", 1),
+    "a click among other ways": ("Clicking the held card again, Rescan or Pause releases it.\n", 1),
+    "the card of a held play": ("The play stays held; click its card again to let it go.\n", 1),
+    "in the second sentence": ("The hold stays. Click the card again, or Pause, to let go.\n", 1),
+    "with the condition": ("A click on the held card lets go if no tile is left to move.\n", 0),
+    "the condition in another sentence": (
+        "Click the held card again to let go. That holds if placing is off.\n",
+        1,
+    ),
+    "a click that goes on": ("Click the card again to go on with the tiles that are left.\n", 0),
+    "a button that lets go": ("Press Resume tracking to let go early.\n", 0),
+}
+
+
+@pytest.mark.parametrize("case", PROMISES)
+def test_a_text_must_not_promise_that_a_click_on_the_held_card_only_lets_go(case):
+    text, wrong = PROMISES[case]
+    assert len(promises(text)) == wrong
+
+
+def test_no_document_promises_that_a_click_on_the_held_card_only_lets_go():
+    """With placing on, that click moves the tiles that are left: see
+    test_a_click_on_the_held_play_lets_go_only_when_no_tile_is_left_to_move."""
+    assert not {path.name: said for path in documents() if (said := promises(path.read_text()))}
 
 
 def test_the_setting_is_saved_and_repaired(tmp_path):

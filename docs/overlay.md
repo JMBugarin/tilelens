@@ -20,15 +20,20 @@ board** once it was dragged, and **Compact view** (a single play with arrows) is
   selected card also shows the per-word breakdown, crossing words and blanks. The pointer over a
   card shows that play on the board; when it leaves, the play that was on show comes back. A
   card click [places the play](#a-click-places-the-play) and **holds** it: nothing is recomputed
-  until the turn is over, and tracking resumes by itself when your rack refills. Click the held
-  card again, or press Resume tracking, to let go early. The arrows of the compact view hold the
-  next play and place nothing; a click on its word places it.
+  until the turn is over, and tracking resumes by itself when your rack refills. Press Resume
+  tracking to let go early. A click on the held card moves the tiles that are left, and it lets go
+  only if none is left or placing is off. The arrows of the compact view hold the next play and
+  place nothing; a click on its word places it. Discord forbids automation of a normal account and
+  can ban it for this. To keep a click from moving tiles, turn off **Place the play that you
+  click** in the settings.
 - **More plays:** the arrows above the cards replace the three cards with the next or the previous
   three plays by score, up to play 30. The text between them says which plays are on show, for
   example `4 to 6`. An arrow is off when there is no page on its side. The board then shows the
   first play of the new page. A held play stays held and on the board while you look at other
   pages, and a click on another play places and holds that one. A new position starts at the
   first page. The arrows of the compact view step through the same list, one play at a time.
+  Placing is automation: Discord forbids automation of a normal account and can ban it for this.
+  With **Place the play that you click** off in the settings, a click only holds.
 - **One banner at a time** for what needs you: an unsure tile, a partial view, a hold, a
   calibration problem, or no Screen Recording permission. The action is a button on the banner.
 - **Unsure tile:** the cards stay live and the banner names the tile. Up to five letter keys
@@ -54,9 +59,10 @@ yet.
 The overlay is a frameless, transparent, always-on-top window exactly over the capture region.
 It ignores all input (`WindowTransparentForInput` and transparent mouse events). A play that it
 shows is not on the game's board: only a click on the play's card
-[moves tiles](#a-click-places-the-play). The overlay stays visible when another app (the game) is
-clicked: macOS normally hides an app's tool windows when the app is not frontmost, and TileLens
-turns that off.
+[moves tiles](#a-click-places-the-play). Discord forbids automation of a normal account and can ban
+it for this. To keep a click from moving tiles, turn off **Place the play that you click** in the
+settings. The overlay stays visible when another app (the game) is clicked: macOS normally hides an
+app's tool windows when the app is not frontmost, and TileLens turns that off.
 
 It draws only what the suggested play adds:
 
@@ -90,6 +96,16 @@ A click on a card holds the play and moves its new tiles from your rack to their
 lowest first and blanks last. Then TileLens stops. You submit the turn: TileLens never presses the
 game's play button, and it confirms nothing except the letter of a blank. Shortcuts and arrows only
 show and hold a play. They never move a tile, and they change nothing while tiles move.
+
+**What counts as a click.** The left button alone goes down and comes up on the same card. In the
+compact view both happen on the letters of the word. The free room beside the word, the line below
+it and the rest of the bar place nothing: there you take the bar to move it. When the button comes
+up, the card must still show the same play of the same position. If the card got another play in
+between, also for a moment, nothing is placed. The same applies if the panel moved away from under
+the pointer or went out of view, and while the menu or a dialog of TileLens is open. If a dialog
+takes the release, that click is over: a button that then goes down on an arrow or on another part
+of the panel places nothing, wherever it comes up. The right and the middle button place nothing.
+A key on a card (Space, Return or Enter) shows and holds its play as a shortcut does.
 
 The first tile moves 0.25 seconds after the click. Until then the panel takes a second click, so a
 double-click does not reach the game. A click on another card in that time chooses that play.
@@ -201,6 +217,9 @@ with is a banner.
 
 Shortcuts work while a TileLens window is in front. The panel does not take focus, so while the
 game is in front the cards are chosen by clicking. System-wide hotkeys are not implemented.
+A shortcut only shows and holds a play, and a click also moves its tiles. Discord forbids
+automation of a normal account and can ban it for this. The setting **Place the play that you
+click** turns placing off.
 
 | Action | Default |
 | --- | --- |

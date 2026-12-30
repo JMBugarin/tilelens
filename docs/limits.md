@@ -74,7 +74,7 @@
 - **Tentative tiles.** A game that draws placed-but-unplayed tiles exactly like played ones
   cannot be told apart by color. TileLens then goes by the rack: the suggestion stays while
   tiles are missing from it. A tile that you hold in your hand for more than 5 seconds, away from
-  the board, counts as gone. Clicking a card holds the suggestion, so your own placing never
+  the board, counts as gone. A held suggestion stays, so your own placing never
   counts as a change. If a label appears on the board while a tile is missing from the rack,
   TileLens can take it for that tile. If the letters of your placed tiles are unclear, or if one of
   them stands alone, TileLens can take one new tile of the other player for a tile of yours. A
@@ -87,16 +87,19 @@
   check. If the game asks with a list of letters, you choose the letter: TileLens cannot see such
   a list in a picture yet, and it does not click where it cannot see a letter. A click on a play
   moves the tiles on macOS only, and you submit the turn. Discord forbids automation of a normal
-  account and can ban it for this.
+  account and can ban it for this. The setting **Place the play that you click** turns placing
+  off.
 - **A tile under the game's speech bubble or its play button** is not proof that it landed. If
   TileLens cannot see the square for 2 seconds after the drop, it stops and the panel asks you to
   check that square. A blank there gets no letter from TileLens. You then move the tiles that are
-  left yourself, because a new click needs each square of the play in view.
+  left yourself, because a new click needs each square of the play in view. Discord forbids
+  automation of a normal account and can ban it for this. The setting **Place the play that you
+  click** turns placing off.
 - **The end of a game.** When the bag is empty, the rack does not refill after your move. With
   automatic calibration, or in a game that does not highlight the last move, TileLens cannot
   know that the move is complete. It keeps the old suggestion with "Waiting for board" until
   the next player's tiles are on the board. If some of the new tiles are unclear or behind a
-  panel of the game, it can wait longer. A held suggestion stays held; click its card again to
-  let it go.
+  panel of the game, it can wait longer. A held suggestion stays held; press **Resume tracking**
+  to let it go.
 - **One turn only.** TileLens maximizes this turn's score, with no strategy, rack-leave
   evaluation or opponent modeling.

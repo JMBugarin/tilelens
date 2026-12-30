@@ -88,9 +88,9 @@ path = "demo_words.txt"
 | `appearance.squares` | no | Hex color (`"#RRGGBB"`) of each empty square type, keyed by layout character (`.` for plain). Lets TileLens find the board on screen by itself. |
 | `appearance.rack_tile` | no | Hex color of a tile in the rack. Needed for automatic calibration. |
 | `appearance.rack_zone` | no | `[left, top, right, bottom]` fractions of the frame where the rack sits. Defaults to the lower middle. |
-| `placing.tiles` | no | How the game takes a tile when TileLens [puts a play on the board](overlay.md#a-click-places-the-play): `drag` (default) from the rack to the square, or `click` on the tile and then on the square. |
-| `placing.blank` | no | How the game learns the letter of a blank: `type` (default) presses the key of the letter, `click` clicks it in the game's list of letters if a look shows that list ([not yet](#a-list-of-letters-for-blanks)), `ask` leaves it to you. |
-| `placing.picker` | with `blank = "click"` | Where the game's list of letters is: `rows` (one string of letters for each row), `first` (the middle of the first letter) and `step` (to the next letter and the next row). `first` and `step` are `[right, down]` from the middle of the full rack, in widths of a rack tile. No row can be less than 2 tiles from the rack, because the game's own buttons are there. |
+| `placing.tiles` | no | How the game takes a tile when TileLens [puts a play on the board](overlay.md#a-click-places-the-play): `drag` (default) from the rack to the square, or `click` on the tile and then on the square. Discord forbids automation of a normal account and can ban it for this; the setting **Place the play that you click** turns it off. |
+| `placing.blank` | no | How the game learns the letter of a blank: `type` (default) presses the key of the letter, `click` clicks it in the game's list of letters if a look shows that list ([not yet](#a-list-of-letters-for-blanks)), `ask` leaves it to you. Discord forbids automation of a normal account and can ban it for this; the setting **Place the play that you click** turns it off. |
+| `placing.picker` | with `blank = "click"` | Where the game's list of letters is: `rows` (one string of letters for each row), `first` (the middle of the first letter) and `step` (to the next letter and the next row). `first` and `step` are `[right, down]` from the middle of the full rack, in widths of a rack tile. No row can be less than 2 tiles from the rack, because the game's own buttons are there. Discord forbids automation of a normal account and can ban it for this; the setting **Place the play that you click** turns it off. |
 
 ## Scoring rules applied
 
@@ -100,6 +100,10 @@ path = "demo_words.txt"
 - The full-rack bonus is added once, on top of the word totals.
 
 ## A list of letters for blanks
+
+With this list TileLens clicks the letter of a blank in the game. Discord forbids automation of a
+normal account and can ban it for this. To keep the mouse to yourself, turn off **Place the play
+that you click** in the settings.
 
 ```toml
 [placing]

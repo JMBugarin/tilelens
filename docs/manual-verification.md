@@ -21,7 +21,9 @@ terminal.
 ## Accessibility permission (macOS)
 
 TileLens needs it only to [put a play on the board](overlay.md#a-click-places-the-play). Without it
-a click on a play holds the play and moves nothing.
+a click on a play holds the play and moves nothing. Discord forbids automation of a normal account
+and can ban it for this. With **Place the play that you click** off in the settings, TileLens moves
+no tile and does not ask for this permission.
 
 1. Click a play. macOS asks once, and the panel has an **Open Settings** button.
 2. In **System Settings > Privacy & Security > Accessibility**, turn on the app that launches
@@ -49,7 +51,8 @@ On an Apple M5 Pro with macOS 26.6 and Python 3.13.16:
 ## The first game with placing
 
 Discord forbids automation of a normal account and can ban it for this. Use a private game. So far
-placing was tested only in our test game. You submit each turn yourself.
+placing was tested only in our test game. You submit each turn yourself. The setting **Place the
+play that you click** turns placing off.
 
 Try it without Discord first: `uv run tilelens demo`, then click a card. The tiles must move from
 the rack to the board of the fake game.

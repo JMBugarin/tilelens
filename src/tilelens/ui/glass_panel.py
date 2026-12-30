@@ -7,10 +7,11 @@ import math
 from dataclasses import dataclass
 from itertools import accumulate
 
-from PySide6.QtCore import QMetaMethod, QPoint, QRectF, QSize, Qt, Signal
+from PySide6.QtCore import QEvent, QMetaMethod, QPoint, QRectF, QSize, Qt, Signal
 from PySide6.QtGui import QFontMetricsF, QGuiApplication, QKeySequence, QPainter
 from PySide6.QtWidgets import (
     QAbstractButton,
+    QApplication,
     QGridLayout,
     QHBoxLayout,
     QSizePolicy,
@@ -994,6 +995,7 @@ class CompactBar(QWidget):
         self.points = ScoreText()
         self.notice = Label("", "caption", "secondary", elide=True)
         self.status = Label("", "headline", elide=True)
+        self.shown: tuple[int, Move] | None = None  # the play on show and its place in the list
         lay = QHBoxLayout(self)
         lay.setContentsMargins(Space.M, Space.XS + 2, Space.XS + 2, Space.XS + 2)
         lay.setSpacing(Space.XS)
@@ -1002,7 +1004,7 @@ class CompactBar(QWidget):
         self.center.setContentsMargins(0, 0, 0, 0)
         self.center.setSpacing(0)
         self.center.addStretch(1)
-        self.center.addWidget(self.word)
+        self.center.addWidget(self.word, 0, Qt.AlignmentFlag.AlignLeft)
         self.center.addWidget(self.where)
         self.center.addWidget(self.notice)
         self.center.addWidget(self.status)
@@ -1046,6 +1048,7 @@ class CompactBar(QWidget):
 
     def show_play(self, move: Move, position: int, total: int, held: bool, notice: str) -> None:
         self._set_notice(notice)
+        self.shown = (position - 1, move)
         self.word.set_text(move.word)
         place = where_text(move).rsplit(" · ", 1)[0]
         self.where.set_text(
@@ -1060,11 +1063,16 @@ class CompactBar(QWidget):
         self.next.setEnabled(many)
         self.setAccessibleName(f"Play {position} of {total}: {move.word}, {move.score} points")
 
-    def over_play(self, at: QPoint) -> bool:
-        return self.prev.geometry().right() < at.x() < self.next.geometry().left()
+    def on_word(self, at: QPoint) -> bool:
+        """On the letters of the word. The room beside them is where the player takes the bar
+        to move it."""
+        word = self.word.geometry()
+        word.setWidth(min(word.width(), self.word.sizeHint().width()))
+        return not self.word.isHidden() and word.contains(at)
 
     def show_status(self, text: str, tone: str, working: bool = False) -> None:
         self._set_notice("")
+        self.shown = None
         self.status.set_text(text)
         self.status.set_tone({"error": "danger", "warn": "warning"}.get(tone, "primary"))
         for w in (self.word, self.where, self.points, self.prev, self.next):
@@ -1074,16 +1082,50 @@ class CompactBar(QWidget):
         self.setAccessibleName(text)
 
 
+class PanelCard(PlayCard):
+    """A card that tells the panel whether a click came from the pointer or from a key."""
+
+    aimed = Signal(bool)  # a button went down on the card: True for the left button alone
+
+    def __init__(self, index: int):
+        super().__init__(index)
+        self.by_pointer = False  # a mouse button comes up on the card at this moment
+
+    def mousePressEvent(self, event) -> None:
+        super().mousePressEvent(event)
+        self.aimed.emit(_left_alone(event) and self.isDown())
+
+    def mouseReleaseEvent(self, event) -> None:
+        self.by_pointer = True
+        try:
+            super().mouseReleaseEvent(event)
+        finally:
+            self.by_pointer = False
+
+
+def _left_alone(event) -> bool:
+    left = Qt.MouseButton.LeftButton
+    return event.button() == left and event.buttons() == left
+
+
+PRESSES = (QEvent.Type.MouseButtonPress, QEvent.Type.MouseButtonDblClick)
+
+
 class GlassPanel(GlassWindow):
     """Shows the best plays, three at a time. The board shows the play under the pointer, and a
     click on it places it.
+
+    A click is a press and a release of the left button alone, both on one card or both on the
+    word of the compact bar, while that shows the same play of the same position. Nothing else
+    emits card_clicked. Each press on a widget of the panel starts anew, also a press that the
+    panel does not get itself: a release can go astray, and the next one is not its other half.
 
     Each index is the place of a play in the whole list, on every page.
     """
 
     card_clicked = Signal(int)
     card_hovered = Signal(int)  # -1 when the pointer is over no card
-    play_stepped = Signal(int)  # an arrow of the compact view
+    play_stepped = Signal(int)  # show and hold: an arrow of the compact view, or a key on a card
     page_turned = Signal(int)  # the index of the first play on the new page
     pause_clicked = Signal()
     rescan_clicked = Signal()
@@ -1121,6 +1163,7 @@ class GlassPanel(GlassWindow):
         self._act = ("Calibrate", "calibrate")
         self._pointed: PlayCard | None = None
         self._hovered = -1
+        self._aim: tuple | None = None  # what the left button went down on, see _play_at()
         self._view = view_of(None)
         self._dismissed = ""
         self._shown_text = ""
@@ -1193,7 +1236,7 @@ class GlassPanel(GlassWindow):
         full.addLayout(top)
 
         # plays and the states that stand in for them
-        self.cards = [PlayCard(i) for i in range(PAGE)]
+        self.cards = [PanelCard(i) for i in range(PAGE)]
         self.skeletons = [SkeletonCard(tall=i == 0) for i in range(PAGE)]
         self.empty = EmptyCard()
         self.setup = SetupCard()
@@ -1268,8 +1311,9 @@ class GlassPanel(GlassWindow):
         self.banner.action_clicked.connect(self._banner_action)
         self.banner.dismissed.connect(self._banner_dismissed)
         self.setup.action_clicked.connect(self._do)
-        for i, card in enumerate(self.cards):
-            card.clicked.connect(lambda _=False, n=i: self._card(n))
+        for card in self.cards:
+            card.aimed.connect(lambda on, c=card: self._aim_at(c if on else None))
+            card.clicked.connect(lambda _=False, c=card: self._card(c))
             card.pointed.connect(lambda on, c=card: self._point(c, on))
         self.pager.turned.connect(self._turn)
         self._bar.expand_clicked.connect(lambda: self.set_compact(False))
@@ -1436,6 +1480,8 @@ class GlassPanel(GlassWindow):
             self._render_view(view)
         finally:
             self.setUpdatesEnabled(True)
+        if self._aim is not None and self._aim != self._play_at(self._aim[0]):
+            self._set_aim(None)
         self._fit()
         self.update()
         self._tell_hover()
@@ -1567,26 +1613,35 @@ class GlassPanel(GlassWindow):
         self.layout().invalidate()
         self.layout().activate()
 
-    def _fit_text(self, label: Label, role: str) -> None:
+    def _fit_text(self, label: Label, role: str, room: int | None = None) -> bool:
+        """Make the text small enough for its room. True if its size changed."""
         if label.isHidden() or not label.text():
-            return
+            return False
+        room = label.width() if room is None else room
         font = type_font(role, self._scale)
         while (
-            font.pixelSize() > 1
-            and QFontMetricsF(font).horizontalAdvance(label.text()) > label.width() - 1
+            font.pixelSize() > 1 and QFontMetricsF(font).horizontalAdvance(label.text()) > room - 1
         ):
             font.setPixelSize(font.pixelSize() - 1)
-        if label.font() != font:
-            label.setFont(font)
+        if label.font() == font:
+            return False
+        label.setFont(font)
+        return True
 
     def _fit(self) -> None:
         lay = self.layout()
         self._settle_layouts()
         if self._compact:
-            self._fit_text(self._bar.word, "headline")
-            self._fit_text(self._bar.where, "caption")
-            self._fit_text(self._bar.notice, "caption")
-            h = self._bar.height() + 2 * SHADOW_BLEED
+            bar = self._bar
+            # the word is only as wide as its letters: its room is the cell
+            resized = [
+                self._fit_text(bar.word, "headline", bar.center.geometry().width()),
+                self._fit_text(bar.where, "caption"),
+                self._fit_text(bar.notice, "caption"),
+            ]
+            if any(resized):
+                self._settle_layouts()  # a click finds each label at its place
+            h = bar.height() + 2 * SHADOW_BLEED
         else:
             self._fit_text(self.subtitle, "footnote")
             for card in self.cards:
@@ -1614,9 +1669,57 @@ class GlassPanel(GlassWindow):
 
     # actions
 
-    def _card(self, index: int) -> None:
-        card = self.cards[index]
-        if card.move_shown is not None:
+    def _play_at(self, target: QWidget) -> tuple | None:
+        """The position and the play that a card or the compact bar has on show. None while a
+        menu or a dialog of TileLens is open."""
+        if self._snap is None or not self._view.moves:
+            return None
+        if QApplication.activePopupWidget() or QApplication.activeModalWidget():
+            return None
+        if target is self._bar:
+            shown = self._bar.shown if self._compact else None
+        elif self._compact or target.isHidden() or target.move_shown is None:
+            shown = None
+        else:
+            shown = (target.index, target.move_shown)
+        return None if shown is None else (target, self._snap.pid, *shown)
+
+    def _aim_at(self, target: QWidget | None) -> None:
+        """A button went down. Only the left one alone on a play counts."""
+        self._set_aim(None if target is None else self._play_at(target))
+
+    def _set_aim(self, aim: tuple | None) -> None:
+        """While an aim stands, the panel watches each event of the application for the next
+        press."""
+        self._aim = aim
+        app = QApplication.instance()
+        if aim is None:
+            app.removeEventFilter(self)
+        else:
+            app.installEventFilter(self)
+
+    def _take_aim(self) -> tuple | None:
+        aim = self._aim
+        self._set_aim(None)
+        return aim
+
+    def eventFilter(self, obj, event) -> bool:
+        if (
+            event.type() in PRESSES
+            and isinstance(obj, QWidget)
+            and (obj is self or self.isAncestorOf(obj))
+        ):
+            self._set_aim(None)
+        return super().eventFilter(obj, event)
+
+    def _card(self, card: PanelCard) -> None:
+        aim = self._take_aim()
+        shown = self._play_at(card)
+        if shown is None:
+            return
+        if not card.by_pointer:
+            self.play_stepped.emit(card.index)
+        elif aim == shown:
             self.card_clicked.emit(card.index)
 
     def _point(self, card: PlayCard, on: bool) -> None:
@@ -1633,12 +1736,21 @@ class GlassPanel(GlassWindow):
             self._hovered = index
             self.card_hovered.emit(index)
 
+    def _on_word(self, event) -> bool:
+        return self._bar.on_word(self._bar.mapFrom(self, event.position().toPoint()))
+
+    def mousePressEvent(self, event) -> None:
+        self._aim_at(self._bar if _left_alone(event) and self._on_word(event) else None)
+        super().mousePressEvent(event)
+
     def mouseReleaseEvent(self, event) -> None:
-        clicked = self._drag_offset is not None and not self._dragging
+        aim = self._take_aim()
+        dragged = self._dragging
         super().mouseReleaseEvent(event)
-        at = self._bar.mapFrom(self, event.position().toPoint())
-        if clicked and self._compact and self._view.moves and self._bar.over_play(at):
-            self.card_clicked.emit(max(0, self._selected))
+        if aim is None or dragged or event.button() != Qt.MouseButton.LeftButton:
+            return
+        if self._on_word(event) and aim == self._play_at(self._bar):
+            self.card_clicked.emit(aim[2])
 
     def _turn(self, delta: int) -> None:
         self._first = max(0, self._first + delta * PAGE)
@@ -1794,6 +1906,7 @@ class GlassPanel(GlassWindow):
 
     def hideEvent(self, event) -> None:
         self.menu.hide()
+        self._set_aim(None)
         super().hideEvent(event)
 
 
