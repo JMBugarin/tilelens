@@ -507,6 +507,29 @@ def test_a_stop_after_a_click_on_a_rack_tile_asks_the_player_to_click_it_back(st
     )
 
 
+def picker():
+    (x, y), (right, down) = FakeGame.LETTERS_FIRST, FakeGame.LETTERS_STEP
+    rows = enumerate(FakeGame.LETTER_ROWS)
+    return {ch: (x + c * right, y + r * down) for r, row in rows for c, ch in enumerate(row)}
+
+
+@pytest.mark.parametrize("lists", [True, False], ids=["a list in the game", "no list"])
+def test_no_click_goes_to_a_list_of_letters_that_the_look_does_not_show(start, lists):
+    p = start(rack="AEIRT?Q")
+    p.game.lists_letters = lists
+    index = next(i for i in (1, 2) if any(t.blank for t in p.moves[i].tiles))
+    move = p.moves[index]
+    letter = next(t.letter for t in move.tiles if t.blank)
+    p.click(p.panel.cards[index])
+    p.session.placer.way = Placing(blank="click", picker=picker())
+    p.wait_for_hand()
+    laid = {at: ("", True) if blank else (ch, False) for at, (ch, blank) in wants(move).items()}
+    assert p.laid() == laid, "the blank has no letter"
+    kinds = [kind for kind, _ in p.hand.log]
+    assert kinds == ["press", "release"] * len(move.tiles), "one drag for each tile, no more"
+    assert p.panel.banner.text() == f"Choose {letter} for the blank in the game."
+
+
 def apart(p):
     """Two plays that the rack has tiles for and that share no square."""
     for i, one in enumerate(p.moves):
