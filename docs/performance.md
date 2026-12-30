@@ -75,8 +75,12 @@ make the first three slower: 3.6 ms in place of 2.1 ms for the mid-game median.
 
 The left columns are the search alone (`bench_solver.py --games 12 --racks 8 --top 30`). The right
 columns are the time from a new position to the whole list, through the worker process
-(`bench_pages.py --games 6`). The panel takes the list at its next look, at most 0.1 s later while
-the game is active.
+(`bench_pages.py --games 6`). On macOS, the worker wakes the UI thread for a fresh look when the
+longer list arrives. At 8 Hz, the median from the end of that search to an enabled next arrow
+was 0.86 ms with the wake and 84.36 ms without it. The slowest wake took 1.31 ms in 20 pairs
+on one unchanged offscreen board. These times exclude display refresh.
+
+`QT_QPA_PLATFORM=offscreen uv run python benchmarks/bench_delivery.py --out benchmarks/results/panel-delivery.json`
 
 The first three plays, through the worker process, before and after this change:
 

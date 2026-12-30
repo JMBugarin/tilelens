@@ -20,6 +20,7 @@ class SolveOutcome:
     pid: str
     result: SearchResult | None
     error: str | None = None
+    finished_at: float | None = None
 
 
 def _solve(gen: MoveGenerator, rows, rack, stamps, bounds, should_stop, top_k) -> SearchResult:
@@ -98,17 +99,20 @@ def _worker_main(profile_path, words_path, jobs, results, generation, time_limit
             return generation.value != g or time.monotonic() > deadline
 
         try:
+            finished_at = None
             res = _solve(gen, rows, rack, stamps, bounds, stop, FIRST)
             if generation.value == g and res.complete and len(res.moves) == FIRST:
                 results.put(("first", g, pid, replace(res, more=True)))
-                res = _extend(res, _solve(gen, rows, rack, stamps, bounds, stop, PLAYS))
+                longer = _solve(gen, rows, rack, stamps, bounds, stop, PLAYS)
+                finished_at = time.monotonic()
+                res = _extend(res, longer)
         except Exception as exc:
             results.put(("error", g, pid, str(exc)))
             continue
         if generation.value != g:
             results.put(("cancelled", g, pid))
         else:
-            results.put(("done", g, pid, res))
+            results.put(("done", g, pid, res, finished_at))
 
 
 class ProcessSolver:
@@ -154,6 +158,11 @@ class ProcessSolver:
     def busy(self) -> bool:
         return self._running is not None or self._pending is not None
 
+    @property
+    def result_fd(self) -> int | None:
+        reader = getattr(self._results, "_reader", None)
+        return reader.fileno() if reader is not None and sys.platform != "win32" else None
+
     def _send(self, pid, rows, rack, stamps, bounds) -> None:
         self._running = pid
         self._jobs.put((self._generation.value, pid, rows, rack, stamps, bounds))
@@ -196,7 +205,9 @@ class ProcessSolver:
             if kind in ("first", "done"):
                 if out and out[-1].pid == pid and out[-1].result is not None:
                     out.pop()
-                out.append(SolveOutcome(pid, msg[3]))
+                out.append(
+                    SolveOutcome(pid, msg[3], finished_at=msg[4] if kind == "done" else None)
+                )
             elif kind == "error":
                 out.append(SolveOutcome(pid, None, msg[3]))
             else:

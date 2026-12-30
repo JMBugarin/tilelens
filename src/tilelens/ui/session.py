@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QObject, QPoint, QRectF, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QRectF, QSocketNotifier, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 
 from tilelens.capture.source import PermissionGate, ScreenSource
@@ -15,7 +15,7 @@ from tilelens.paths import calibration_dir, debug_dump_dir
 from tilelens.platforms import PlatformAdapter, Region
 from tilelens.rules.lexicon import Lexicon, WordListError, lexicon_for
 from tilelens.rules.profile import Profile, ProfileError, demo_profile_dir, load_profile
-from tilelens.state.controller import LiveController, Snapshot, Status
+from tilelens.state.controller import SOLVE_INTERVAL, LiveController, Snapshot, Status
 from tilelens.state.worker import InlineSolver, ProcessSolver
 from tilelens.ui import notify
 from tilelens.ui.design import Appearance
@@ -107,6 +107,7 @@ class LiveSession(QObject):
         self._saved_mark = None
         self.selected = 0
         self._shown_pid: str | None = None
+        self._later: QSocketNotifier | None = None
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self._tick)
@@ -433,6 +434,7 @@ class LiveSession(QObject):
         """Re-read the profile, word list and calibration after a settings change."""
         self.timer.stop()
         if self.solver is not None:
+            self._stop_watching()
             self.solver.close()
             self.solver = None
         self.controller = None
@@ -455,6 +457,7 @@ class LiveSession(QObject):
     def stop(self) -> None:
         self.timer.stop()
         if self.solver is not None:
+            self._stop_watching()
             self.solver.close()
             self.solver = None
         self._offset_timer.stop()
@@ -481,6 +484,10 @@ class LiveSession(QObject):
             # leave this thread free for painting and clicks.
             spent = time.monotonic() - started
             pause = max(self.controller.interval() - spent, spent * MIN_REST)
+            if self._later is not None:
+                self._later.setEnabled(True)
+            elif self.snapshot.result and self.snapshot.result.more and self.solver.busy:
+                pause = min(pause, SOLVE_INTERVAL)
             self.timer.start(max(1, round(pause * 1000)))
 
     def _look(self) -> None:
@@ -553,6 +560,7 @@ class LiveSession(QObject):
 
     def _restart_solver(self) -> None:
         if self.solver is not None:
+            self._stop_watching()
             self.solver.close()
         self.solver = None
         if self.use_process and self.profile.source is not None:
@@ -616,7 +624,27 @@ class LiveSession(QObject):
             self.selected = 0
         self._shown_pid = snap.pid
         self.refresh_overlay(snap)
+        self._watch_later(snap)
         self.updated.emit(snap)
+
+    def _stop_watching(self) -> None:
+        if self._later is not None:
+            self._later.setEnabled(False)
+            self._later.deleteLater()
+            self._later = None
+
+    def _watch_later(self, snap: Snapshot) -> None:
+        self._stop_watching()
+        if snap.result is None or not snap.result.more:
+            return
+        fd = getattr(self.solver, "result_fd", None)
+        if fd is not None:
+            self._later = QSocketNotifier(fd, QSocketNotifier.Type.Read, self)
+            self._later.activated.connect(self._later_ready)
+
+    def _later_ready(self) -> None:
+        self._later.setEnabled(False)
+        self.wake()
 
     # actions
 

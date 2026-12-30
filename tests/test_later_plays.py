@@ -206,3 +206,56 @@ def test_a_search_that_is_cut_short_has_no_later_plays():
         assert only.result.label == "best found so far" and not only.result.more
     finally:
         solver.close()
+
+
+@pytest.mark.gui
+@pytest.mark.parametrize("changed,delay", [(False, 0), (False, 15), (True, 5)])
+def test_later_plays_wake_the_panel_before_the_next_look(live, changed, delay):
+    qt = pytest.importorskip("PySide6.QtCore")
+    from PySide6.QtWidgets import QApplication
+
+    from tilelens.ui.session import LiveSession
+    from tilelens.ui.settings import Settings
+
+    app = QApplication.instance() or QApplication([])
+    session = LiveSession(Settings(hz=8), region_provider=lambda: None)
+    import socket
+
+    reader, writer = socket.socketpair()
+    live.solver.result_fd = reader.fileno()
+    session.controller = live.ctrl
+    session.solver = live.solver
+    live.ctrl.hz = 8
+    live.ctrl.on_update = session._on_update
+    updates = []
+    session.updated.connect(lambda snap: updates.append((qt.QThread.currentThread(), snap)))
+    try:
+        first = live.settle()
+        assert first.result.more and live.ctrl.interval() == 0.125
+        assert not session.panel.pager.next.isEnabled()
+        updates.clear()
+        session.timer.start(1000)
+        if changed:
+            move = live.game.opponent_move(frames=4)
+            next(move)
+
+        def finish():
+            live.solver.release = True
+            writer.send(b"!")
+
+        qt.QTimer.singleShot(delay, finish)
+        loop = qt.QEventLoop()
+        session.updated.connect(loop.quit)
+        qt.QTimer.singleShot(300, loop.quit)
+        loop.exec()
+        assert updates and all(thread == app.thread() for thread, _ in updates)
+        if changed:
+            assert all(snap.result is None for _, snap in updates)
+            assert not session.panel.calm
+        else:
+            assert session.panel.pager.next.isEnabled()
+            assert plays(session.snapshot) == all_plays(live)
+    finally:
+        session.stop()
+        reader.close()
+        writer.close()
