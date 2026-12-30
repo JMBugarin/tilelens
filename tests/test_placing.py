@@ -15,6 +15,7 @@ from tilelens.placing.plan import CannotPlace, RackTile, View, plan, view_of
 from tilelens.platforms.base import Region
 from tilelens.rules.board import Board, Tile
 from tilelens.rules.profile import BLANK, Placing, ProfileError
+from tilelens.state.names import square_name
 from tilelens.synth.game import FakeGame
 from tilelens.synth.lively import LivelyGame
 
@@ -801,6 +802,308 @@ def test_a_laid_tile_that_is_hard_to_read_does_not_stop_the_others():
     table.see = lambda: truth(table.game, unclear=table.game.tentative)
     assert table.run(*SEATS) == ""
     assert len(table.game.tentative) == 5
+
+
+# one gate before each event that the game acts on
+
+
+def wanted(tiles):
+    return {(r, c): (ch, bool(b)) for r, c, ch, *b in tiles}
+
+
+def nothing_lies_wrong(game, tiles, also=()):
+    """Each tile that lies on the board of the game is on its square of the play, with its
+    letter, and the hand of the game is empty."""
+    want = wanted(tiles)
+    for square, (letter, blank) in game.tentative.items():
+        if square not in also:
+            assert square in want, (square, letter)
+            assert (letter, blank) == want[square] or (blank, letter) == (want[square][1], "")
+    assert game.drag is None
+
+
+def steps_of(make, tiles):
+    """A run without a fault: the kind of each event, with the number of the step that sent it."""
+    table, n, events = make(), [0], []
+    table.each_step = lambda: n.__setitem__(0, n[0] + 1)
+
+    def noted(kind, send):
+        return lambda arg: (events.append((n[0], kind)), send(arg))
+
+    for kind in ("press", "release", "type"):
+        setattr(table.hand, kind, noted(kind, getattr(table.hand, kind)))
+    assert table.run(*tiles) == ""
+    return events
+
+
+def run_with(make, tiles, at_step, fault):
+    """Run the play. Before step `at_step` of the placer, `fault(table)` changes something.
+    Returns the table, the reason of the end, and how the game was at the fault."""
+    table, n, then = make(), [0], SimpleNamespace(log=0)
+
+    def each():
+        n[0] += 1
+        if n[0] == at_step:
+            game, hand = table.game, table.hand
+            then.__dict__.update(log=len(hand.log), down=hand.down, laid=dict(game.tentative))
+            fault(table)
+
+    table.each_step = each
+    why = table.run(*tiles)
+    then.after = [kind for kind, _ in table.hand.log[then.log :]]
+    return table, why, then
+
+
+def near_the_events(events, leads=range(6)):
+    return sorted({n - lead for n, _ in events for lead in leads if n > lead})
+
+
+def shown_now(table):
+    table.placer.look(table.see())
+
+
+WAYS = {
+    "drag": {},
+    "click": {"way": Placing(tiles="click")},
+    "drag, closes": {"closes_gaps": True},
+    "click, closes": {"way": Placing(tiles="click"), "closes_gaps": True},
+    "letter list": {
+        "way": Placing(blank="click", picker=PICKER),
+        "lists_letters": True,
+        "closes_gaps": True,
+    },
+}
+GONE = {
+    "not in front": (lambda hand: setattr(hand, "front", False), "The game is not in front"),
+    "another window": (lambda hand: setattr(hand, "covers", lambda at: 2), "Another window covers"),
+    "TileLens": (lambda hand: setattr(hand, "covers", lambda at: None), "TileLens covers"),
+}
+
+
+@pytest.mark.parametrize("gone", GONE)
+@pytest.mark.parametrize("way", WAYS)
+def test_no_event_goes_to_a_game_that_is_not_in_front_or_not_at_the_pointer(way, gone):
+    """The fault comes up to five steps before each press, release and key of a play, also in
+    the same step."""
+    tiles = [SEATS[0], SEATS[3], (6, 9, "D", True)]
+    change, why_not = GONE[gone]
+
+    def make():
+        return Table(**WAYS[way])
+
+    events = steps_of(make, tiles)
+    assert {kind for _, kind in events} == {
+        "press",
+        "release",
+        "press" if "list" in way else "type",
+    }
+    for at_step in near_the_events(events):
+        table, why, then = run_with(make, tiles, at_step, lambda table: change(table.hand))
+        case = (at_step, then.after, why)
+        assert "press" not in then.after and then.after.count("release") == then.down, case
+        # a key goes to the game in front, whatever lies under the pointer
+        assert "type" not in then.after or gone != "not in front", case
+        assert table.game.tentative.keys() == then.laid.keys(), "no tile after the fault"
+        nothing_lies_wrong(table.game, tiles)
+        # the last press was before the fault, or only the key was left
+        assert why.startswith(why_not) or (why == "" and table.game.tentative == wanted(tiles))
+
+
+def turned_round(rack):
+    return rack[::-1]
+
+
+def one_to_the_left(rack):
+    return rack[1:] + rack[:1]
+
+
+def two_change_places(rack):
+    a, b = [i for i, tile in enumerate(rack) if tile is not None and tile != rack[-1]][:2]
+    return [rack[b] if i == a else rack[a] if i == b else tile for i, tile in enumerate(rack)]
+
+
+def gaps_first(rack):
+    return sorted(rack, key=lambda tile: tile is not None)
+
+
+ORDERS = [turned_round, one_to_the_left, two_change_places, gaps_first]
+
+
+@pytest.mark.parametrize("order", ORDERS, ids=lambda order: order.__name__)
+@pytest.mark.parametrize("way", ["drag", "click", "drag, closes"])
+@pytest.mark.parametrize("tiles", [SEATS[:1], SEATS[1:4], [SEATS[2], (6, 9, "D", True)]])
+def test_the_hand_takes_the_tile_that_the_newest_look_shows_at_the_pointer(tiles, way, order):
+    """The rack gets another order up to 16 steps before each press on a rack tile."""
+
+    def make():
+        return Table(**WAYS[way])
+
+    def change(table):
+        game = table.game
+        if game.taken is None and not table.hand.down:
+            game.rack = order(game.rack)
+            shown_now(table)
+
+    presses = [event for event in steps_of(make, tiles) if event[1] == "press"]
+    rack_presses = presses[:: 2 if "click" in way else 1]
+    for at_step in near_the_events(rack_presses, leads=(0, 1, 2, 3, 5, 8, 12, 16)):
+        table, why, then = run_with(make, tiles, at_step, change)
+        nothing_lies_wrong(table.game, tiles)
+        assert why == "" and table.game.tentative == wanted(tiles), (at_step, why)
+
+
+@pytest.mark.parametrize("change", ["a tile goes", "a tile comes"])
+@pytest.mark.parametrize("way", ["drag", "click"])
+def test_a_rack_with_other_tiles_stops_the_hand_before_the_next_press(way, change):
+    tiles = SEATS[:3]
+
+    def make():
+        return Table(rack=[*"CATSEE", None], **WAYS[way])
+
+    def other(table):
+        game = table.game
+        if game.taken is not None or table.hand.down:
+            return
+        if change == "a tile goes":
+            game.rack[game.rack.index("E")] = None
+        else:
+            game.rack[game.rack.index(None)] = "Q"
+        shown_now(table)
+
+    presses = [event for event in steps_of(make, tiles) if event[1] == "press"]
+    for at_step in near_the_events(presses[:: 2 if way == "click" else 1], leads=(0, 1, 4, 9)):
+        table, why, then = run_with(make, tiles, at_step, other)
+        if "E" in table.game.rack or "Q" in table.game.rack or len(then.laid) == 3:
+            assert then.after == ["release"] * then.down and why, (at_step, why)
+            assert table.game.tentative == then.laid
+        nothing_lies_wrong(table.game, tiles)
+
+
+@pytest.mark.parametrize("looks", [1, 3, None], ids=["one look", "three looks", "for good"])
+@pytest.mark.parametrize("way", ["drag", "click"])
+def test_no_event_goes_to_the_game_while_the_board_is_out_of_view(way, looks):
+    """The board goes out of view before each third step of a play, and before each step near
+    an event."""
+    tiles = SEATS[:3]
+
+    def make():
+        return Table(**WAYS[way])
+
+    def out_of_view(table):
+        left, sends = [looks], {kind: getattr(table.hand, kind) for kind in ("press", "release")}
+
+        def see():
+            if left[0] == 0:
+                return truth(table.game)
+            left[0] = left[0] and left[0] - 1
+            return None
+
+        def send(kind, at):
+            was_down = table.hand.down
+            sends[kind](at)
+            # only a button that was down comes up, and not over the board if it holds a tile
+            unseen = table.placer._view is None
+            assert not unseen or (kind == "release" and was_down), kind
+            assert not unseen or way == "click" or table.game.tentative == laid
+
+        laid = dict(table.game.tentative)
+        table.see = see
+        table.hand.press = lambda at: send("press", at)
+        table.hand.release = lambda at: send("release", at)
+        shown_now(table)
+
+    events = steps_of(make, tiles)
+    for at_step in sorted({*range(1, events[-1][0], 3), *near_the_events(events)}):
+        table, why, then = run_with(make, tiles, at_step, out_of_view)
+        nothing_lies_wrong(table.game, tiles)
+        if looks is None:
+            assert why == "The board is not in view", (at_step, why)
+            assert then.after == ["release"] * then.down
+            assert table.game.tentative == then.laid, "the tile in the hand is in the rack again"
+        else:
+            assert why == "" and table.game.tentative == wanted(tiles), (at_step, why)
+
+
+@pytest.mark.parametrize("right,down", [(-1, 0), (1, 0), (0, -1), (0, 1), (0, 0), (1, -2)])
+@pytest.mark.parametrize("letter", ["T", "Q"])
+@pytest.mark.parametrize("tile", [(6, 6, "S"), (2, 11, "E"), (11, 1, "A")])
+def test_a_tile_that_appears_during_a_drag_stops_the_drop(tile, letter, right, down):
+    """A tile that is not of the play appears on the square of the drop or on another one,
+    before each step of the drag."""
+    square = (tile[0] + down, tile[1] + right)
+
+    def appear(table):
+        table.game.tentative[square] = (letter, False)
+        shown_now(table)
+
+    (press, _), (release, _) = steps_of(Table, [tile])
+    for at_step in range(press + 1, release + 1):
+        table, why, then = run_with(Table, [tile], at_step, appear)
+        assert then.down and then.after == ["release"], at_step
+        assert table.game.tentative == {square: (letter, False)}, (at_step, why)
+        assert table.game.rack == list("CATSEE?") and table.game.drag is None
+        name = square_name(*square)
+        assert why in (
+            f"The tile on {name} is not part of this play. Take it back",
+            f"Square {name} shows {letter}, not {tile[2]}",
+        )
+
+
+def rack_on_top(table):
+    """A tile that is let go on the rack goes to the rack, also where the board lies under it."""
+    game, put = table.game, table.game._put_down
+
+    def drop(x, y):
+        slots = game.geometry.rack_slots
+        put(*((3, 3) if any(a <= x < a + w and b <= y < b + h for a, b, w, h in slots) else (x, y)))
+
+    game._put_down = drop
+    return table
+
+
+def moved_game(game, zoom, right, down, rack_too):
+    """The player zooms the board at its upper left corner and shifts it, in squares."""
+    was = game.geometry
+    geo = was.scaled(1 + zoom)
+    geo.origin = (was.origin[0] + right * was.pitch, was.origin[1] + down * was.pitch)
+    if not rack_too:
+        geo.rack_slots[:] = was.rack_slots
+    return geo
+
+
+ZOOMS = [0.0, 0.01, 0.029, -0.029, 0.05, -0.05, 0.1, -0.1]
+SHIFTS = [0.0, 0.1, 0.17, 0.3, 1.0]
+
+
+@pytest.mark.parametrize("rack_too", [False, True], ids=["the rack stays", "the rack too"])
+@pytest.mark.parametrize("towards", [(1, 0), (-1, 0), (0, 1), (0, -1)], ids="RLDU")
+@pytest.mark.parametrize("zoom", ZOOMS)
+def test_no_tile_lands_on_a_wrong_square_of_a_board_that_moved(zoom, towards, rack_too):
+    """The board zooms and shifts once: before the first look of the hand, before a pickup, in
+    the air, over the square and between two tiles. A small move lets the hand aim again, a
+    larger one stops it."""
+    tiles = [(6, 12, "S"), (1, 1, "E")]
+    (take, _), (drop, _), (take_2, _), (drop_2, _) = steps_of(Table, tiles)
+    moments = [1, take - 4, take, take + 1, drop - 1, take_2 - 3, drop_2 - 2]
+    for shift, at_step in itertools.product(SHIFTS, moments):
+        right, down = towards[0] * shift, towards[1] * shift
+
+        def move(table, right=right, down=down):
+            table.game.geometry = moved_game(table.game, zoom, right, down, rack_too)
+            shown_now(table)
+
+        table, why, then = run_with(lambda: rack_on_top(Table()), tiles, at_step, move)
+        case = (shift, at_step, why, table.game.tentative)
+        nothing_lies_wrong(table.game, tiles)
+        assert table.game.taken is None, case
+        # of the first square, in squares
+        off = math.hypot(right + zoom / 2, down + zoom / 2)
+        if at_step == 1 or (abs(zoom) < 0.03 and off < 0.19):
+            assert why == "" and table.game.tentative == wanted(tiles), case
+        elif abs(zoom) > 0.035 or off > 0.22:
+            assert why == "The board moved", case
+        else:
+            raise AssertionError("too near the limit to tell")
 
 
 # what the profile says

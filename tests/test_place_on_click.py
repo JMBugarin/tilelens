@@ -312,6 +312,25 @@ def test_changes_that_the_hand_makes_do_not_count_against_the_hold(start, monkey
     assert hold.other_frames == hold.clear_frames == 0
 
 
+def test_each_look_reads_the_picture_anew_while_the_hand_works(start):
+    """A picture that seems the same as the last one can show other tiles: effects of the game
+    fade slowly."""
+    p = start()
+    ctrl, reads = p.session.controller, []
+    read = p.session.recognizer.read
+    p.session.recognizer.read = lambda frame: (reads.append(1), read(frame))[1]
+    p.click(p.panel.cards[0])
+    p.until(lambda: p.hand.down)
+    still = p.window.current_frame()
+    ctrl.source = CallableSource(lambda: still)
+    p.session._look()
+    del reads[:]
+    for _ in range(4):
+        p.session._move_hand()
+        p.session._look()
+    assert p.session.placing and len(reads) == 4
+
+
 def test_a_panel_over_a_square_is_named(start):
     p = start()
     target = p.moves[0].tiles[0]

@@ -106,6 +106,19 @@ places, with no panel of TileLens over it. The game must also be the app in fron
 your rack lies on a square outside the play, no tile moves and the panel asks you to take it back.
 This check does not work if played tiles look like rack tiles and TileLens cannot read them.
 
+**Before each press, drop, click and letter key** TileLens checks again, in that same moment: you
+touched nothing since your click, the game is the app in front, the game is the window under the
+pointer, and no panel of TileLens lies over it. A look at the game that is newer than the last
+movement of the pointer must show the position of the play. For a pickup it must show the letter of
+this tile under the pointer. For a drop it must show the square of this tile under the pointer. The
+pointer is on a tile or a square if it is not farther from the middle than a quarter of its width.
+If the rack changed its order, the pointer goes to the new place of the tile. If the board moved a
+little, the pointer goes to the new place of the square. A little is at most a fifth of a square
+and at most 3 % in size, measured at the first square in view and against the first look of this
+click. If the board moved more, TileLens stops. If a check fails for half a second, TileLens stops
+too. Then it sends nothing more to the game: a tile in the hand goes back to the rack, also when
+the board is out of view.
+
 **Each tile** trails behind the pointer in Letter League, and it drops on the square under its own
 middle. So TileLens holds the button for at least 0.15 seconds, until a look at the game shows the
 tile on its square, and for at most 0.8 seconds.
