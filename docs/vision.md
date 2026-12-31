@@ -188,6 +188,8 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   goes to the file at once, and so does a Rescan. What TileLens learns from play goes there at
   most every 5 seconds, and when TileLens quits or loads another profile or word list. The end
   of a game, which takes the named squares away, goes there in the same way.
+  If a write fails, TileLens keeps the changes in memory for that file and profile. It retries
+  before loading that calibration again and on quit. Changes still unwritten at quit are lost.
 - **The game's own icons.** A shape counts as a rack tile only if it fills its box like a tile
   and has the size of the rack tiles that were seen before. On the board, a color that runs
   across the edge of a square belongs to something that lies over the board. A letter on it is

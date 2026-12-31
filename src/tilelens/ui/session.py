@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import math
 import os
 import time
@@ -150,6 +151,7 @@ class LiveSession(QObject):
         self._saved_mark = None
         # the reader whose calibration is in a file, that file, and the calibration it has
         self._kept: tuple = (None, None, None)
+        self._pending: dict[tuple[Path, str], tuple[Calibration, str | None]] = {}
         self.selected = 0
         self._shown_pid: str | None = None
         self._later: QSocketNotifier | None = None
@@ -274,6 +276,13 @@ class LiveSession(QObject):
 
     def _load_calibration(self) -> None:
         path = self.calibration_path()
+        key = path, self.profile.fingerprint()
+        if key in self._pending:
+            cal, before = self._pending[key]
+            if not self._retry_calibration(key):
+                self.recognizer = self._make_reader(cal)
+                self._kept = (self.recognizer, path, before)
+                return
         if not path.is_file():
             return
         try:
@@ -286,11 +295,26 @@ class LiveSession(QObject):
             return
         self._read_with(cal, path)
 
-    def _still_for(self, cal: Calibration, path: Path) -> bool:
-        return (
-            path == self.calibration_path()
-            and cal.profile_fingerprint == self.profile.fingerprint()
-        )
+    def _retry_calibration(self, key: tuple[Path, str]) -> bool:
+        path, fingerprint = key
+        cal, before = self._pending[key]
+        try:
+            if path.is_file():
+                disk = Calibration.load(path)
+                if disk.profile_fingerprint != fingerprint:
+                    self.message.emit(f"Calibration changed profile. Could not save {path}.")
+                    return False
+                if before is not None:
+                    original = json.loads(before)
+                    current = json.loads(cal.to_json())
+                    for field, value in json.loads(disk.to_json()).items():
+                        if value != original[field] and current[field] == original[field]:
+                            setattr(cal, field, getattr(disk, field))
+            cal.save(path)
+        except (OSError, ValueError):
+            return False
+        del self._pending[key]
+        return True
 
     def _make_reader(self, cal: Calibration):
         if cal.auto and self.profile.appearance is not None:
@@ -306,6 +330,7 @@ class LiveSession(QObject):
     def set_calibration(self, cal: Calibration) -> None:
         path = self.calibration_path()
         cal.save(path)
+        self._pending.pop((path, cal.profile_fingerprint), None)
         self.settings.calibration = str(path)
         self._read_with(cal, path)
         if self.controller is not None:
@@ -498,7 +523,7 @@ class LiveSession(QObject):
         """Re-read the profile, word list and calibration after a settings change."""
         self._end_placing("The settings changed")
         self.timer.stop()
-        unsaved = None if self._save_calibration() else (self.recognizer.cal, self._kept[1])
+        self._save_calibration()
         if self.solver is not None:
             self._stop_watching()
             self.solver.close()
@@ -516,12 +541,7 @@ class LiveSession(QObject):
             return
         self.recognizer = None
         self._load_words()
-        if unsaved is not None and self._still_for(*unsaved):
-            # the file could not take it: go on with it, and a later save tries again
-            self.recognizer = self._make_reader(unsaved[0])
-            self._kept = (self.recognizer, unsaved[1], None)
-        else:
-            self._load_calibration()
+        self._load_calibration()
         self.start()
         self.updated.emit(self.snapshot)
 
@@ -530,6 +550,9 @@ class LiveSession(QObject):
         self._release_timer.stop()
         self.timer.stop()
         self._save_calibration()
+        for key in list(self._pending):
+            if not self._retry_calibration(key):
+                self.message.emit(f"Could not save calibration to {key[0]}.")
         if self.solver is not None:
             self._stop_watching()
             self.solver.close()
@@ -670,11 +693,19 @@ class LiveSession(QObject):
         if self._kept[0] is not self.recognizer:
             self._kept = (self.recognizer, self.calibration_path(), None)
         _, path, on_file = self._kept
+        key = path, cal.profile_fingerprint
         text = cal.to_json()
-        if text != on_file:
+        if key in self._pending:
+            self._pending[key] = cal, on_file
+            if not self._retry_calibration(key):
+                self._saved_mark = None
+                return False
+            self._kept = self.recognizer, path, cal.to_json()
+        elif text != on_file:
             try:
                 cal.save(path)
             except OSError:
+                self._pending[key] = cal, on_file
                 self._saved_mark = None  # the next look that saves tries again
                 return False
             self._kept = (self.recognizer, path, text)

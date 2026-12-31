@@ -1405,3 +1405,73 @@ def test_corrections_of_the_check_window_are_in_the_file_at_once(
     assert later.controller.memory.tiles.keys() == session.controller.memory.tiles.keys()
     for each in (later, session):
         each.stop()
+
+
+@pytest.mark.parametrize("remove", [True, False])
+@pytest.mark.parametrize("quit_after_switch", [True, False])
+def test_pending_answer_survives_a_profile_switch(play, monkeypatch, remove, quit_after_switch):
+    game = play(rack_screen())
+    game.look()
+    session = game.session
+    profile = session.settings.profile
+    if remove:
+        assert session.confirm_tile("rack", 2, NO_TILE)
+    with monkeypatch.context() as disk:
+        disk.setattr(Calibration, "save", full_disk)
+        if remove:
+            session.rescan()
+        else:
+            assert session.confirm_tile("rack", 2, NO_TILE)
+        another_profile(session)
+    if quit_after_switch:
+        session.stop()
+    else:
+        session.settings.profile, session.settings.calibration = profile, str(game.file)
+        session.reload()
+        assert len(game.cal.no_tiles) == int(not remove)
+    assert len(Calibration.load(game.file).no_tiles) == int(not remove)
+
+
+def test_two_pending_profiles_keep_their_own_changes(play, calibration, monkeypatch, tmp_path):
+    game = play(rack_screen())
+    s = game.session
+    game.look()
+    other = tmp_path / "other.json"
+    second = copy.deepcopy(calibration)
+    second.save(other)
+    with monkeypatch.context() as disk:
+        disk.setattr(Calibration, "save", full_disk)
+        assert s.confirm_tile("rack", 2, NO_TILE)
+        s.settings.profile = str(demo_profile_dir() / "demo_garden.toml")
+        s.settings.calibration = str(other)
+        s.reload()
+        a_blank(game.cal)
+        another_profile(s)
+    s.stop()
+    assert len(Calibration.load(game.file).no_tiles) == 1
+    assert len(Calibration.load(other).blanks) == len(second.blanks) + 1
+
+
+@pytest.mark.parametrize("replace_profile", [True, False])
+def test_pending_write_respects_a_changed_file(play, monkeypatch, replace_profile):
+    game = play(rack_screen())
+    game.look()
+    s = game.session
+    with monkeypatch.context() as disk:
+        disk.setattr(Calibration, "save", full_disk)
+        assert s.confirm_tile("rack", 2, NO_TILE)
+        another_profile(s)
+    other = Calibration.load(game.file)
+    if replace_profile:
+        other.profile_fingerprint = s.profile.fingerprint()
+    a_blank(other)
+    other.save(game.file)
+    messages = []
+    s.message.connect(messages.append)
+    s.stop()
+    kept = Calibration.load(game.file)
+    assert kept.profile_fingerprint == other.profile_fingerprint
+    assert len(kept.blanks) == len(other.blanks)
+    assert len(kept.no_tiles) == int(not replace_profile)
+    if replace_profile:
+        assert messages
