@@ -16,16 +16,25 @@
     place on the screen.
   - TileLens keeps the last 40 of these answers. **Rescan** and a new calibration by hand delete
     them. A new automatic calibration keeps them.
+  - The answer **Not a tile** for a rack place also holds if something then covers a part of that
+    sign. So a real tile that comes to the same place later is not counted as covered while a
+    cover hides much of it.
   - A board tile that an icon hides in part is not read until the icon is gone, unless it was read
-    before. TileLens leaves a visibly cut rack tile out of plays even if it read the tile before.
-    The panel says so while two of its corners are in view.
-    This works only if TileLens knows the places of the rack: from tiles in full view, or from an
-    earlier look. If something covers a part of every tile at the first look, the panel says that
-    the rack is empty.
+    before.
   - On squares smaller than about 25 screen pixels, TileLens can leave out a tile that nothing
     covers, without a question. Suggestions avoid that square. Zoom in on the board then.
   - If the rack was hidden since the start, a row of played tiles in the lower part of the screen
     can be taken for it.
+- **Something over the rack.** TileLens leaves a cut rack tile out of plays or asks about it, even
+  if it read the tile before. A tile that loses only a thin line at its edge can stay in play with
+  its right letter.
+  - The panel says how many rack tiles are covered. It can miss a tile of which only a small part
+    is in view. At the first look it can also miss tiles if something covers most of the rack. The
+    panel can then say that the rack is empty.
+  - An empty shape in the color of the tiles counts as a blank only if its corners are as round as
+    those of the other tiles. On rack tiles smaller than 32 pixels in the picture, TileLens can
+    leave out a blank that nothing covers, and the panel says that it is covered. This was so for
+    16 of 624 drawn blanks. Make the game window larger then.
 - **Letter keys.** The right letter can be missing from the keys, mostly on small squares.
   **All letters** always has it.
 - **Blank tiles.** A blank scores zero, so a blank that is read as a normal tile makes a

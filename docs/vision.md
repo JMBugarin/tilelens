@@ -182,8 +182,9 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
 - **Not a tile.** The answer is kept with the calibration: the shape, its color, the color
   under it, its square and its place on the screen. The same picture is then left out when the
   board moves, at another zoom and in the next game. A picture that clearly matches a letter is
-  a tile all the same, unless it is the one that the answer was about. Rescan deletes these
-  answers.
+  a tile all the same, unless it is the one that the answer was about. At that place of the rack
+  the rest of a covered picture is no tile either, unless a whole letter is there. Rescan deletes
+  these answers.
 - **When the calibration file is written.** Each answer in the panel or in the correction grid
   goes to the file at once, and so does a Rescan. What TileLens learns from play goes there at
   most every 5 seconds, and when TileLens quits or loads another profile or word list. The end
@@ -207,6 +208,14 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   that lie elsewhere show that the rack has a new place. One or two count only if they have the
   size of a rack tile. If the window has another size, the places scale with it, and only tiles of
   exactly the new size count there. A first rack that can also be a word gives no place to remember.
+- **Something over the rack.** Each rack tile must show by itself that nothing hides a part of it,
+  because one cover can cut most of the row. Its four corners are open and alike, it is as wide as
+  it is high, and it still has the edges that it had at an earlier look at the same place. All
+  other tiles are left out and counted. An empty tile must have corners as round as those of the
+  tiles with a letter.
+- **Squares under the rack.** The backing of the rack hides a square only if it ends on all sides
+  and the tiles lie in its middle. If its color goes on into the area beside the board, only a
+  quarter of a tile around the tiles counts.
 - **Played tiles beside the rack.** The rack, or the edge of the picture, can hide one side of a
   played tile. Such a shape counts as a tile on the board if it would fill a square when it was
   whole. The outline of a new word makes its tiles look smaller, so a row of smaller shapes in the
