@@ -10,7 +10,7 @@ import math
 import time
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
-from functools import partial
+from functools import cached_property, partial
 from itertools import chain
 
 import cv2
@@ -992,7 +992,7 @@ class RackPlace:
     # how each of its tiles looked when it was whole, with its left and top side
     faces: tuple[tuple[int, int, np.ndarray], ...] = field(default=(), compare=False)
 
-    @property
+    @cached_property
     def step(self) -> float:
         """From one place to the next, or 0 if only one tile was there."""
         return step_of(self.xs, self.side)
@@ -1864,7 +1864,7 @@ class ViewReader:
         if not before or len(blobs) >= RACK_ROW or any(p.has(b) for p in now for b in blobs):
             return blobs
         if view is not None:
-            before += [place.beside(view.grid) for place in before]
+            before += [place.beside(view.grid) for place in before if place.grid != view.grid]
 
         def is_back(b: Blob) -> bool:
             side = sum(b.rect[2:]) / 2
@@ -2042,7 +2042,7 @@ class ViewReader:
             olds = olds[1:]  # a played tile lies there now
         along = olds[-1][0] if olds else None
         stays = ((place, False) for place in before)
-        moves_too = ((place.beside(view.grid), True) for place in before)
+        moves_too = ((at.beside(view.grid), True) for at in before if at.grid != view.grid)
         for old, moves in chain(olds, stays, moves_too):
             held = [b for b in whole if old.has(b)]
             if 2 * len(held) > len(whole):
