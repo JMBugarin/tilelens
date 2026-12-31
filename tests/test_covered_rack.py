@@ -407,3 +407,10 @@ def test_a_tile_reaching_the_top_of_the_rack_stays_hidden(theme, col):
     img, labels = render_view(scene, random_view(random.Random(23), (1500, 1000)))
     assert not labels["view"]["visible"][7][col]
     assert scanned(theme).read(img).cells[7][col].state == UNSEEN
+
+
+def test_a_tile_reaching_the_left_of_the_rack_stays_hidden():
+    scene = random_scene(10, theme="apricot", cell=48, tentative=False, min_turn=8)
+    img, labels = render_view(scene, random_view(random.Random(10), (960, 640)))
+    assert not labels["view"]["visible"][8][1]
+    assert scanned("apricot").read(img).cells[8][1].state == UNSEEN

@@ -744,7 +744,9 @@ def _covered_by(img: np.ndarray, grid, rows: int, cols: int, rects) -> np.ndarra
                     if not lines.size:
                         continue
                     # A grid line may itself be cut off as its colour changes.
-                    end = lines[:, -2:] if direction < 0 else lines[:, :2]
+                    # Include the rounding gap, up to the width of a grid line.
+                    depth = min(2 + offsets[i], max(2, round(size * 0.03)))
+                    end = lines[:, -depth:] if direction < 0 else lines[:, :depth]
                     if (np.ptp(lines, axis=1).max(axis=1) <= SAME_PIXEL).mean() > 0.4 or (
                         abs(origin + (i + (direction < 0)) * pitch - edge) < 1
                         and (np.ptp(end, axis=1).max(axis=1) > SAME_PIXEL).mean() > 0.8
