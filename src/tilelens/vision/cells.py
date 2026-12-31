@@ -689,6 +689,7 @@ def tiles_in_part(
             0.7 * side <= max(w, h) <= 1.1 * side
             and 2 <= min(w, h) <= 0.25 * side
             and area == w * h
+            and not np.ptp(img[y0 + v : y0 + v + h, x0 + u : x0 + u + w], axis=(0, 1)).any()
             and abs(u + w / 2 + x0 - x - side / 2) < 0.55 * side
             and abs(v + h / 2 + y0 - y - side / 2) < 0.55 * side
             for u, v, w, h, area in shapes
