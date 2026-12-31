@@ -13,6 +13,7 @@ from test_game_interface import new_reader, rack_of, scanned, watch
 
 from tilelens.synth.scenes import random_scene
 from tilelens.synth.views import ViewSpec, render_view
+from tilelens.vision.autoread import RackPlace
 from tilelens.vision.grid import Grid
 from tilelens.vision.locate import BoardView
 from tilelens.vision.recognizer import Reading
@@ -269,3 +270,14 @@ def test_a_cover_at_the_old_size_is_told(theme):
             for share in (0.15, 0.5, 0.8):
                 cut = bar(img, slots, keep, side, share, "contrast")
                 assert look(copy.copy(reader), cut, view) == (0, len(keep)), (side, share)
+
+
+@pytest.mark.parametrize("pixels,hidden", [(19, 0), (20, 1), (21, 1)])
+def test_a_twentieth_of_a_place_tells_that_a_tile_is_there(pixels, hidden):
+    reader = fresh("slate")
+    tile = tuple(reader.profile.appearance.rack_tile)
+    img = np.full((60, 60, 3), 40, np.uint8)
+    img[20:40, 20:40][np.unravel_index(range(pixels), (20, 20))] = tile
+    grid = Grid(0.0, 0.0, 40.0, 40.0, 13, 13)
+    row = RackPlace((60, 60), grid, (30.0,), 30.0, 20.0, 20.0, held=(30.0,), under=(40, 40, 40))
+    assert reader._hidden_places(img, [], [], row, 18.0) == hidden

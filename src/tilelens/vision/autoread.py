@@ -2200,7 +2200,7 @@ class ViewReader:
                     free[max(0, v - top) : v + h - top, max(0, u - a) : max(0, u + w - a)] = False
                 part, free = part[::n, ::n].copy(), free[::n, ::n]
                 tile = lab_distance(to_lab(part), self.rack_lab) < radius
-                shows = (tile & free).mean() > TILE_LEFT
+                shows = (tile & free).mean() >= TILE_LEFT
                 hidden += shows
                 if shows or not _is_mostly(part, row.under):
                     held.append(x)
