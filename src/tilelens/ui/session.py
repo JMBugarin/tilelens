@@ -152,6 +152,7 @@ class LiveSession(QObject):
         # the reader whose calibration is in a file, that file, and the calibration it has
         self._kept: tuple = (None, None, None)
         self._pending: dict[tuple[Path, str], tuple[Calibration, str | None]] = {}
+        self._refused: set[tuple[Path, str]] = set()  # the player knows that these can not be saved
         self.selected = 0
         self._shown_pid: str | None = None
         self._later: QSocketNotifier | None = None
@@ -299,10 +300,15 @@ class LiveSession(QObject):
         path, fingerprint = key
         cal, before = self._pending[key]
         try:
-            if path.is_file():
-                disk = Calibration.load(path)
+            try:
+                disk = Calibration.load(path) if path.is_file() else None
+            except ValueError:
+                disk = None  # the file is damaged, so nothing in it is lost
+            if disk is not None:
                 if disk.profile_fingerprint != fingerprint:
-                    self.message.emit(f"Calibration changed profile. Could not save {path}.")
+                    if key not in self._refused:
+                        self._refused.add(key)
+                        self.message.emit(f"Calibration changed profile. Could not save {path}.")
                     return False
                 if before is not None:
                     original = json.loads(before)
@@ -314,6 +320,7 @@ class LiveSession(QObject):
         except (OSError, ValueError):
             return False
         del self._pending[key]
+        self._refused.discard(key)
         return True
 
     def _make_reader(self, cal: Calibration):
@@ -331,6 +338,7 @@ class LiveSession(QObject):
         path = self.calibration_path()
         cal.save(path)
         self._pending.pop((path, cal.profile_fingerprint), None)
+        self._refused.discard((path, cal.profile_fingerprint))
         self.settings.calibration = str(path)
         self._read_with(cal, path)
         if self.controller is not None:

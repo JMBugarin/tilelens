@@ -123,7 +123,8 @@ def _color(value, length=3) -> np.ndarray:
 
 
 def _letter(value) -> str:
-    _require(isinstance(value, str) and len(value) == 1 and value.isalpha() and value.isupper())
+    _require(isinstance(value, str) and len(value) == 1 and value.isalpha())
+    _require(value == value.upper())
     return value
 
 

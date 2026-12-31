@@ -1574,3 +1574,45 @@ def test_each_calibration_record_is_checked_before_use(calibration):
     reject("rack_proto", {**data["rack_proto"], "state": 5})
     reject("profile_fingerprint", "")
     reject("masks", [[0, 0, 0, 0]])
+
+
+def test_a_letter_without_case_can_be_loaded(calibration):
+    cal = copy.deepcopy(calibration)
+    cal.add_template("\u05d0", shape(1))
+    assert "\u05d0" in Calibration.from_json(cal.to_json()).templates
+    cal.templates["q"] = cal.templates.pop("\u05d0")
+    with pytest.raises(ValueError):
+        Calibration.from_json(cal.to_json())
+
+
+def test_a_file_of_another_profile_is_reported_once(play, monkeypatch):
+    game = play(rack_screen())
+    game.look()
+    s = game.session
+    messages = []
+    s.message.connect(messages.append)
+    with monkeypatch.context() as disk:
+        disk.setattr(Calibration, "save", full_disk)
+        s.confirm_tile("rack", 2, NO_TILE)
+    other = Calibration.load(game.file)
+    mine, other.profile_fingerprint = other.profile_fingerprint, "another"
+    other.save(game.file)
+    for _ in range(12):
+        s._save_calibration()
+    assert sum("changed profile" in message for message in messages) == 1
+    other.profile_fingerprint = mine
+    other.save(game.file)
+    assert s._save_calibration()
+    assert len(Calibration.load(game.file).no_tiles) == 1
+
+
+@pytest.mark.parametrize("damage", ["", "{", '{"version": 1}', "\udcff"])
+def test_a_pending_write_replaces_a_damaged_file(play, monkeypatch, damage):
+    game = play(rack_screen())
+    game.look()
+    with monkeypatch.context() as disk:
+        disk.setattr(Calibration, "save", full_disk)
+        game.session.confirm_tile("rack", 2, NO_TILE)
+    game.file.write_bytes(damage.encode(errors="surrogateescape"))
+    assert game.session._save_calibration()
+    assert len(Calibration.load(game.file).no_tiles) == 1
