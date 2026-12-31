@@ -31,7 +31,8 @@
   the calibration did not know was wrong in this way, on two pictures, without a question.
   - The panel says how many rack tiles are covered. It can miss a tile of which only a small part
     is in view. At the first look it can also miss tiles if something covers most of the rack. The
-    panel can then say that the rack is empty.
+    panel can then say that the rack is empty. If the rack has three tiles or fewer, the number can
+    also be one too high.
   - An empty shape in the color of the tiles counts as a blank only if its corners are as round as
     those of the other tiles. On rack tiles smaller than 32 pixels in the picture, TileLens can
     leave out a blank that nothing covers, and the panel says that it is covered. This was so for

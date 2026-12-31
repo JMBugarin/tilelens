@@ -16,6 +16,7 @@ import cv2
 import gameui
 import numpy as np
 import pytest
+from test_covered_rack import drawn
 from test_game_interface import covered as cover_part
 from test_game_interface import new_reader, scanned
 from test_not_a_tile import rack_screen
@@ -248,6 +249,22 @@ def test_a_bar_at_the_first_look(slots, share):
 def test_a_cover_in_the_color_of_small_tiles(case):
     n = judge(case)
     assert n["out"] + n["asked"] == len(case.slots) and answers(n)
+
+
+@pytest.mark.parametrize("theme", THEMES)
+@pytest.mark.parametrize("keep", [(3,), (0, 6), (0, 1, 2)])
+def test_a_rack_of_few_tiles_is_counted(theme, keep):
+    img, slots = drawn(
+        theme, 5, keep, (1500, 1000), zoom=1.4, center=(0.5, 0.45), rack_height=0.082
+    )
+    reader = scanned(theme)
+    view = reader.read(img).view
+    assert len(reader.read(img).rack) == len(keep)
+    for side in SIDES:
+        for share in (0.12, 0.35, 0.7):
+            look = copy.copy(reader)
+            rack = look._read_rack(cover_part(img, slots[keep[-1]], side, share), view)
+            assert (len(rack), look.last_rack_covered) == (len(keep) - 1, 1), (side, share)
 
 
 @pytest.mark.parametrize("side", SIDES)

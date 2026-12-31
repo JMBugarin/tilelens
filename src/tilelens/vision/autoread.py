@@ -1963,10 +1963,10 @@ class ViewReader:
     ) -> int:
         """Tiles of this rack that are not in it, because something hides too much of them."""
         side, most = row.side, self.profile.rack_size
-        step = row.step or self._rack_step * side
-        if not step:
-            return 0
         first, last = min(row.xs), max(row.xs)
+        step = row.step or self._rack_step * side
+        beside = range(1 - most, most) if step else (0,)
+        step = step or RACK_STEP * side
         left, top = side / 2, row.y - side / 2
         taken = [b.rect[0] + b.rect[2] / 2 for b in rack]
         if self.cal.no_tiles:
@@ -1976,7 +1976,7 @@ class ViewReader:
             taken += [b.rect[0] + b.rect[2] / 2 for b in shapes if self.rec.no_rack_tile(b, img)]
         places = [
             (x - left, top)
-            for x in (first + k * step for k in range(1 - most, most))
+            for x in (first + k * step for k in beside)
             if max(x, last) - min(x, first) < (most - 0.5) * step
             and -left < x < img.shape[1] + left
             and all(abs(x - other) > step / 2 for other in taken)
@@ -1985,7 +1985,11 @@ class ViewReader:
         if places and rack:
             lo, hi, _, _, backing = _rack_bounds(img, [t.rect for t in rack], most)
             if backing:
-                places = [(x, y) for x, y in places if lo < x + left < hi]
+                places = [
+                    (x, y)
+                    for x, y in places
+                    if lo < x + left < hi or any(abs(x + left - at) < step / 2 for at in row.xs)
+                ]
         if not places:
             return 0
         ends = first - left, last - left
