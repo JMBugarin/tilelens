@@ -1912,10 +1912,11 @@ class ViewReader:
             blobs = search(place := settled(told))
             held = [b for b in blobs if place.has(b)]
             own = sum(not _on_board(b, view) for b in held)
-            # after a move by about one step of the rack, only the distance tells them apart
             off = math.hypot(place.xs[0] - told.xs[0], place.y - told.y)
             found.append(((own, len(held), -off), blobs, place))
-        (own, held, _), blobs, place = max(found, key=lambda one: one[0])
+        # after a move by about one step of the rack, only the distance tells them apart
+        two = found[0][2].apart(found[1][2]) > 2 * RACK_OFF
+        (own, held, _), blobs, place = max(found, key=lambda one: one[0] if two else one[0][:2])
         near = far < RACK_NEAR
         # what fills a square can be a played tile, and is one if the rack was empty before
         if own or (held and (near or not self._rack_empty)):
