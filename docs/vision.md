@@ -219,6 +219,14 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   place counts as covered if it has no tile in play and at least a twentieth of it still has the
   color of a tile. So one bar over several tiles counts each of them. A place that shows only the
   color of the rack has lost its tile. A place with the answer "Not a tile" does not count.
+- **A covered rack while the board moves.** If no whole tile is in view after the board moved, the
+  rack is at its old place or it moved with the board. TileLens keeps a picture of each tile from
+  when it was whole. At least a tenth of the lines of one tile, its outline and its letter, must be
+  at one of the two places, and some of them must run up and some across. If neither place shows
+  that, the rack is gone and nothing counts.
+- **A rack that changes its size.** TileLens remembers where the rack was in each size in which it
+  read it. A tile that is too small for the last size is in the rack if it has one of the older
+  sizes and lies at the place that belongs to it.
 - **Squares under the rack.** The backing of the rack hides a square only if it ends on all sides
   and the tiles lie in its middle. If its color goes on into the area beside the board, at most a
   quarter of a tile around the tiles counts.

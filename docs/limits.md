@@ -36,7 +36,9 @@
   - The panel says how many rack tiles are covered. If TileLens saw the whole rack before and
     something hides at most 85% of each tile, the number is never lower than the number of covered
     tiles that are out. This was so on all 23,293 pictures of that kind. If more is hidden, the
-    number can be too low.
+    number can be too low. The board can move or be zoomed under the cover, and the whole game can
+    move. If the whole game or its window changes its size while something covers tiles, the number
+    can be too low until they are in full view again.
   - If something in the color of the rack hides a whole tile, that tile looks played. TileLens then
     counts it again only after it was in full view, or when enough of it shows by itself.
   - At the first look TileLens does not know how many tiles there are. If something covers four or
@@ -46,7 +48,9 @@
     cover, mostly if the cover has the color of the tiles. With one to three tiles in the rack, the
     number was one to three too high on 55 of 8,064 pictures.
   - If only the rack changes its size, by about a tenth or more, and the board does not, TileLens
-    can lose the last one or two tiles until the rack has its old size again.
+    can lose the last one or two tiles, and the panel can say that they are covered. They are back
+    when the rack has a size again in which TileLens read them, unless the whole game moved in the
+    meantime.
   - An empty shape in the color of the tiles counts as a blank only if its corners are as round as
     those of the other tiles. On rack tiles smaller than 32 pixels in the picture, TileLens can
     leave out a blank that nothing covers, and the panel says that it is covered. This was so for
