@@ -87,8 +87,8 @@ class Placer:
         self._home = self._sent = self._shown = self.hand.position()
         self._trail = deque([self._home], maxlen=LATE + 1)
         self._shaken = 0.0
-        self.hand.watch()
         self._watching = True
+        self.hand.watch()
 
     def start(
         self, play: Move, board: Board, rack: Counter, unread: int = 0, covered: int = 0

@@ -881,6 +881,12 @@ class LiveSession(QObject):
         if self._hand_works:
             self.stop_placing(CLICKED)
             return
+        try:
+            self._choose(index)
+        except Exception as exc:
+            self._hand_failed(exc)
+
+    def _choose(self, index: int) -> None:
         if (time.monotonic() - self._clicked_off) * 1000 < DOUBLE_CLICK_MS:
             return  # the second half of a double click that stopped the hand
         hold = self.controller.hold if self.controller is not None else None
@@ -999,7 +1005,27 @@ class LiveSession(QObject):
         self._noted = bool(text)
         self.panel.set_note(text, action, do)
 
+    def _hand_failed(self, exc: Exception) -> None:
+        self._hand_timer.stop()
+        self._end_placing("Placing failed")
+        if self.hand is not None:
+            with contextlib.suppress(Exception):
+                self.hand.let_through(int(self.panel.winId()), False)
+        if self.placer is None or self.placer.pending_release is None:
+            self._say("Placing failed. Click the play again to retry.")
+        self._log_event(f"placing failed: {exc!r}")
+
     def _move_hand(self) -> None:
+        starting = self._starting
+        try:
+            self._advance_hand()
+        except Exception as exc:
+            if starting or self.placing:
+                self._hand_failed(exc)
+            else:
+                self._log_event(f"placing ended with an error: {exc!r}")
+
+    def _advance_hand(self) -> None:
         if self._starting:
             self._start_hand()
         elif self._hand_works:

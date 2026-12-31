@@ -1078,6 +1078,16 @@ def test_a_hand_that_the_system_refuses_ends_the_placing_with_a_reason(start, ki
     p.click(p.panel.cards[index])
     p.until(lambda: len(p.laid()) == 1)
     setattr(p.hand, kind, refused)
+    if kind == "press":
+        release = p.hand.release
+
+        def release_after_refusal(at):
+            if p.hand.down:
+                release(at)
+            else:
+                p.hand.log.append(("release", at))
+
+        p.hand.release = release_after_refusal
     p.wait_for_hand()
     assert not p.hand.watching and not p.hand.through
     no_letter = {
@@ -1488,3 +1498,45 @@ def test_failed_releases_block_placement_until_recovery(start, end):
         getattr(s, end)()
     assert not hand.down and not hand.watching and not s.placing
     assert hand.at == (5, 5)
+
+
+@pytest.mark.parametrize(
+    "where", ["watch", "_strays", "_keep_rack", "let_through", "start", "wake", "read_next"]
+)
+def test_startup_fault_restores_the_panel(start, monkeypatch, where):
+    p = start(rack="STONEAR")
+    s = p.session
+
+    def broken(*args):
+        raise RuntimeError("startup fault")
+
+    if where == "watch":
+        watch = p.hand.watch
+
+        def partial():
+            watch()
+            broken()
+
+        monkeypatch.setattr(p.hand, "watch", partial)
+    p.click(p.panel.cards[0])
+    if where != "watch":
+        s._hand_timer.stop()
+        if where == "let_through":
+            through = p.hand.let_through
+
+            def change(win, on):
+                through(win, on)
+                if on:
+                    broken()
+
+            monkeypatch.setattr(p.hand, where, change)
+        elif where == "read_next":
+            monkeypatch.setattr(s.controller, where, broken)
+        else:
+            monkeypatch.setattr(s.placer if where == "start" else s, where, broken)
+        s._move_hand()
+        if where == "read_next":
+            s._move_hand()
+    assert not s.placing and not s._hand_timer.isActive()
+    assert not p.hand.watching and not p.hand.through and not p.hand.log
+    assert "Placing failed" in p.panel.banner.text()
