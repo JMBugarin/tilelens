@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import contextlib
+import math
 import os
 import time
 from collections.abc import Callable
@@ -12,7 +13,7 @@ from PySide6.QtGui import QGuiApplication
 
 from tilelens.capture.source import PermissionGate, ScreenSource
 from tilelens.paths import calibration_dir, debug_dump_dir
-from tilelens.placing.hand import Hand
+from tilelens.placing.hand import PRESSED, Hand
 from tilelens.placing.placer import MAYBE_SELECTED, Placer, named
 from tilelens.placing.plan import astray, view_of
 from tilelens.platforms import PlatformAdapter, Region
@@ -38,6 +39,7 @@ MIN_REST = 0.5
 FAILED_LOOKS = 5  # in a row: then a held play is dropped too
 FAILED_FOR = 0.5  # but not before this many seconds: the looks can come faster than usual
 PLACING_LOOK = 0.04  # while tiles move, the next one waits for a look at the last one
+CLICKED = "Stopped"
 DOUBLE_CLICK_MS = 250  # the panel takes the second click, not the game under it
 
 
@@ -93,6 +95,7 @@ class LiveSession(QObject):
         # a rack tile the hand clicked last, the board then, and the other tiles of the play
         self._left_selected = None
         self._asked_at: float | None = None  # when the panel first asked about that tile
+        self._clicked_off = -math.inf  # when a click stopped the hand
         self._told_why_not = False
         self._noted = False  # the panel's note is about placing
         self.hovered = -1
@@ -869,8 +872,10 @@ class LiveSession(QObject):
         """A click on a card holds that play and moves its tiles to the game's board, or goes on
         where the hand stopped. A click on the held card lets go if there is nothing to move."""
         if self._hand_works:
-            self.stop_placing("Stopped")
+            self.stop_placing(CLICKED)
             return
+        if (time.monotonic() - self._clicked_off) * 1000 < DOUBLE_CLICK_MS:
+            return  # the second half of a double click that stopped the hand
         hold = self.controller.hold if self.controller is not None else None
         held = hold is not None and hold.index == index == self.selected
         if self._starting and held:
@@ -1036,6 +1041,8 @@ class LiveSession(QObject):
         self._hand_timer.stop()
         self.hand.let_through(int(self.panel.winId()), False)
         ctrl, left, picked = self.controller, self.placer.left, self.placer.picked
+        if why.startswith((CLICKED, PRESSED)):
+            self._clicked_off = time.monotonic()
         if why and picked is not None:
             others = [t for t in self.placer.play.tiles if (t.row, t.col) != picked.square]
             self._left_selected, self._asked_at = (named(picked), self.placer.board, others), None

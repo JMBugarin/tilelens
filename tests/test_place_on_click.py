@@ -21,7 +21,7 @@ from PySide6.QtWidgets import QApplication, QDialog  # noqa: E402
 from test_placing import PLAYER, player_does  # noqa: E402
 
 from tilelens.capture.source import CallableSource  # noqa: E402
-from tilelens.placing.hand import Hand  # noqa: E402
+from tilelens.placing.hand import PRESSED, Hand  # noqa: E402
 from tilelens.placing.placer import MAYBE_SELECTED  # noqa: E402
 from tilelens.platforms.base import Region  # noqa: E402
 from tilelens.rules.board import Tile  # noqa: E402
@@ -854,6 +854,7 @@ def test_what_the_player_does_right_after_the_click_stops_the_hand_before_it_mov
     assert not moves and not p.hand.log and not p.laid()
     assert p.hand.at == left_at and not p.hand.watching and not p.hand.through
     assert p.panel.banner.text() == f"{PLAYER[what]}. Click the play again to go on."
+    p.pause(0.3)  # sooner, it is the second half of a double click
     p.click(p.panel.cards[0])
     p.wait_for_hand()
     assert p.laid() == wants(p.moves[0])
@@ -914,6 +915,26 @@ def test_the_hand_watches_the_player_from_the_click_to_the_end(start):
     assert p.hand.watching
     p.wait_for_hand()
     assert p.laid() == wants(p.moves[1]) and not p.hand.watching
+
+
+@pytest.mark.parametrize("first", ["the panel gets it", "it goes to the game"])
+@pytest.mark.parametrize("laid", [0, 1])
+def test_a_double_click_while_the_hand_works_stops_it_for_good(start, first, laid):
+    p = start(rack="STONEAR")
+    p.click(p.panel.cards[0])
+    p.until(lambda: p.session._hand_works and len(p.laid()) == laid and not p.hand.down)
+    if first == "the panel gets it":
+        p.click(p.panel.cards[0])
+    else:
+        p.hand.player = PRESSED
+        p.wait_for_hand()
+    p.click(p.panel.cards[0])
+    assert not p.session.placing and p.session.controller.hold.index == 0
+    p.pause(0.3)
+    assert not p.session.placing and len(p.laid()) == laid
+    p.click(p.panel.cards[0])
+    p.wait_for_hand()
+    assert p.laid() == wants(p.moves[0])
 
 
 def test_a_stop_after_a_click_on_a_rack_tile_asks_the_player_to_click_it_back(start):

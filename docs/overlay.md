@@ -165,7 +165,7 @@ panel says why. A reason that lasts less than half a second is an effect of the 
 nothing. Click the card again to go on with the tiles that are left.
 
 **You stop it** when you move the mouse, press Escape or press a mouse button, and when the board
-moves. TileLens knows a move of the mouse from the place of the pointer: it stops when the pointer
+moves. The second half of a double click does not start it again. TileLens knows a move of the mouse from the place of the pointer: it stops when the pointer
 is more than 8 points from where TileLens put it. A finger that leaves the mouse moves it less.
 While the pointer travels, its two places before count too, because the system can show the
 pointer late. Before each press, drop, click and letter key only the last place counts.

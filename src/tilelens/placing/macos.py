@@ -7,7 +7,7 @@ import AppKit
 import objc
 import Quartz
 
-from tilelens.placing.hand import Hand
+from tilelens.placing.hand import PRESSED, Hand
 from tilelens.placing.plan import Point
 from tilelens.platforms.macos import _native_window
 
@@ -150,7 +150,7 @@ class MacHand(Hand):
         if Quartz.CGEventGetIntegerValueField(raw, Quartz.kCGEventSourceUserData) == MARK:
             return
         if event.type() != AppKit.NSEventTypeKeyDown:
-            self._touched = "You pressed a mouse button"
+            self._touched = PRESSED
         elif event.keyCode() == ESCAPE:
             self._touched = "You pressed Escape"
 

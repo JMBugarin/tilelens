@@ -6,6 +6,8 @@ import sys
 
 from tilelens.placing.plan import Point
 
+PRESSED = "You pressed a mouse button"
+
 
 class Hand:
     """This one can do nothing: placing is not available on this system."""
