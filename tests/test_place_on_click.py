@@ -1087,10 +1087,14 @@ def test_a_hand_that_the_system_refuses_ends_the_placing_with_a_reason(start, ki
         assert p.panel.banner.text() == "Placing failed."
         assert p.laid() == no_letter and not p.hand.down
         return  # each tile lies, and the game asks the player for the letter
-    assert p.panel.banner.text() == "Placing failed. Click the play again to go on."
     assert p.laid().items() < no_letter.items()
     if (kind, times) == ("release", None):
-        return  # the button cannot come up
+        assert "button may still be down" in p.panel.banner.text()
+        assert p.hand.down and p.hand.at == p.session.placer.pending_release
+        setattr(p.hand, kind, send)
+        p.until(lambda: not p.hand.down)
+    else:
+        assert p.panel.banner.text() == "Placing failed. Click the play again to go on."
     assert not p.hand.down and p.game.drag is None
     setattr(p.hand, kind, send)
     p.click(p.panel.cards[index])
@@ -1445,3 +1449,42 @@ def test_the_setting_is_saved_and_repaired(tmp_path):
     assert Settings.load(path).place_on_click is False
     path.write_text('{"place_on_click": "maybe"}')
     assert Settings.load(path).place_on_click is True
+
+
+@pytest.mark.parametrize("end", ["timer", "reload", "stop", "quit stuck"])
+def test_failed_releases_block_placement_until_recovery(start, end):
+    p = start(rack="STONEAR")
+    s, hand = p.session, p.hand
+    p.click(p.panel.cards[0])
+    p.until(lambda: hand.down)
+    rack = hand.at
+    release, attempts = hand.release, []
+
+    def refuse(at):
+        attempts.append(at)
+        raise RuntimeError("button stuck")
+
+    hand.release = refuse
+    s.stop_placing("Stopped", now=True)
+    assert hand.down and hand.at == rack
+    assert "button may" in p.panel.banner.text()
+    s.choose(1)
+    assert hand.down and hand.at == rack
+    p.until(lambda: len(attempts) >= 4)
+    assert set(attempts) == {rack}
+    if end == "quit stuck":
+        before = len(attempts)
+        s.stop()
+        assert len(attempts) > before and not s._release_timer.isActive()
+        assert hand.down and hand.at == rack
+        hand.release = release
+        s.stop()
+        assert not hand.down
+        return
+    hand.release = release
+    if end == "timer":
+        p.until(lambda: not hand.down)
+    else:
+        getattr(s, end)()
+    assert not hand.down and not hand.watching and not s.placing
+    assert hand.at == (5, 5)

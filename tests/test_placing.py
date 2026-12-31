@@ -907,8 +907,16 @@ def test_a_hand_that_fails_ends_with_the_button_up_and_the_watch_off(fails, tile
             assert table.ended[0] == "" and len(table.game.tentative) == 2
         if fails == "move" and tiles == "click":
             assert selected == table.game.picked, first
-        if fails == "move" or lasts == 1:  # a second release gets through
-            assert not table.hand.down, first
+        if table.hand.down:
+            assert fails == "release" and lasts != 1
+            assert table.hand.at == table.placer.pending_release != (5, 5)
+            if lasts is None:
+                table.placer.stop("")
+                assert table.hand.down and table.placer.pending_release is not None
+                table.hand.release = FakeHand.release.__get__(table.hand)
+            for _ in range(3):
+                table.placer.retry_release()
+        assert not table.hand.down and table.placer.pending_release is None, first
 
 
 @pytest.mark.parametrize("hides", ["nothing", "the tile", "the tile far behind", "a bubble"])

@@ -99,6 +99,9 @@ class LiveSession(QObject):
         self._told_why_not = False
         self._noted = False  # the panel's note is about placing
         self.hovered = -1
+        self._release_timer = QTimer(self)
+        self._release_timer.setInterval(250)
+        self._release_timer.timeout.connect(self._retry_release)
         self._hand_timer = QTimer(self)
         self._hand_timer.setSingleShot(True)
         self._hand_timer.setTimerType(Qt.TimerType.PreciseTimer)
@@ -524,6 +527,7 @@ class LiveSession(QObject):
 
     def stop(self) -> None:
         self._end_placing("TileLens is closing")
+        self._release_timer.stop()
         self.timer.stop()
         self._save_calibration()
         if self.solver is not None:
@@ -871,6 +875,9 @@ class LiveSession(QObject):
     def choose(self, index: int) -> None:
         """A click on a card holds that play and moves its tiles to the game's board, or goes on
         where the hand stopped. A click on the held card lets go if there is nothing to move."""
+        if self.placer is not None and self.placer.pending_release is not None:
+            self._warn_release()
+            return
         if self._hand_works:
             self.stop_placing(CLICKED)
             return
@@ -985,6 +992,8 @@ class LiveSession(QObject):
             self.hand.open_settings()
 
     def _say(self, text: str, action: str = "Resume tracking", do: str = "release") -> None:
+        if not text and self.placer is not None and self.placer.pending_release is not None:
+            return
         if not text and not self._noted:
             return  # the note on show is about something else
         self._noted = bool(text)
@@ -1024,7 +1033,28 @@ class LiveSession(QObject):
             self._starting = False
             self._hand_timer.stop()
         if self.placer is not None:
-            self.placer.stop(why, now)
+            retrying = self.placer.pending_release is not None
+            try:
+                self.placer.stop(why, now)
+            except Exception:
+                if self.placer.pending_release is None:
+                    raise
+            if retrying and self.placer.pending_release is None:
+                self._released()
+
+    def _released(self) -> None:
+        self._release_timer.stop()
+        self._say("Placing stopped. Check the rack before you continue.")
+
+    def _warn_release(self) -> None:
+        self._say("The mouse button may still be down. TileLens will try to release it again.")
+
+    def _retry_release(self) -> None:
+        try:
+            self.placer.retry_release()
+        finally:
+            if self.placer.pending_release is None:
+                self._released()
 
     def _end_placing(self, why: str) -> None:
         """The session ends: an event of the hand that fails must not keep the rest from ending."""
@@ -1039,6 +1069,9 @@ class LiveSession(QObject):
 
     def _placed(self, why: str) -> None:
         self._hand_timer.stop()
+        if self.placer.pending_release is not None:
+            self._release_timer.start()
+            self._warn_release()
         self.hand.let_through(int(self.panel.winId()), False)
         ctrl, left, picked = self.controller, self.placer.left, self.placer.picked
         if why.startswith((CLICKED, PRESSED)):
@@ -1048,6 +1081,8 @@ class LiveSession(QObject):
             self._left_selected, self._asked_at = (named(picked), self.placer.board, others), None
         if ctrl is not None:
             ctrl.event(f"placing ended: {why or 'every tile is on the board'}")
+        if self.placer.pending_release is not None:
+            return
         if not why:
             self._done_play = None if ctrl is None or ctrl.hold is None else ctrl.hold.index
             self.toast(f"{self.placer.play.word} is on the board. Press the game's play button.")

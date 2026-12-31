@@ -165,6 +165,11 @@ more try.
 panel says why. A reason that lasts less than half a second is an effect of the game and stops
 nothing. Click the card again to go on with the tiles that are left.
 
+If a release fails repeatedly, the panel warns that the mouse button may still be down.
+TileLens retries at the return point and waits for a successful release before moving the pointer
+home or accepting another play. It tries again on quit, then stops retrying.
+No program can guarantee a release if the system keeps refusing it.
+
 **You stop it** when you move the mouse, press Escape or press a mouse button, and when the board
 moves. The second half of a double click does not start it again. TileLens knows a move of the mouse from the place of the pointer: it stops when the pointer
 is more than 8 points from where TileLens put it. A finger that leaves the mouse moves it less.

@@ -80,8 +80,8 @@ class MacHand(Hand):
         self._mouse(Quartz.kCGEventLeftMouseDown, at)
 
     def release(self, at: Point) -> None:
-        self._down = False
         self._mouse(Quartz.kCGEventLeftMouseUp, at)
+        self._down = False
 
     def type(self, letter: str) -> None:
         if letter not in KEYS:

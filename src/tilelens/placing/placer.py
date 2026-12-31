@@ -79,6 +79,7 @@ class Placer:
         self._fixed: View | None = None
         self._window: int | None = None
         self._down = self._holds = self._watching = False
+        self.pending_release: Point | None = None
 
     def watch(self) -> None:
         """The player clicked the play. What the player does from here on stops the hand, and
@@ -92,6 +93,8 @@ class Placer:
     def start(
         self, play: Move, board: Board, rack: Counter, unread: int = 0, covered: int = 0
     ) -> None:
+        if self.pending_release is not None:
+            raise CannotPlace("The mouse button may still be down")
         if not self._watching:
             self.watch()
         self.running = True
@@ -133,6 +136,9 @@ class Placer:
 
     def stop(self, why: str, now: bool = False) -> None:
         """A tile in the hand goes back to the rack first. `now` leaves no time for that."""
+        if self.pending_release is not None:
+            self.retry_release()
+            return
         if not self.running:
             self._unwatch()  # of a click that the hand did not start to act on
             return
@@ -155,12 +161,21 @@ class Placer:
                     at = self._back(tell=True)
                 self.hand.move(at)
         finally:
-            self._down = False
+            self.pending_release = at
             try:
-                self.hand.release(at)
+                self._release(at)
             except Exception:
-                self.hand.release(at)
+                self._release(at)
                 raise
+
+    def retry_release(self) -> None:
+        if self.pending_release is None:
+            return
+        try:
+            self._release(self.pending_release)
+        except Exception:
+            return
+        self.hand.move(self._home)
 
     def _end(self, why: str) -> None:
         self.running = False
@@ -170,7 +185,7 @@ class Placer:
             try:
                 self._unwatch()
             finally:
-                if self._went:
+                if self._went and not self._down:
                     self.hand.move(self._home)
         finally:
             self.finished(why)
@@ -661,6 +676,7 @@ class Placer:
     def _release(self, at: Point) -> None:
         self._put(self.hand.release, at)
         self._down = False
+        self.pending_release = None
 
     def _click(self, at: Point, picks: Step | None = None) -> Iterator[float]:
         """`picks`: the game holds this tile selected from this click to the next one."""

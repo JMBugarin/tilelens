@@ -241,7 +241,14 @@ def run(table, at_step=None, fault=None, limit=60.0):
                 fault(table)
             table.now += placer.step()
     except Refused:
-        pass
+        if placer.pending_release is not None:
+            assert table.hand.at == placer.pending_release
+            if seen.refused["release"] is None:
+                placer.retry_release()
+                assert table.hand.down and placer.pending_release is not None
+                seen.refused["release"] = 0
+            for _ in range(3):
+                placer.retry_release()
 
 
 def judge(table, fault=None):
@@ -257,17 +264,13 @@ def judge(table, fault=None):
             wrong.append(f"{square_name(*square)} has {tile}, not {want[square]}")
     lie = Counter(kind_of(tile) for tile in game.tentative.values())
     rack = Counter(tile for tile in game.rack if tile is not None)
-    # the system refused each release, and the hand tried it again: the button cannot come up
-    stuck = hand.down and seen.held > 1
+
     if game.drag is not None:
         rack[game.drag[2] or BLANK] += 1
-        if not stuck:
-            wrong.append("a tile is in the hand at the end")
-        elif square_at(game, hand.at) is not None:
-            wrong.append("the hand holds a tile over the board at the end")
+        wrong.append("a tile is in the hand at the end")
     if rack + lie != table.had + seen.came - seen.went:
         wrong.append(f"the tiles do not add up: {sorted(rack.elements())} and {dict(lie)}")
-    if hand.down and not stuck:
+    if hand.down or table.placer.pending_release is not None:
         wrong.append("the button is down at the end")
     if hand.watching:
         wrong.append("the watch is on at the end")
@@ -288,7 +291,7 @@ def judge(table, fault=None):
             wrong.append(f"the hand can go on after this fault, but the play ended with: {why!r}")
     if why and seen.changed and fault is not None and fault.says not in why:
         wrong.append(f"the reason is {why!r}, not: {fault.says}")
-    if table.placer.way.tiles == "click" and not stuck:
+    if table.placer.way.tiles == "click":
         selected = game.picked and STILL_SELECTED.format(
             "blank" if game.rack[game.taken] == BLANK else game.rack[game.taken]
         )
