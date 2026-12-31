@@ -175,6 +175,52 @@ def test_the_rack_leaves_out_and_counts_each_cut_tile(side, intact_first, shares
             assert len(look.last_rack_glyphs) == len(rack)
 
 
+def rack_drawn(theme, keep, height):
+    """The same screen with the rack in this height."""
+    view = {"zoom": 1.4, "center": (0.5, 0.45), "rack_height": height / 1000}
+    return drawn(theme, 5, keep, (1500, 1000), **view)
+
+
+@pytest.mark.parametrize("theme", ["slate", "apricot", "meadow", "ember", "harbor", "mosaic"])
+def test_a_rack_that_changes_its_size_a_little_loses_no_tile(theme):
+    base = scanned(theme)
+    view = base.locate(rack_drawn(theme, range(7), 110)[0])
+    for keep in [(3,), (0,), (6,), (2, 3), (0, 6), (1, 4), (1, 2, 5), range(7)]:
+        looks = [[110, 110, h, h, 110] for h in (107, 108, 109, 111, 112)]
+        looks += [[h, h, h + d, h] for h in (45, 60, 82, 130) for d in (-2, 1)]
+        looks += [[106, 106, *range(107, 113), *range(111, 105, -1)]]
+        looks += [[112, 112, *range(111, 105, -1), *range(107, 113)]]
+        img = {h: rack_drawn(theme, keep, h)[0] for h in {h for look in looks for h in look}}
+        for heights in looks:
+            reader, seen = copy.copy(base), []
+            for h in heights:
+                rack = reader._read_rack(img[h], view)
+                seen.append((len(rack), reader.last_rack_covered))
+            assert seen == [(len(keep), 0)] * len(seen), (keep, heights)
+
+
+def test_the_last_tile_stays_in_the_plays_when_the_rack_gets_smaller():
+    frames = [rack_drawn("slate", (3,), h)[0] for h in (110, 108)]
+    _, loop = watch(scanned("slate"), [frames[0]] * 12 + [frames[1]] * 12)
+    assert rack_of(loop.last_reading) == "R" and loop.snapshot.rack["R"] == 1
+    assert "covered" not in loop.snapshot.notice + loop.snapshot.detail
+
+
+@pytest.mark.parametrize("side", ["top", "bottom", "left", "right"])
+@pytest.mark.parametrize("theme,height", [("slate", 110), ("ember", 82), ("harbor", 60)])
+@pytest.mark.parametrize("keep", [(3,), (0, 6), (0, 2, 4, 6)])
+def test_a_cover_that_comes_slowly_takes_the_tile_out(theme, height, side, keep):
+    img, _ = rack_drawn(theme, keep, height)
+    reader = scanned(theme)
+    first = reader.read(img)
+    rect, view = first.rack[0].rect, first.view
+    assert len(first.rack) == len(keep)
+    for pixels in range(1, round(0.3 * rect[3])):
+        rack = reader._read_rack(covered(img, rect, side, pixels / rect[3]), view)
+        out = len(keep) - len(rack), reader.last_rack_covered
+        assert out == (1, 1) or (pixels <= 2 and out == (0, 0)), pixels
+
+
 def test_a_small_difference_in_the_sides_can_be_rounding():
     clean, at = places()
     reader = new_reader()

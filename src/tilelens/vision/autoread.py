@@ -700,21 +700,39 @@ def _moves(rect, seen) -> tuple[tuple[int, int], ...] | None:
     return None
 
 
-def _lost_an_edge(rects, seen) -> list[bool]:
-    """Which tiles have one edge further inside than before, and the opposite edge where it was.
-    If a tile has neither edge at its place, the rack moved or has another size."""
-    moves = [_moves(rect, seen) for rect in rects]
+def _is_cut(b: Blob, seen: list[Blob]) -> bool:
+    """A cover took a part of this tile. It leaves the other three edges just where they were, and
+    it takes the ends of the two round corners. A tile that is drawn in another size does not."""
+    for old in seen:
+        at = _moves(b.rect, [old.rect])
+        if at is None:
+            continue
+        inside = at[1] + at[0]  # top, bottom, left, right
+        if max(inside) < 2 or sum(map(bool, inside)) != 1:
+            return False
+        ends = ((0, 1), (2, 3), (0, 2), (1, 3))[inside.index(max(inside))]
+        before, now = (sum(one.corners[i] for i in ends) for one in (old, b))
+        return now < before or before < 4
+    return False
+
+
+def _lost_an_edge(blobs: list[Blob], seen: list[Blob]) -> list[bool]:
+    """Which tiles a cover has cut since they were seen. If a tile has neither edge at its place,
+    the rack moved or has another size."""
+    rects = [b.rect for b in seen]
+    moves = [_moves(b.rect, rects) for b in blobs]
     if any(min(map(abs, pair)) > 1 for at in moves if at for pair in at):
-        return [False] * len(rects)
-    return [at is not None and sum(max(pair) > 1 for pair in at) == 1 for at in moves]
+        return [False] * len(blobs)
+    return [_is_cut(b, seen) for b in blobs]
 
 
-def _with_new(rects, seen) -> list:
+def _with_new(blobs: list[Blob], seen: list[Blob]) -> list[Blob]:
     """The edges as they were seen first, so that a cover that comes slowly does not change them."""
-    moves = [_moves(rect, seen) for rect in rects]
+    rects = [b.rect for b in seen]
+    moves = [_moves(b.rect, rects) for b in blobs]
     if any(max(map(abs, pair)) > 1 for at in moves if at for pair in at):
-        return rects
-    return [*seen, *(rect for rect, at in zip(rects, moves, strict=True) if at is None)]
+        return blobs
+    return [*seen, *(b for b, at in zip(blobs, moves, strict=True) if at is None)]
 
 
 def _solid_corner(img: np.ndarray, rect) -> bool:
@@ -1885,7 +1903,7 @@ class ViewReader:
         side, usual = self._rack_corner
         usual = max([usual] * any(_fits(b, side) for b in blobs) + [max(b.corners) for b in blobs])
         seen = self._rack_seen[1] if self._rack_seen[0] == size else []
-        cut = _lost_an_edge([b.rect for b in blobs], seen)
+        cut = _lost_an_edge(blobs, seen)
         solid = [_solid_corner(img, b.rect) for b in blobs]
         if 2 * sum(solid) > count:
             solid = [False] * count
@@ -1901,7 +1919,7 @@ class ViewReader:
             whole = [b for b in whole if abs(b.rect[2] - b.rect[3] * shape) <= _slack(b)]
         if len(whole) == count:
             self._rack_corner = whole[0].rect[2], max(max(b.corners) for b in whole)
-            self._rack_seen = size, _with_new([b.rect for b in whole], seen)
+            self._rack_seen = size, _with_new(whole, seen)
         return whole
 
     def _all_places(self, rack: list[Blob], side: float, view: BoardView, size) -> RackPlace | None:
