@@ -681,7 +681,7 @@ def _rack_bounds(img: np.ndarray, rects):
     x, y, width, side = max(rects, key=lambda r: r[1])
     top = max(0, y - side)
     band = img[top : y + 2 * side]
-    for offset, tolerance in ((2, 0), (2, 5), (round(side * 0.17), 30)):
+    for offset, tolerance in ((2, 0), (2, 5), (margin_of(side), 0), (round(side * 0.17), 30)):
         if y - offset < top:
             continue
         seed = x + width // 2, y - offset - top
