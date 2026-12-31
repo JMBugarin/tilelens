@@ -1691,8 +1691,8 @@ class GlassPanel(GlassWindow):
         self._set_aim(None if target is None else self._play_at(target))
 
     def _set_aim(self, aim: tuple | None) -> None:
-        """While an aim stands, the panel watches each event of the application for the next
-        press."""
+        """While an aim stands, the panel watches each event of the application for another
+        press, a popup or a modal dialog."""
         self._aim = aim
         app = QApplication.instance()
         if aim is None:
@@ -1706,10 +1706,12 @@ class GlassPanel(GlassWindow):
         return aim
 
     def eventFilter(self, obj, event) -> bool:
-        if (
-            event.type() in PRESSES
-            and isinstance(obj, QWidget)
-            and (obj is self or self.isAncestorOf(obj))
+        if isinstance(obj, QWidget) and (
+            (
+                event.type() == QEvent.Type.Show
+                and (obj.windowType() == Qt.WindowType.Popup or obj.isModal())
+            )
+            or (event.type() in PRESSES and (obj is self or self.isAncestorOf(obj)))
         ):
             self._set_aim(None)
         return super().eventFilter(obj, event)

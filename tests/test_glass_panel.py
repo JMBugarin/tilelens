@@ -1242,3 +1242,36 @@ def test_a_panel_that_moves_under_the_button_places_only_what_stays_under_it(
     qapp.processEvents()
     m.release(at - QPoint(*by))
     assert m.placed == [index] * placed
+
+
+@pytest.mark.parametrize("target", ["word", 0, 1, 2])
+@pytest.mark.parametrize("opens", ["menu", "dialog", "keyboard", "context"])
+def test_a_popup_that_closed_before_release_cancels_the_click(qapp, mouse, target, opens):
+    from PySide6.QtGui import QKeySequence, QShortcut
+    from PySide6.QtWidgets import QMenu
+
+    m = mouse(target, selected=1)
+    at = m.on(target)
+    over = m.panel.menu
+    if opens == "dialog":
+        over = QDialog()
+        over.setModal(True)
+    elif opens == "context":
+        over = QMenu(m.panel)
+        over.addAction("Context")
+    elif opens == "keyboard":
+        shortcut = QShortcut(QKeySequence("F8"), m.panel)
+        shortcut.activated.connect(over.show)
+    m.press(at)
+    if opens == "keyboard":
+        QTest.keyClick(m.panel, Qt.Key.Key_F8)
+    else:
+        over.show()
+    qapp.processEvents()
+    assert over.isVisible()
+    over.hide()
+    qapp.processEvents()
+    m.release(at)
+    assert not m.placed
+    m.click(at)
+    assert m.placed == [m.index(target)]

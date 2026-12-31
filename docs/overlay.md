@@ -102,7 +102,7 @@ compact view both happen on the letters of the word. The free room beside the wo
 it and the rest of the bar place nothing: there you take the bar to move it. When the button comes
 up, the card must still show the same play of the same position. If the card got another play in
 between, also for a moment, nothing is placed. The same applies if the panel moved away from under
-the pointer or went out of view, and while the menu or a dialog of TileLens is open. If a dialog
+the pointer or went out of view, or if a menu or modal dialog opens, even briefly. If a dialog
 takes the release, that click is over: a button that then goes down on an arrow or on another part
 of the panel places nothing, wherever it comes up. The right and the middle button place nothing.
 A key on a card (Space, Return or Enter) shows and holds its play as a shortcut does.
