@@ -154,34 +154,35 @@ def at_slot(tile, slot) -> bool:
     )
 
 
+KINDS = ("out", "asked", "right", "right_cut", "wrong", "old", "absent")
+BESIDE = ("lost", "other_wrong", "other_old", "other_absent")
+
+
 def judge(case: Cover) -> dict[str, int]:
-    """What became of the tiles in this picture."""
+    """What became of the tiles in this picture, judged by the letters that were drawn. An old
+    mistake is one that the reader also makes in the whole picture. An absent tile is one that it
+    finds in neither."""
     _, slots, word, _, readers, (view, whole) = picture(case.theme, case.word, case.size)
     img, hidden = covered(case)
     reader = copy.copy(readers[case.history])
     rack = reader._read_rack(img, view)
-    n = dict.fromkeys(("out", "asked", "right", "right_cut", "wrong", "lost", "other_wrong"), 0)
+    n = dict.fromkeys((*KINDS, *BESIDE), 0)
     for k in range(7):
-        near = [t for t in rack if at_slot(t, slots[k])]
-        before = [t for t in whole if at_slot(t, slots[k])]
-        clear = [t.letter for t in before if not t.uncertain]
-        good = near and near[0].letter in (word[k], *clear)
-        if not (near or before):
-            continue
+        now, before = (next((t for t in at if at_slot(t, slots[k])), None) for at in (rack, whole))
+        clear = now is not None and not now.uncertain
+        wrong = clear and now.letter != word[k]
+        old = wrong and before and (before.letter, before.uncertain) == (now.letter, False)
         if k not in hidden:
-            n["lost"] += not near and bool(before)
-            n["other_wrong"] += bool(
-                near
-                and not near[0].uncertain
-                and not good
-                and (before and before[0].letter != near[0].letter)
-            )
-        elif not near:
-            n["out"] += 1
-        elif near[0].uncertain:
+            if now is None:
+                n["lost" if before else "other_absent"] += 1
+            elif wrong:
+                n["other_old" if old else "other_wrong"] += 1
+        elif now is None:
+            n["out" if before else "absent"] += 1
+        elif not clear:
             n["asked"] += 1
-        elif not good:
-            n["wrong"] += 1
+        elif wrong:
+            n["old" if old else "wrong"] += 1
         else:
             n["right_cut" if hidden[k] > 0.02 else "right"] += 1
     n["elsewhere"] = sum(not any(at_slot(t, slot) for slot in slots) for t in rack)
@@ -189,12 +190,8 @@ def judge(case: Cover) -> dict[str, int]:
     return n
 
 
-def holds(n: dict[str, int]) -> bool:
-    return not (n["wrong"] or n["right_cut"] or n["other_wrong"] or (n["out"] and not n["counted"]))
-
-
 def answers(n: dict[str, int]) -> bool:
-    return not (n["wrong"] or n["right_cut"] or n["other_wrong"])
+    return not (n["wrong"] or n["right_cut"] or n["other_wrong"] or n["old"])
 
 
 @pytest.mark.parametrize("theme", [*THEMES, "real"])
