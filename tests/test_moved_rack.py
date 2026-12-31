@@ -221,3 +221,51 @@ def test_a_zoom_does_not_make_the_rack_too_small(theme):
     img, _, view = screen(theme, ALL, 40, center=(0.45, 0.62), zoom=2.4)
     assert view.grid.pitch_x > 5 * 31
     assert [look(reader, img, view) for _ in range(2)] == [(7, 0)] * 2
+
+
+@pytest.mark.parametrize("theme", THEMES)
+def test_a_rack_that_gets_its_old_size_back_has_all_its_tiles(theme):
+    view = screen(theme, ALL, 110)[2]
+    ways = [(45, h, h, 45) for h in (40, 42, 48, 50, 53, 60, 75, 110)]
+    ways += [(60, h, h, 60) for h in (45, 52, 55, 65, 68, 90)]
+    ways += [(45, *range(46, 54), *range(53, 44, -1)), (60, *range(59, 51, -1), *range(52, 61))]
+    ways += [(45, 49, 60, 49, 45), (45, 55, 70, 90, 110, 45), (110, 90, 70, 55, 45, 110)]
+    for keep in [(0,), (6,), (2, 3), (0, 6), ALL]:
+        img = {h: screen(theme, keep, h)[0] for h in {h for heights in ways for h in heights}}
+        for heights in ways:
+            reader, ends = fresh(theme), heights[0]
+            for h in (ends, *heights):
+                seen = look(reader, img[h], view)
+            assert seen == look(reader, img[ends], view) == (len(keep), 0), (keep, heights)
+
+
+@pytest.mark.parametrize("theme", THEMES)
+def test_the_old_size_is_known_after_the_board_or_the_game_moved(theme):
+    for keep in [(0,), (2, 3)]:
+        for at in ({"center": (0.55, 0.5)}, {"zoom": 1.2}, {"shift": (40, -25)}):
+            reader, img, slots, view = seen_whole(theme, keep, 45)
+            large, _, _ = screen(theme, keep, 50)
+            assert look(reader, large, view) == (len(keep), 0)
+            for h in (50, 45, 45):
+                now, _, there = screen(theme, keep, h, **at)
+                assert look(reader, now, there) == (len(keep), 0), (keep, at, h)
+
+
+def test_the_last_tile_is_in_the_plays_again_at_its_old_size():
+    a, b = (screen("slate", (0,), h)[0] for h in (45, 50))
+    _, loop = watch(scanned("slate"), [a] * 12 + [b] * 12 + [a] * 20)
+    assert rack_of(loop.last_reading) == "A" and loop.snapshot.rack["A"] == 1
+    assert "covered" not in loop.snapshot.notice + loop.snapshot.detail
+
+
+@pytest.mark.parametrize("theme", THEMES)
+def test_a_cover_at_the_old_size_is_told(theme):
+    view = screen(theme, ALL, 110)[2]
+    for keep in [(3,), (0, 6), ALL]:
+        reader, img, slots, _ = seen_whole(theme, keep, 45)
+        assert look(reader, screen(theme, keep, 50)[0], view) == (len(keep), 0)
+        assert look(reader, img, view) == (len(keep), 0)
+        for side in SIDES:
+            for share in (0.15, 0.5, 0.8):
+                cut = bar(img, slots, keep, side, share, "contrast")
+                assert look(copy.copy(reader), cut, view) == (0, len(keep)), (side, share)

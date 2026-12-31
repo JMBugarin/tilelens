@@ -8,9 +8,10 @@ from __future__ import annotations
 
 import math
 import time
-from collections.abc import Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from functools import partial
+from itertools import chain
 
 import cv2
 import numpy as np
@@ -150,6 +151,7 @@ SAME_PLACE = 0.05
 LINE = 25  # two pixels side by side that differ by more are on a line of a letter or an outline
 SHOWN = 0.1  # of the lines of a tile: with less in view, nothing tells that the rack is there
 LINES_ACROSS = 0.01  # and so much of them runs up, and as much across
+RACK_SIZES = 64  # so many places of the rack in other sizes are remembered
 DEFAULT_RACK_ZONE = (0.0, 1.0, 0.35, 1.0)  # whole width: the game window can sit anywhere
 
 
@@ -1158,6 +1160,7 @@ class ViewReader:
         self._rack_locates = -1
         self._rack_side: tuple[int, float] | None = None  # height of the frame, size of a tile
         self._rack_row: RackPlace | None = None  # all its places that were seen
+        self._rack_before: list[RackPlace] = []  # and where it was in other sizes
         self._rack_seen: tuple = (0, 0), []  # the size of the picture, and its whole tiles
         self._rack_corner = 0.0, 0.0  # the side of a whole tile, and how far its corners are open
         self._rack_ends: tuple[float, float] | None = None  # of what lies behind its first tile
@@ -1831,6 +1834,7 @@ class ViewReader:
         )
         if self._rack_place is not None and self._rack_place.size == (W, H):
             blobs = self._find_kept_rack(find, view, no_tile)
+            blobs = self._find_old_size(find, blobs, view, (W, H))
             self._rack_empty = not blobs
             return blobs
         row = self._rack_row
@@ -1843,11 +1847,30 @@ class ViewReader:
         if known and not blobs and self._rack_locates != self.locates:
             blobs = find(known=None)  # the game can have another size now
             self._rack_side = None if blobs else self._rack_side
+        blobs = self._find_old_size(find, blobs, view, (W, H))
         if len(blobs) >= RACK_ROW:
             self._rack_side = H, float(np.median([b.rect[2] for b in blobs]))
         if blobs:
             self._rack_count, self._rack_locates = len(blobs), self.locates
         return blobs
+
+    def _find_old_size(
+        self, find, blobs: list[Blob], view: BoardView | None, size: tuple[int, int]
+    ) -> list[Blob]:
+        """The tiles at a place of the rack in a size that it had before, if these blobs are not
+        the rack. They can be too small for the size that it had since then."""
+        before = [place for place in self._rack_before if place.size == size]
+        now = self._places_before(view, size)
+        if not before or len(blobs) >= RACK_ROW or any(p.has(b) for p in now for b in blobs):
+            return blobs
+        if view is not None:
+            before += [place.beside(view.grid) for place in before]
+
+        def is_back(b: Blob) -> bool:
+            side = sum(b.rect[2:]) / 2
+            return any(_same(side, place.side) and place.has(b) for place in before)
+
+        return [b for b in find(known=None, places=before) if is_back(b)] or blobs
 
     def _places_before(self, view: BoardView | None, size: tuple[int, int]) -> tuple:
         """Where the rack can be, if only the board or the whole game moved since the last look."""
@@ -2008,15 +2031,19 @@ class ViewReader:
         row = self._rack_row
         if row is not None and row.size != size:
             row = None
+        before = [place for place in self._rack_before if place.size == size]
         if not whole:
             return None if row is None else self._place_under_cover(row, view, img)
         if row is None and _is_word(whole, view):
             return None
-        now = _place_of([b.rect for b in whole], size, view.grid)
-        olds = [] if row is None else [row, row.beside(view.grid)]
-        if olds and row.faces and olds[1].apart(row) >= SAME_PLACE and row.shown(img) < SHOWN:
+        now, moved = _place_of([b.rect for b in whole], size, view.grid), False
+        olds = [] if row is None else [(row, False), (row.beside(view.grid), True)]
+        if olds and row.faces and olds[1][0].apart(row) >= SAME_PLACE and row.shown(img) < SHOWN:
             olds = olds[1:]  # a played tile lies there now
-        for old in olds:
+        along = olds[-1][0] if olds else None
+        stays = ((place, False) for place in before)
+        moves_too = ((place.beside(view.grid), True) for place in before)
+        for old, moves in chain(olds, stays, moves_too):
             held = [b for b in whole if old.has(b)]
             if 2 * len(held) > len(whole):
                 old = old.settled(held)
@@ -2024,10 +2051,23 @@ class ViewReader:
                 xs = [b.rect[0] + b.rect[2] / 2 for b in held]
                 xs = (*old.xs, *(x for x in xs if min(abs(x - at) for at in old.xs) > near))
                 if max(xs) - min(xs) < (most - 0.5) * (old.step or old.side):
-                    now = replace(old, grid=view.grid, xs=xs)
+                    now, moved = replace(old, grid=view.grid, xs=xs), moves
                     break
         if len(now.xs) >= RACK_ROW:
             self._rack_step = now.step / now.side
+        if along is not None:  # both are right after a small step
+            moved = moved or along.apart(now) < row.apart(now) < SAME_PLACE
+        # the place keeps its first size while the tiles still fit, but not its first middle
+        real = _place_of([b.rect for b in whole], size, view.grid)
+        resized = abs(real.side - now.side) >= 1
+        sizes = {round(place.side): place for place in before}
+        if row is not None and (resized or abs(row.side - now.side) >= 1):
+            sizes.setdefault(round(row.side), row)
+        if resized:
+            sizes[round(real.side)] = replace(real, held=real.xs, under=now.under)
+        else:
+            sizes.pop(round(now.side), None)
+        self._keep_sizes(sizes.values(), now, moved)
         self._rack_row = now = now.with_faces(whole, img)
         return now
 
@@ -2042,9 +2082,21 @@ class ViewReader:
         shown = row.shown(img), moved.shown(img, 1)  # a grid tells a place less exactly
         if max(shown) < SHOWN:
             return None
-        now = moved if shown[1] > shown[0] else replace(row, grid=view.grid)
+        along = shown[1] > shown[0]
+        now = moved if along else replace(row, grid=view.grid)
+        self._keep_sizes(self._rack_before, now, along)
         self._rack_row = now
         return now
+
+    def _keep_sizes(self, before: Iterable[RackPlace], now: RackPlace, moved: bool) -> None:
+        """The places in other sizes stay where they are, or move with the whole game."""
+        grid = now.grid
+        self._rack_before = [
+            place
+            if place.grid == grid and not place.faces
+            else replace(place.beside(grid) if moved else place, grid=grid, faces=())
+            for place in before
+        ][-RACK_SIZES:]
 
     def _at_sign(self, rect: tuple[float, ...], img: np.ndarray) -> bool:
         """The player said that the thing at this place of the rack is no tile. What a cover leaves
@@ -2217,7 +2269,7 @@ class ViewReader:
         ]
         for look in looks:
             self.cal.add_no_tile(look)
-        self._rack_row = None
+        self._rack_row, self._rack_before = None, []
 
     def likeness_at(self, img, reading: Reading, kind: str, where) -> dict[str, float]:
         if kind == "rack":
@@ -2234,6 +2286,7 @@ class ViewReader:
         self.rec.forget_no_tiles()
         self._signs.clear()
         self._rack_side = self._rack_row = None
+        self._rack_before = []
         self.answers += 1
 
     learn_from_corrections = learn
