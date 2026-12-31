@@ -327,6 +327,7 @@ def test_opposite_edges_leave_no_clear_letter():
         ("ember", 116, (1500, 1000), 3),
         ("harbor", 125, (1500, 1000), 5),
         ("meadow", 28, (1280, 720), 7),
+        *(("harbor", 29, size, 7) for size in [(1280, 720), (960, 640), (1100, 800)]),
         ("mosaic", 30, (1280, 720), 7),
     ],
 )

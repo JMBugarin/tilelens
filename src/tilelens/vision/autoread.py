@@ -1717,11 +1717,12 @@ class ViewReader:
                     return False
                 if tolerance == 2 and (w < width or h < height):
                     # A straight cut on a small tile can take only one or two pixels.
+                    # Look past a narrow, solid gap between the tiles.
                     for edge in (
-                        img[y - 3 : y, x : x + w],
-                        img[y + h : y + h + 3, x : x + w],
-                        img[y : y + h, x - 3 : x],
-                        img[y : y + h, x + w : x + w + 3],
+                        img[y - 4 : y, x : x + w],
+                        img[y + h : y + h + 4, x : x + w],
+                        img[y : y + h, x - 4 : x],
+                        img[y : y + h, x + w : x + w + 4],
                     ):
                         if edge.size and not np.ptp(edge, axis=(0, 1)).any():
                             return False
