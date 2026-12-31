@@ -828,6 +828,12 @@ class Recognizer:
                     best[str(letter)] = float(s)
         return best
 
+    def closest(self, vec: np.ndarray) -> float:
+        """How well the best letter of this game matches, from the board or from the rack."""
+        return max(
+            (s for name in HOME.values() for s in self._scores(name, vec).values()), default=0.0
+        )
+
     def likeness(self, vec: np.ndarray, home: str) -> dict[str, float]:
         """How well each letter explains an unclear shape: the stock fonts know every letter. A
         letter that this game has shown before would match its own shape almost exactly, so a

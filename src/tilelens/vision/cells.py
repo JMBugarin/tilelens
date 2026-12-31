@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import cv2
 import numpy as np
@@ -223,6 +223,20 @@ def fill_of(mask: np.ndarray) -> float:
     h, w = mask.shape
     area = max((cv2.contourArea(c) for c in outline), default=0.0)
     return area / max(1, (w - 1) * (h - 1))
+
+
+def open_corners(mask: np.ndarray) -> tuple[int, ...]:
+    """How far the shape stays away from each corner of its box, along the nearer edge."""
+    most = max(3, round(0.18 * min(mask.shape)))
+
+    def run(line: np.ndarray) -> int:
+        return int(line.argmax()) if line[:most].any() else most
+
+    return tuple(
+        min(run(mask[y, ::x]), run(mask[::down, side]))
+        for y, down in ((0, 1), (-1, -1))
+        for x, side in ((1, 0), (-1, -1))
+    )
 
 
 def is_even(mask: np.ndarray) -> bool:
@@ -522,6 +536,7 @@ class Blob:
     crop: np.ndarray
     ring: np.ndarray
     fill: float = 1.0
+    corners: tuple[int, ...] = ()  # see open_corners
 
 
 STRIP = 64
@@ -584,7 +599,7 @@ def find_tile_blobs(
     near, changed = _near_mask(region, tile_lab, radius, entry)
     args = (size_range, native)
     if entry is not None and not changed and entry.get("args") == args:
-        return [Blob(b.rect, b.crop.copy(), b.ring.copy(), b.fill) for b in entry["blobs"]]
+        return [replace(b, crop=b.crop.copy(), ring=b.ring.copy()) for b in entry["blobs"]]
     near = cv2.morphologyEx(near, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
     n, labels, stats, _ = cv2.connectedComponentsWithStats(near, connectivity=4)
     lo, hi = size_range
@@ -605,18 +620,13 @@ def find_tile_blobs(
         if native:
             n_px = max(8, round(native * 0.88))
             inner = cv2.resize(inner, (n_px, n_px), interpolation=cv2.INTER_AREA)
-        blobs.append(
-            Blob(
-                rect,
-                cv2.resize(inner, (CROP, CROP), interpolation=cv2.INTER_AREA),
-                ring,
-                fill_of((labels[y : y + h, x : x + w] == i).astype(np.uint8)),
-            )
-        )
+        shape = (labels[y : y + h, x : x + w] == i).astype(np.uint8)
+        inner = cv2.resize(inner, (CROP, CROP), interpolation=cv2.INTER_AREA)
+        blobs.append(Blob(rect, inner, ring, fill_of(shape), open_corners(shape)))
     blobs.sort(key=lambda b: b.rect[0])
     if entry is not None:
         entry["args"] = args
-        entry["blobs"] = [Blob(b.rect, b.crop.copy(), b.ring.copy(), b.fill) for b in blobs]
+        entry["blobs"] = [replace(b, crop=b.crop.copy(), ring=b.ring.copy()) for b in blobs]
     return blobs
 
 

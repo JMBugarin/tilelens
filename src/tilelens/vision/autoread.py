@@ -133,6 +133,11 @@ RACK_LEVEL = 0.35  # of a tile: how far a tile in the rack lies from its row
 RACK_EXACT = 0.12  # and from its place
 RACK_OFF = 0.3  # and the whole row from the place that the board tells
 RACK_SIZE = 0.03  # of a tile: two that differ by less in size are tiles of one rack
+CORNERS_ALIKE = 0.5
+ROUND = 0.05  # of a tile: no round corner is smaller
+TINY = 20  # pixels: no larger tile with round corners seems to have a square one
+MIDDLE = 0.06  # of a tile: a letter is no further from the middle, a part of a sign is
+CLEAR_LETTER = 0.95
 RACK_STEP = 1.2  # sides of a tile from one place to the next, if only one place is known
 RACK_LEAST = 0.2  # of a square: smaller shapes are parts of letters
 WHOLE_SIDE = 0.95  # of a tile's side: less is in view if something lies over it
@@ -660,19 +665,72 @@ def _without_line(raw: np.ndarray) -> bool:
     return any(np.abs(side - middle).max(axis=1).mean() < 0.5 for side in sides)
 
 
-def _flat_corner(img, rect):
-    """A solid rectangle has replaced a rounded corner or runs along an entire edge."""
+def _own_corners(b: Blob, square: bool, usual: float) -> bool:
+    """A cover with a straight edge closes two corners, and a round one opens one much more. All
+    tiles of a game can have square corners, and the smallest ones can seem to have one."""
+    least, second, *_, most = sorted(b.corners)
+    if square:
+        return most == 0
+    alike = least + 1 >= CORNERS_ALIKE * usual or usual <= 3
+    if max(b.rect[2:]) < PATCH and second - least > 1:
+        return False
+    return second > 0 and (least > 0 or max(b.rect[2:]) <= TINY) and alike
+
+
+def _is_all_cover(b: Blob, letters: list[Blob]) -> bool:
+    """This empty tile can be a cover in the color of the tiles. That one has a corner that is
+    nearly square, or on a small tile less round than those of the tiles with a letter."""
+    least, side = min(b.corners), max(b.rect[2:])
+    if not letters:
+        return least < max(1, ROUND * side if side >= PATCH else 0)
+    usual = np.median([min(one.corners) for one in letters])
+    if side >= PATCH:
+        return least < min(usual, ROUND * side)
+    same = [min(one.corners) for one in letters if one.rect[2:] == b.rect[2:]]
+    return least < min([usual, *same])
+
+
+def _moves(rect, seen) -> tuple[tuple[int, int], ...] | None:
+    """How far the edges of this tile lie inside those of the one that was seen at its place."""
     x, y, w, h = rect
-    tile = img[y : y + h, x : x + w]
-    n = max(4, round(min(w, h) * 0.09))
-    for row in (tile[:n], tile[-n:]):
-        for corner in (row[:, :n], row[:, -n:]):
-            if cv2.norm(corner[:-1, :-1], corner[1:, 1:], cv2.NORM_INF) == 0:
-                return True
-    for edge in (tile[0], tile[-1], tile[:, 0], tile[:, -1]):
-        if cv2.norm(edge[:-1], edge[1:], cv2.NORM_INF) == 0:
-            return True
-    return False
+    for u, v, wide, high in seen:
+        if abs(2 * (x - u) + w - wide) < wide and abs(2 * (y - v) + h - high) < high:
+            return (x - u, u + wide - x - w), (y - v, v + high - y - h)
+    return None
+
+
+def _lost_an_edge(rects, seen) -> list[bool]:
+    """Which tiles have one edge further inside than before, and the opposite edge where it was.
+    If a tile has neither edge at its place, the rack moved or has another size."""
+    moves = [_moves(rect, seen) for rect in rects]
+    if any(min(map(abs, pair)) > 1 for at in moves if at for pair in at):
+        return [False] * len(rects)
+    return [at is not None and sum(max(pair) > 1 for pair in at) == 1 for at in moves]
+
+
+def _with_new(rects, seen) -> list:
+    """The edges as they were seen first, so that a cover that comes slowly does not change them."""
+    moves = [_moves(rect, seen) for rect in rects]
+    if any(max(map(abs, pair)) > 1 for at in moves if at for pair in at):
+        return rects
+    return [*seen, *(rect for rect, at in zip(rects, moves, strict=True) if at is None)]
+
+
+def _solid_corner(img: np.ndarray, rect) -> bool:
+    """One color fills a corner of the box further than the round corner of a tile does."""
+    x, y, w, h = rect
+    if min(w, h) < PATCH:
+        return False
+    tile, n = img[y : y + h, x : x + w], max(4, round(min(w, h) * 0.09))
+    corners = tile[:n, :n], tile[:n, -n:], tile[-n:, :n], tile[-n:, -n:]
+    return any(cv2.norm(c[:-1, :-1], c[1:, 1:], cv2.NORM_INF) == 0 for c in corners)
+
+
+def _slack(b: Blob) -> float:
+    """By how many pixels a whole tile can be wider than it is high: its lines get no larger with
+    it, up to a point."""
+    side = max(b.rect[2:])
+    return max(2.1, min(3.1, 0.09 * side), 0.036 * side)
 
 
 def _rack_bounds(img: np.ndarray, rects, most: int = 7) -> tuple[float, float, float, float, bool]:
@@ -1014,6 +1072,8 @@ class ViewReader:
         self._rack_locates = -1
         self._rack_side: tuple[int, float] | None = None  # height of the frame, size of a tile
         self._rack_row: RackPlace | None = None  # all its places that were seen
+        self._rack_seen: tuple = (0, 0), []  # the size of the picture, and its whole tiles
+        self._rack_corner = 0.0, 0.0  # the side of a whole tile, and how far its corners are open
         self._rack_step = 0.0  # from one of its places to the next, in sides of a tile
         self._blob_memo: dict = {}
         self._rings: dict[tuple[int, int], tuple[np.ndarray, np.ndarray]] = {}
@@ -1773,48 +1833,18 @@ class ViewReader:
         self.last_rack_glyphs, self.last_rack_covered = [], 0
         blobs = self._find_rack(img, view, radius)
         side = np.median([s for b in blobs for s in b.rect[2:]]) if blobs else 0
-        if blobs:
-            middle = (len(blobs) - 1) // 2
-            width, height = (sorted(b.rect[i] for b in blobs)[middle] for i in (2, 3))
-            row = self._rack_row
-            if (
-                row
-                and row.size == img.shape[1::-1]
-                and len(blobs) < RACK_ROW
-                and _same(max(width, height), row.side)
-            ):
-                width, height = row.side, row.height
-            tolerance = max(2, round(RACK_SIZE * side))
-
-            def whole(b):
-                x, y, w, h = b.rect
-                if w < width - tolerance or h < height - tolerance:
-                    return False
-                if tolerance == 2 and (w < width or h < height):
-                    # A straight cut on a small tile can take only one or two pixels.
-                    # Look past a narrow, solid gap between the tiles.
-                    for edge in (
-                        img[y - 4 : y, x : x + w],
-                        img[y + h : y + h + 4, x : x + w],
-                        img[y : y + h, x - 4 : x],
-                        img[y : y + h, x + w : x + w + 4],
-                    ):
-                        if edge.size and not np.ptp(edge, axis=(0, 1)).any():
-                            return False
-                return True
-
-            flat = (
-                [b for b in blobs if _flat_corner(img, b.rect)]
-                if len(blobs) >= RACK_ROW and side >= PATCH
-                else []
-            )
-            if len(flat) * 2 >= len(blobs):
-                flat = []
-            blobs = [b for b in blobs if whole(b) and b not in flat]
-        for b in blobs:
-            glyph = extract_glyph(b.crop, b.ring)
+        found, blobs = blobs, []
+        whole = [(b, extract_glyph(b.crop, b.ring)) for b in self._whole_tiles(found, img)]
+        letters = [b for b, g in whole if g is not None and g.ink_fraction >= 0.01]
+        # a rack never has more blanks than the game
+        many = len(whole) - len(letters) > max(2, self.profile.blanks)
+        for b, glyph in whole:
+            empty = glyph is None or glyph.ink_fraction < 0.01
+            if empty and (many or _is_all_cover(b, letters)):
+                continue
+            blobs.append(b)
             self.last_rack_glyphs.append(None if glyph is None else glyph.vec)
-            if glyph is None or glyph.ink_fraction < 0.01:
+            if empty:
                 out.append(RackRead(None, True, rect=b.rect))
                 continue
             letter, s1, s2, cands, same = self.rec.match(glyph, "rack")
@@ -1834,7 +1864,41 @@ class ViewReader:
         row = None if view is None else self._all_places(blobs, side, view, img.shape[1::-1])
         if row is not None and len(out) < self.profile.rack_size:
             self.last_rack_covered = self._tiles_in_part(img, out, row, radius)
+        if len(blobs) < len(found) and not _is_word(found, view):
+            cut = [b for b in found if not any(b is one for one in blobs)]
+            cut = [b for b in cut if not self._at_sign(b.rect, img)]
+            self.last_rack_covered = max(self.last_rack_covered, len(cut))
         return out
+
+    def _whole_tiles(self, blobs: list[Blob], img: np.ndarray) -> list[Blob]:
+        """The tiles that show that nothing hides a part of them. Each one tells it by itself,
+        because one cover can cut most of the row: its four corners are open and alike, it is as
+        wide as it is high, and it has the edges that it had before."""
+        if not blobs:
+            return []
+        count, size = len(blobs), img.shape[1::-1]
+        square = 2 * sum(not any(b.corners) for b in blobs) > count
+        side, usual = self._rack_corner
+        usual = max([usual] * any(_fits(b, side) for b in blobs) + [max(b.corners) for b in blobs])
+        seen = self._rack_seen[1] if self._rack_seen[0] == size else []
+        cut = _lost_an_edge([b.rect for b in blobs], seen)
+        solid = [_solid_corner(img, b.rect) for b in blobs]
+        if 2 * sum(solid) > count:
+            solid = [False] * count
+        whole = [
+            b
+            for b, *signs in zip(blobs, cut, solid, strict=True)
+            if not any(signs)
+            and _own_corners(b, square, usual)
+            and abs(b.rect[2] - b.rect[3]) <= _slack(b)
+        ]
+        if len(whole) >= RACK_ROW:
+            shape = np.median([b.rect[2] / b.rect[3] for b in whole])
+            whole = [b for b in whole if abs(b.rect[2] - b.rect[3] * shape) <= _slack(b)]
+        if len(whole) == count:
+            self._rack_corner = whole[0].rect[2], max(max(b.corners) for b in whole)
+            self._rack_seen = size, _with_new([b.rect for b in whole], seen)
+        return whole
 
     def _all_places(self, rack: list[Blob], side: float, view: BoardView, size) -> RackPlace | None:
         """The places of the tiles in view, and those of tiles that were beside them before."""
@@ -1863,26 +1927,36 @@ class ViewReader:
         self._rack_row = now
         return now
 
-    def _cut_sign(self, img, x, y, side):
-        """A cut sign can lose its outline. Compare the remaining ink at its saved place."""
+    def _at_sign(self, rect: tuple[float, ...], img: np.ndarray) -> bool:
+        """The player said that the thing at this place of the rack is no tile. What a cover leaves
+        of it can look like a tile, so the place decides, unless a whole letter is there."""
+        x, y, w, h = rect
         height, width = img.shape[:2]
         for sign in self.cal.no_tiles:
-            if sign.square is not None or sign.vec is None:
+            if sign.square is not None:
                 continue
-            cx, cy = sign.spot[0] * width, sign.spot[1] * height
-            if max(abs(cx - x - side / 2), abs(cy - y - side / 2)) > RACK_EXACT * side:
-                continue
-            inset = round(0.4 * side)
-            part = img[
-                max(0, round(cy) - inset) : round(cy) + inset,
-                max(0, round(cx) - inset) : round(cx) + inset,
-            ]
-            if part.size:
-                ink = lab_distance(to_lab(part), sign.ink) < OTHER_INK
-                vec = mask_to_vec(ink)
-                if vec is not None and float(vec @ sign.vec) > 0.8:
-                    return True
+            off = abs(sign.spot[0] * width - x - w / 2), abs(sign.spot[1] * height - y - h / 2)
+            if max(off) < RACK_NEAR * max(w, h):
+                spot = round(x + 0.1 * w), round(y + 0.1 * h), round(0.8 * w), round(0.8 * h)
+                return sign.vec is None or not self._is_letter(crop(img, spot), sign)
         return False
+
+    def _is_letter(self, face: np.ndarray, sign: NoTile) -> bool:
+        """A letter with the ink of this sign is in the middle, so it is no part of the sign."""
+        ink = (lab_distance(to_lab(face), sign.ink) < OTHER_INK).astype(np.uint8)
+        _, labels, stats, middles = cv2.connectedComponentsWithStats(ink)
+        x, y = (middles / ink.shape[::-1]).T
+        value = (x > 0.6) & ((y < 0.36) | (y > 0.64))
+        value[0] = True
+        letter = ~value[labels]
+        vec = mask_to_vec(letter)
+        if vec is None:
+            return False
+        across = np.flatnonzero(letter.any(axis=0))
+        if abs((across[0] + across[-1] + 1) / 2 / letter.shape[1] - 0.5) > MIDDLE:
+            return False
+        like = max(self.rec.closest(vec), *self.rec.likeness(vec, "rack").values())
+        return like > max(CLEAR_LETTER, float(vec @ sign.vec))
 
     def _tiles_in_part(
         self, img: np.ndarray, rack: list[RackRead], row: RackPlace, radius: float
@@ -1906,7 +1980,7 @@ class ViewReader:
             if max(x, last) - min(x, first) < (most - 0.5) * step
             and -left < x < img.shape[1] + left
             and all(abs(x - other) > step / 2 for other in taken)
-            and not self._cut_sign(img, x - left, top, side)
+            and not self._at_sign((x - left, top, side, side), img)
         ]
         if places and rack:
             lo, hi, _, _, backing = _rack_bounds(img, [t.rect for t in rack], most)
