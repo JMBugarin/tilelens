@@ -134,6 +134,7 @@ RACK_EXACT = 0.12  # and from its place
 RACK_OFF = 0.3  # and the whole row from the place that the board tells
 RACK_SIZE = 0.03  # of a tile: two that differ by less in size are tiles of one rack
 CORNERS_ALIKE = 0.5
+PLAYED = 0.87  # of the tiles in the rack: a smaller one is on the board
 ROUND = 0.05  # of a tile: no round corner is smaller
 TINY = 20  # pixels: no larger tile with round corners seems to have a square one
 MIDDLE = 0.06  # of a tile: a letter is no further from the middle, a part of a sign is
@@ -1833,7 +1834,10 @@ class ViewReader:
         self.last_rack_glyphs, self.last_rack_covered = [], 0
         blobs = self._find_rack(img, view, radius)
         side = np.median([s for b in blobs for s in b.rect[2:]]) if blobs else 0
-        found, blobs = blobs, []
+        # one cover leaves a side of each tile as it was, so these sides show a smaller played tile
+        long = [max(b.rect[2:]) for b in blobs]
+        least = PLAYED * np.median(long) if long else 0
+        found, blobs = [b for b, n in zip(blobs, long, strict=True) if n >= least], []
         whole = [(b, extract_glyph(b.crop, b.ring)) for b in self._whole_tiles(found, img)]
         letters = [b for b, g in whole if g is not None and g.ink_fraction >= 0.01]
         # a rack never has more blanks than the game

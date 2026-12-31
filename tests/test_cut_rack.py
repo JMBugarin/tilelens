@@ -267,6 +267,18 @@ def test_a_rack_of_few_tiles_is_counted(theme, keep):
             assert (len(rack), look.last_rack_covered) == (len(keep) - 1, 1), (side, share)
 
 
+@pytest.mark.parametrize("theme", ["slate", "meadow"])
+@pytest.mark.parametrize("share", [0.06, 0.12, 0.2])
+def test_a_played_tile_level_with_a_covered_rack_is_not_in_it(theme, share):
+    img, slots = drawn(theme, 5, (1, 2, 4, 5), (1500, 1000))
+    reader = scanned(theme)
+    assert len(reader.read(img).rack) == 4
+    for slot in (1, 2, 4, 5):
+        img = cover_part(img, slots[slot], "top", share)
+    reading = reader.read(img)
+    assert (reading.rack, reading.rack_covered) == ([], 4)
+
+
 @pytest.mark.parametrize("side", SIDES)
 @pytest.mark.parametrize("slot", [1, 3, 6])
 def test_a_covered_sign_stays_no_tile(side, slot):
