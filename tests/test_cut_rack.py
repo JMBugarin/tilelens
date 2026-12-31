@@ -298,6 +298,20 @@ def test_a_wide_bar_that_slides_over_the_rack_and_away(theme, size, color):
     assert (out, counted) == ([], 0)
 
 
+@pytest.mark.parametrize("theme", ["slate", "meadow", "harbor"])
+@pytest.mark.parametrize("color", COLORS)
+def test_a_tile_that_was_cut_from_the_first_look_is_counted_with_the_others(theme, color):
+    """One is cut at first, and then a bar comes over it and three whole ones."""
+    first = cover(theme, "AEIRTSN", 62, (1,), "top", 15, color)
+    _, slots, *_, readers, (view, _) = picture(theme, first.word, first.size)
+    reader = copy.copy(readers["first"])
+    assert look(reader, covered(first)[0], slots, view) == ([1], 1)
+    for share in (15, 35, 60):
+        img, _ = covered(replace(first, slots=(1, 2, 3, 4), share=share))
+        out, counted = look(reader, img, slots, view)
+        assert set(out) >= {1, 2, 3, 4} and counted == len(out), share
+
+
 def test_a_place_without_a_tile_is_not_counted_when_something_covers_it():
     img, slots = drawn("slate", 5, range(7), (1500, 1000), zoom=1.4, center=(0.5, 0.45))
     now, _ = drawn("slate", 5, (0, 1, 3, 6), (1500, 1000), zoom=1.4, center=(0.5, 0.45))

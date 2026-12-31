@@ -1897,12 +1897,13 @@ class ViewReader:
         row = None if view is None else self._all_places(blobs, side, view, img.shape[1::-1])
         if row is not None and len(out) < self.profile.rack_size:
             self.last_rack_covered = self._tiles_in_part(img, out, row, radius)
+        cut = []
         if len(blobs) < len(found) and not _is_word(found, view):
             cut = [b for b in found if not any(b is one for one in blobs)]
             cut = [b for b in cut if not self._at_sign(b.rect, img)]
             self.last_rack_covered = max(self.last_rack_covered, len(cut))
         if row is not None:
-            hidden = self._hidden_places(img, out, row, radius)
+            hidden = self._hidden_places(img, out, cut, row, radius)
             self.last_rack_covered = max(self.last_rack_covered, hidden)
         return out
 
@@ -2033,21 +2034,28 @@ class ViewReader:
         return min(found, most - len(rack))
 
     def _hidden_places(
-        self, img: np.ndarray, rack: list[RackRead], row: RackPlace, radius: float
+        self,
+        img: np.ndarray,
+        rack: list[RackRead],
+        cut: list[Blob],
+        row: RackPlace,
+        radius: float,
     ) -> int:
         """The places that had a tile, have none in the rack now, and still show its color. A place
         that shows only what lies under the rack lost its tile."""
         side, half = row.side, row.side / 2
         now = [t.rect[0] + t.rect[2] / 2 for t in rack]
-        near = 0.5 * (row.step or side)
-        left = [x for x in row.held if all(abs(x - at) > near for at in now)]
+        near, left = 0.5 * (row.step or side), []
+        for x in (*row.held, *(b.rect[0] + b.rect[2] / 2 for b in cut)):
+            if all(abs(x - at) > near for at in (*now, *left)):
+                left.append(x)
         left = [x for x in left if not self._at_sign((x - half, row.y - half, side, side), img)]
         hidden, held = 0, now
         if left:
             top = max(0, round(row.y - half))
             band = img[top : round(row.y + half)]
             for x in left:
-                a, b = max(0, round(x - half)), round(x + half)
+                a, b = (max(0, round(at)) for at in (x - half, x + half))
                 part = band[:, a:b]
                 if not part.size:
                     continue
