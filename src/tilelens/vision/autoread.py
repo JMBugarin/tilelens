@@ -509,7 +509,9 @@ def calibrate_auto(frame: np.ndarray, profile: Profile, rack: str) -> Calibratio
         [premium_key(profile, r, c) for c in range(profile.width)] for r in range(profile.height)
     ]
     blobs = rack_tiles(frame, profile, view)
-    under_rack = _covered_by(frame, grid, profile.height, profile.width, [b.rect for b in blobs])
+    under_rack = _covered_by(
+        frame, grid, profile.height, profile.width, [b.rect for b in blobs], profile.rack_size
+    )
     by_key: dict[str, list[np.ndarray]] = {}
     tile_backgrounds: list[np.ndarray] = []
     empty_feats: dict[str, list[np.ndarray]] = {}
@@ -673,8 +675,8 @@ def _flat_corner(img, rect):
     return False
 
 
-def _rack_bounds(img: np.ndarray, rects):
-    """The tiles and any continuous backing around them."""
+def _rack_bounds(img: np.ndarray, rects, most: int = 7) -> tuple[float, float, float, float, bool]:
+    """The tiles and what lies behind them, and whether that ends on all sides of them."""
     xs = [x for x, _, w, _ in rects] + [x + w for x, _, w, _ in rects]
     ys = [y for _, y, _, h in rects] + [y + h for _, y, _, h in rects]
     x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
@@ -714,17 +716,72 @@ def _rack_bounds(img: np.ndarray, rects):
                 if a < left and a + w > left + wide and b + top + h > above + tall and h < 2 * side:
                     left, above, wide, tall = a, b + top, w, h
             fringe = int(tolerance > SAME_PIXEL)
-            x0, x1 = left - fringe, left + wide + fringe
-            y0, y1 = min(y0, above), max(y1, above + tall)
-            return x0, x1, y0, y1, True
-    return x0, x1, y0, y1, False
+            box = left - fringe, left + wide + fringe, above, above + tall
+            if _surrounds(box, rects, (x0, x1, y, y + side), img.shape, most):
+                return *box[:2], min(y0, box[2]), max(y1, box[3]), True
+    return *_near_bounds(img, rects, (x0, x1, y0, y1)), False
 
 
-def _covered_by(img: np.ndarray, grid, rows: int, cols: int, rects) -> np.ndarray:
+def _surrounds(box, rects, tiles, shape, most: int) -> bool:
+    """This is the backing of these tiles, and it did not run into something beside it: they lie in
+    its middle, and it goes on beside them by whole places of the rack."""
+    left, right, above, below = box
+    x0, x1, y0, y1 = tiles
+    side = y1 - y0
+    over, near = y0 - above, max(3, 0.08 * side)
+    if left <= 0 or above <= 0 or right >= shape[1] or below >= shape[0]:
+        return False
+    if abs(over - (below - y1)) > near:
+        return False
+    beside = x0 - left - over, right - x1 - over
+    step = step_of([x + w / 2 for x, _, w, _ in rects], side)
+    if not step:
+        places = round(sum(beside) / (RACK_STEP * side))
+        step = sum(beside) / places if places else RACK_STEP * side
+        if not 1 < step / side < 1.5:
+            return False
+    if round((right - left - 2 * over) / step) > most:
+        return False
+    return all(abs(at - round(at / step) * step) <= near for at in beside)
+
+
+def _near_bounds(img: np.ndarray, rects, tiles) -> tuple[float, float, float, float]:
+    """The tiles and a little beside them, if the color above them is there too."""
+    x0, x1, y0, y1 = tiles
+    pad = 0.25 * rects[0][3]
+    x, y = x0 + rects[0][2] // 2, y0 - max(3, round(pad / 3))
+    if y < 0:
+        return tiles
+    color = img[y, x].astype(float)
+    if not cv2.inRange(img[y : y + 1, x0:x1], color - SAME_PIXEL, color + SAME_PIXEL).all():
+        return tiles
+
+    def reach(row: int, col: int, down: int, right: int) -> float:
+        """How far that color goes on from a side of the tiles, if it is there halfway."""
+        inset = round(pad / 2)
+        for n in range(inset, round(pad) + 1):
+            r, c = row + n * down, col + n * right
+            inside = 0 <= r < img.shape[0] and 0 <= c < img.shape[1]
+            if not inside or max(abs(img[r, c] - color)) > SAME_PIXEL:
+                return n if n > inset else 0
+        return pad
+
+    above = img[max(0, y0 - round(pad)) : y + 1, x][::-1]
+    height = int(np.argmin(np.append(np.abs(above - color).max(axis=1) <= SAME_PIXEL, False)))
+    middle = (y0 + y1) // 2
+    return (
+        x0 - reach(middle, x0, 0, -1),
+        x1 + reach(middle, x1, 0, 1),
+        max(y0 - pad, y + 1 - height - 2),  # allow for rounding the grid
+        y1 + reach(y1, x, 1, 0),
+    )
+
+
+def _covered_by(img: np.ndarray, grid, rows: int, cols: int, rects, most: int = 7) -> np.ndarray:
     """Squares under the rack, which floats on top of the board in zoomed views."""
     if not rects:
         return np.zeros((rows, cols), bool)
-    x0, x1, y0, y1, backing = _rack_bounds(img, rects)
+    x0, x1, y0, y1, backing = _rack_bounds(img, rects, most)
     xs_, ys_, w, h = grid.axes(rows, cols)
     cx, cy = np.array(xs_), np.array(ys_)
     across = (cx < x1) & (x0 < cx + w)
@@ -1141,7 +1198,8 @@ class ViewReader:
         rack_glyphs, rack_covered = self.last_rack_glyphs, self.last_rack_covered
         board_img, board_grid = work_frame(img, grid)
         rows, cols = self.profile.height, self.profile.width
-        covered = _covered_by(img, grid, rows, cols, [t.rect for t in rack if t.rect is not None])
+        rects = [t.rect for t in rack if t.rect is not None]
+        covered = _covered_by(img, grid, rows, cols, rects, self.profile.rack_size)
         feats = np.zeros((rows, cols, 6), np.float32)
         crops: list = [None] * (rows * cols)
         self._new_colors: list[tuple[int, int, np.ndarray]] = []
@@ -1314,7 +1372,9 @@ class ViewReader:
         if len(reading.rack) >= self.profile.rack_size:
             return []
         open_, grid = [], reading.grid
-        under_rack = _covered_by(img, grid, grid.rows, grid.cols, [t.rect for t in reading.rack])
+        under_rack = _covered_by(
+            img, grid, grid.rows, grid.cols, [t.rect for t in reading.rack], self.profile.rack_size
+        )
         for r, c in np.argwhere(reading.view.visible & ~under_rack).tolist():
             cell = reading.cells[r][c]
             if cell.state == UNSEEN or cell.uncertain:
@@ -1849,7 +1909,7 @@ class ViewReader:
             and not self._cut_sign(img, x - left, top, side)
         ]
         if places and rack:
-            lo, hi, _, _, backing = _rack_bounds(img, [t.rect for t in rack])
+            lo, hi, _, _, backing = _rack_bounds(img, [t.rect for t in rack], most)
             if backing:
                 places = [(x, y) for x, y in places if lo < x + left < hi]
         if not places:
