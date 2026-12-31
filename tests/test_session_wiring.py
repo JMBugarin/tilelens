@@ -1475,3 +1475,102 @@ def test_pending_write_respects_a_changed_file(play, monkeypatch, replace_profil
     assert len(kept.no_tiles) == int(not replace_profile)
     if replace_profile:
         assert messages
+
+
+def test_damaged_known_tile_offers_recalibration(play):
+    import json
+
+    game = play(rack_screen())
+    messages = []
+    game.session.message.connect(messages.append)
+    data = json.loads(game.file.read_text())
+    data["known_tiles"] = [[3, 4, "E", False, None, None]]
+    game.file.write_text(json.dumps(data))
+    game.session.reload()
+    assert any("could not be read" in message for message in messages)
+    assert game.session.recognizer is None
+
+
+def test_each_calibration_record_is_checked_before_use(calibration):
+    import json
+
+    data = json.loads(calibration.to_json())
+    glyph = next(iter(data["templates"].values()))[0]
+    old = {
+        k: data[k]
+        for k in (
+            "profile_fingerprint",
+            "image_size",
+            "grid",
+            "rack_band",
+            "rack_tile",
+            "rack_proto",
+            "empty",
+            "tiles",
+            "normal_ink",
+            "blank_ink",
+            "values_expected",
+            "templates",
+        )
+    }
+    assert Calibration.from_json(json.dumps(old)).version == 1
+    data["known_tiles"] = [[1, 2, "E", False, 32, 0.9]]
+    data["board_fixes"] = [[1, 2, glyph, None, False]]
+    data["no_tiles"] = [
+        dict(
+            vec=glyph,
+            ink=[50, 1, 2],
+            background=[80, 3, 4],
+            marked=False,
+            own=True,
+            square=[2, 3],
+            spot=[0.3, 0.5],
+        )
+    ]
+    data["tile_backgrounds"] = [[55, 1, 1]]
+    data["masks"] = [[0, 0, 5, 5]]
+    data["blanks"] = [glyph]
+    assert Calibration.from_json(json.dumps(data)).known_tiles[1, 2][2] == 32
+
+    def reject(field, value):
+        with pytest.raises(ValueError):
+            Calibration.from_json(json.dumps({**data, field: value}))
+
+    for field in data:
+        if field in ("label_ink", "blank_value_ink", "value_ink", "blank_ink"):
+            reject(field, [True, 0, 0])
+        else:
+            reject(field, None)
+    for bad in ("1", True, float("nan"), float("inf"), -float("inf")):
+        for field in ("rack_tile", "version"):
+            reject(field, bad)
+        for field in data["grid"]:
+            reject("grid", {**data["grid"], field: bad})
+        reject("rack_proto", {**data["rack_proto"], "radius": bad})
+        for index in (0, 1, 4, 5):
+            row = data["known_tiles"][0].copy()
+            row[index] = bad
+            reject("known_tiles", [row])
+        reject("no_tiles", [{**data["no_tiles"][0], "spot": [0, bad]}])
+    for field, values in {
+        "known_tiles": [-1, False, "EE", 1, 0, 2],
+        "board_fixes": [False, -1, "bad", 4, "no"],
+    }.items():
+        for index, bad in enumerate(values):
+            row = data[field][0].copy()
+            row[index] = bad
+            reject(field, [row])
+    for field, bad in dict(
+        vec="", ink=[0], background="red", marked=0, own=1, square=[-1, 1], spot=[0, 2]
+    ).items():
+        reject("no_tiles", [{**data["no_tiles"][0], field: bad}])
+    for field in ("templates", "empty_glyphs", "rack_templates"):
+        reject(field, {"E": "bad"})
+    for field in ("board_fixes", "known_tiles", "blanks", "no_tiles", "masks", "tile_backgrounds"):
+        reject(field, {})
+    reject("image_size", [0, 1])
+    reject("rack_band", [2, 3, 1, 1])
+    reject("tiles", [{**data["tiles"][0], "mean": [1, 2]}])
+    reject("rack_proto", {**data["rack_proto"], "state": 5})
+    reject("profile_fingerprint", "")
+    reject("masks", [[0, 0, 0, 0]])

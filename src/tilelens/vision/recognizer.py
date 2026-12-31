@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import math
 import time
 from collections import Counter
 from dataclasses import dataclass, field
@@ -89,6 +90,43 @@ class CalibrationError(ValueError):
     pass
 
 
+def _require(valid: bool) -> None:
+    if not valid:
+        raise ValueError("damaged calibration record")
+
+
+def _number(value, *, positive=False) -> float:
+    _require(type(value) in (int, float) and math.isfinite(value))
+    _require(not positive or value > 0)
+    return float(value)
+
+
+def _integer(value, minimum=0) -> int:
+    _require(type(value) is int and minimum <= value <= 2**31 - 1)
+    return value
+
+
+def _flag(value) -> bool:
+    _require(isinstance(value, bool))
+    return value
+
+
+def _items(value, length=None) -> list:
+    _require(isinstance(value, list) and (length is None or len(value) == length))
+    return value
+
+
+def _color(value, length=3) -> np.ndarray:
+    parts = [_number(n) for n in _items(value, length)]
+    _require(all(abs(n) <= 255 for n in parts))
+    return np.array(parts, np.float32)
+
+
+def _letter(value) -> str:
+    _require(isinstance(value, str) and len(value) == 1 and value.isalpha() and value.isupper())
+    return value
+
+
 @dataclass
 class Proto:
     mean: np.ndarray
@@ -103,7 +141,9 @@ class Proto:
 
     @classmethod
     def from_dict(cls, d: dict) -> Proto:
-        return cls(np.array(d["mean"], np.float32), float(d["radius"]), d.get("state", ""))
+        state = d.get("state", "")
+        _require(state in ("", COMMITTED, RECENT, TENTATIVE))
+        return cls(_color(d["mean"], 6), _number(d["radius"], positive=True), state)
 
     @classmethod
     def fit(cls, samples: list[np.ndarray], state: str = "", floor: float = 4.0) -> Proto:
@@ -172,14 +212,16 @@ class NoTile:
 
     @classmethod
     def from_dict(cls, d: dict, dec) -> NoTile:
+        spot = tuple(_number(n) for n in _items(d["spot"], 2))
+        _require(all(0 <= n <= 1 for n in spot))
         return cls(
             None if d["vec"] is None else dec(d["vec"]),
-            np.array(d["ink"], np.float32),
-            np.array(d["background"], np.float32),
-            bool(d["marked"]),
-            bool(d["own"]),
-            None if d["square"] is None else tuple(d["square"]),
-            tuple(d["spot"]),
+            _color(d["ink"]),
+            _color(d["background"]),
+            _flag(d["marked"]),
+            _flag(d["own"]),
+            None if d["square"] is None else tuple(_integer(n) for n in _items(d["square"], 2)),
+            spot,
         )
 
 
@@ -334,64 +376,89 @@ class Calibration:
         """Parse a saved calibration; anything damaged or of the wrong shape is a ValueError."""
         try:
             return cls._from_dict(json.loads(text))
-        except (KeyError, TypeError, AttributeError, IndexError, cv2.error) as exc:
+        except (KeyError, TypeError, AttributeError, IndexError, OverflowError, cv2.error) as exc:
             raise ValueError(f"calibration data is damaged ({type(exc).__name__}: {exc})") from exc
 
     @classmethod
     def _from_dict(cls, d: dict) -> Calibration:
 
         def dec(s):
-            buf = np.frombuffer(base64.b64decode(s), np.uint8)
-            img = cv2.imdecode(buf, cv2.IMREAD_GRAYSCALE).astype(np.float32) / 127.5 - 1
+            _require(isinstance(s, str))
+            buf = np.frombuffer(base64.b64decode(s, validate=True), np.uint8)
+            img = cv2.imdecode(buf, cv2.IMREAD_GRAYSCALE)
+            _require(img is not None and img.shape == (GLYPH, GLYPH))
+            img = img.astype(np.float32) / 127.5 - 1
             v = img.ravel() - img.mean()
             return (v / max(np.linalg.norm(v), 1e-6)).astype(np.float32)
 
+        def templates(records, letters=True):
+            result = {}
+            for key, pictures in records.items():
+                _require(bool(key))
+                result[_letter(key) if letters else key] = [dec(s) for s in _items(pictures)]
+            return result
+
+        def ink(key):
+            return None if d.get(key) is None else _color(d[key])
+
+        def rectangle(record, band=False):
+            x, y, a, b = (_integer(n, -(2**31)) for n in _items(record, 4))
+            _require((a > x and b > y) if band else (a > 0 and b > 0))
+            return x, y, a, b
+
+        _require(
+            isinstance(d["profile_fingerprint"], str) and bool(d["profile_fingerprint"].strip())
+        )
+        grid = Grid.from_dict(d["grid"])
+        _number(grid.x0)
+        _number(grid.y0)
+        _number(grid.pitch_x, positive=True)
+        _number(grid.pitch_y, positive=True)
+        _integer(grid.rows, 1)
+        _integer(grid.cols, 1)
         board_fixes: dict = {}
-        for r, c, vec, letter, blank in d.get("board_fixes", []):
-            board_fixes.setdefault((r, c), []).append((dec(vec), letter, blank))
+        for record in _items(d.get("board_fixes", [])):
+            r, c, vec, letter, blank = _items(record, 5)
+            _require(letter is not None or not blank)
+            fix = dec(vec), None if letter is None else _letter(letter), _flag(blank)
+            board_fixes.setdefault((_integer(r), _integer(c)), []).append(fix)
+        known = {}
+        for record in _items(d.get("known_tiles", [])):
+            r, c, letter, blank, size, score = _items(record, 6)
+            if score is not None:
+                score = _number(score)
+                _require(-1.00001 <= score <= 1.00001)
+            square = _integer(r), _integer(c)
+            _require(square not in known)
+            known[square] = _letter(letter), _flag(blank), _number(size, positive=True), score
+        backgrounds = [_color(t) for t in _items(d.get("tile_backgrounds", []))]
+        _require(bool(d["tiles"]) and all(d["empty"].keys()))
         return cls(
             profile_fingerprint=d["profile_fingerprint"],
-            image_size=tuple(d["image_size"]),
-            grid=Grid.from_dict(d["grid"]),
-            rack_band=tuple(d["rack_band"]),
-            rack_tile=float(d["rack_tile"]),
+            image_size=tuple(_integer(n, 1) for n in _items(d["image_size"], 2)),
+            grid=grid,
+            rack_band=rectangle(d["rack_band"], band=True),
+            rack_tile=_number(d["rack_tile"], positive=True),
             rack_proto=Proto.from_dict(d["rack_proto"]),
             empty={k: Proto.from_dict(p) for k, p in d["empty"].items()},
-            tiles=[Proto.from_dict(p) for p in d["tiles"]],
-            normal_ink=np.array(d["normal_ink"], np.float32),
-            blank_ink=None if d["blank_ink"] is None else np.array(d["blank_ink"], np.float32),
-            values_expected=bool(d["values_expected"]),
-            templates={k: [dec(s) for s in vs] for k, vs in d["templates"].items()},
-            rack_templates={
-                k: [dec(s) for s in vs] for k, vs in d.get("rack_templates", {}).items()
-            },
-            empty_glyphs={k: [dec(s) for s in vs] for k, vs in d.get("empty_glyphs", {}).items()},
-            masks=[tuple(m) for m in d.get("masks", [])],
-            auto=bool(d.get("auto", False)),
-            tile_backgrounds=[
-                np.array(t, np.float32)
-                for t in d.get("tile_backgrounds", [])
-                if tile_like(np.array(t, np.float32))
-            ],
-            no_tiles=[NoTile.from_dict(n, dec) for n in d.get("no_tiles", [])],
-            blanks=[dec(s) for s in d.get("blanks", [])],
-            label_ink=(
-                None if d.get("label_ink") is None else np.array(d["label_ink"], np.float32)
-            ),
-            blank_value_ink=(
-                None
-                if d.get("blank_value_ink") is None
-                else np.array(d["blank_value_ink"], np.float32)
-            ),
-            value_ink=(
-                None if d.get("value_ink") is None else np.array(d["value_ink"], np.float32)
-            ),
+            tiles=[Proto.from_dict(p) for p in _items(d["tiles"])],
+            normal_ink=_color(d["normal_ink"]),
+            blank_ink=None if d["blank_ink"] is None else _color(d["blank_ink"]),
+            values_expected=_flag(d["values_expected"]),
+            templates=templates(d["templates"]),
+            rack_templates=templates(d.get("rack_templates", {})),
+            empty_glyphs=templates(d.get("empty_glyphs", {}), letters=False),
+            masks=[rectangle(m) for m in _items(d.get("masks", []))],
+            auto=_flag(d.get("auto", False)),
+            tile_backgrounds=[t for t in backgrounds if tile_like(t)],
+            no_tiles=[NoTile.from_dict(n, dec) for n in _items(d.get("no_tiles", []))],
+            blanks=[dec(s) for s in _items(d.get("blanks", []))],
+            label_ink=ink("label_ink"),
+            blank_value_ink=ink("blank_value_ink"),
+            value_ink=ink("value_ink"),
             board_fixes=board_fixes,
-            known_tiles={
-                (r, c): (letter, blank, size, score)
-                for r, c, letter, blank, size, score in d.get("known_tiles", [])
-            },
-            version=int(d.get("version", 1)),
+            known_tiles=known,
+            version=_integer(d.get("version", 1), 1),
         )
 
     def save(self, path: str | Path) -> None:
