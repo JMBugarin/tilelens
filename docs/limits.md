@@ -26,8 +26,9 @@
   - If the rack was hidden since the start, a row of played tiles in the lower part of the screen
     can be taken for it.
 - **Something over the rack.** TileLens leaves a cut rack tile out of plays or asks about it, even
-  if it read the tile before. A tile that loses only a thin line at its edge can stay in play with
-  its right letter.
+  if it read the tile before. A tile that loses only a thin line at its edge can stay in play, and
+  its letter is then read like that of a whole tile. In 162,041 drawn cut tiles, one letter that
+  the calibration did not know was wrong in this way, on two pictures, without a question.
   - The panel says how many rack tiles are covered. It can miss a tile of which only a small part
     is in view. At the first look it can also miss tiles if something covers most of the rack. The
     panel can then say that the rack is empty.

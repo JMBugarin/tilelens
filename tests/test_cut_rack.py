@@ -4,7 +4,8 @@ The claim for each cut tile: it is out of the rack, or it asks, or it shows its 
 cover hides at most 2 % of the ink of that letter. No tile beside the cover gets a wrong letter.
 If the reader saw the whole rack before and the cover hides at most 60 % of the tile, a tile that is
 out is also counted, in 99 of 100 pictures. At the first look nothing tells how many tiles there are
-when most of them are cut."""
+when most of them are cut, and a letter that the calibration never saw can be wrong if the cover
+takes only a thin line of every tile."""
 
 import copy
 import functools
