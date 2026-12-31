@@ -2,8 +2,8 @@
 
 The claim for each cut tile: it is out of the rack, or it asks, or it shows its right letter and the
 cover hides at most 2 % of the ink of that letter. No tile beside the cover gets a wrong letter.
-If the reader saw the whole rack before and the cover hides at most 60 % of the tile, a tile that is
-out is also counted, in 99 of 100 pictures. At the first look nothing tells how many tiles there are
+If the reader saw the whole rack before and the cover hides at most 90 % of each tile, it counts at
+least as many tiles as are out. At the first look nothing tells how many tiles there are
 when most of them are cut, and a letter that the calibration never saw can be wrong if the cover
 takes only a thin line of every tile."""
 
@@ -204,9 +204,12 @@ def test_no_cut_tile_gives_a_wrong_letter(theme):
     cases = [replace(random_cover(rng, (theme,)), word=w, size=s) for w, s in kinds * 24]
     results = [(case, judge(case)) for case in cases]
     assert [(case, n) for case, n in results if not answers(n)] == []
-    seen = [n for case, n in results if case.history != "first" and case.share <= 60 and n["out"]]
-    assert len(seen) > 30
-    assert sum(not n["counted"] for n in seen) <= 0.01 * len(seen) + 1
+    seen = [(case, n) for case, n in results if case.history != "first" and case.share <= 90]
+    seen = [(case, n) for case, n in seen if n["out"]]
+    assert len(seen) > 45
+    assert [(case, n) for case, n in seen if n["counted"] < n["out"]] == []
+    # a whole tile that is left out beside the cover is counted too
+    assert [(case, n) for case, n in seen if n["counted"] > n["out"] + n["lost"] + 1] == []
 
 
 def cover(theme, word, size, slots, side, share, color="contrast", past=5, history="after"):
@@ -249,6 +252,69 @@ def test_a_bar_at_the_first_look(slots, share):
 def test_a_cover_in_the_color_of_small_tiles(case):
     n = judge(case)
     assert n["out"] + n["asked"] == len(case.slots) and answers(n)
+
+
+def look(reader, img, slots, view):
+    """The places without a tile in the rack, and the number of tiles that the panel names."""
+    rack = reader._read_rack(img, view)
+    out = [k for k, slot in enumerate(slots) if not any(at_slot(t, slot) for t in rack)]
+    return out, reader.last_rack_covered
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        cover("real", "HIJKLMN", 29, range(3, 7), "bottom", 30, "tile"),
+        cover("real", "HIJKLMN", 29, range(1, 7), "bottom", 15, "tile", 0),
+        *(cover("meadow", "AEIRTSN", 23, range(7), "left", s, "tile", 9) for s in (25, 60)),
+        *(cover("slate", "OSTUVWX", 62, range(6), "top", s, "tile", 9) for s in (10, 45)),
+    ],
+)
+def test_one_bar_that_joins_the_tiles_counts_each_of_them(case):
+    for history in ("after", "kept"):
+        n = judge(replace(case, history=history))
+        assert n["out"] == len(case.slots) and n["counted"] == n["out"] + n["lost"]
+
+
+@pytest.mark.parametrize("theme,size", [("real", 62), ("slate", 47), ("harbor", 84)])
+@pytest.mark.parametrize("color", COLORS)
+def test_a_wide_bar_that_slides_over_the_rack_and_away(theme, size, color):
+    img, slots, *_, readers, (view, _) = picture(theme, "AEIRTSN", size)
+    reader = copy.copy(readers["after"])
+    x, y, w, h = slots[0]
+    paint = {
+        "tile": img[y + h // 2, x + round(0.11 * w)],
+        "board": img[y + h // 2, (x + w + slots[1][0]) // 2],
+        "contrast": (60, 60, 200),
+    }[color]
+    end = slots[6][0] + w
+    for step in range(15):
+        left = round(x - 2.3 * w + step * (end - x + 2.4 * w) / 14)
+        frame, hidden = img.copy(), np.zeros(img.shape[1], bool)
+        hidden[max(0, left) : max(0, left + round(2.2 * w))] = True
+        frame[y - 9 : y + h + 9, hidden] = paint
+        out, counted = look(reader, frame, slots, view)
+        share = [hidden[a : a + b].mean() for a, _, b, _ in slots]
+        assert counted >= sum(0 < share[k] <= 0.9 for k in out), step
+        assert counted <= len(out), step
+        assert color == "tile" or all(share[k] for k in out), step
+    assert (out, counted) == ([], 0)
+
+
+def test_a_place_without_a_tile_is_not_counted_when_something_covers_it():
+    img, slots = drawn("slate", 5, range(7), (1500, 1000), zoom=1.4, center=(0.5, 0.45))
+    now, _ = drawn("slate", 5, (0, 1, 3, 6), (1500, 1000), zoom=1.4, center=(0.5, 0.45))
+    reader = scanned("slate")
+    view = reader.read(img).view
+    for frame in (img, now):
+        out, counted = look(reader, frame, slots, view)
+        assert counted == 0
+    assert out == [2, 4, 5]
+    x, y, w, h = slots[2]
+    paint = now[slots[0][1] + h // 2, slots[0][0] + round(0.11 * w)]
+    now[y + h // 2 : y + h + 9, x : slots[3][0] + w + 3] = paint
+    out, counted = look(reader, now, slots, view)
+    assert (out, counted) == ([2, 3, 4, 5], 1)
 
 
 @pytest.mark.parametrize("theme", THEMES)
