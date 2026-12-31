@@ -1835,9 +1835,9 @@ class ViewReader:
         blobs = self._find_rack(img, view, radius)
         side = np.median([s for b in blobs for s in b.rect[2:]]) if blobs else 0
         # one cover leaves a side of each tile as it was, so these sides show a smaller played tile
-        long = [max(b.rect[2:]) for b in blobs]
-        least = PLAYED * np.median(long) if long else 0
-        found, blobs = [b for b, n in zip(blobs, long, strict=True) if n >= least], []
+        least = PLAYED * np.median([max(b.rect[2:]) for b in blobs]) if blobs else 0
+        found = [b for b in blobs if max(b.rect[2:]) >= least or not _on_board(b, view)]
+        blobs = []
         whole = [(b, extract_glyph(b.crop, b.ring)) for b in self._whole_tiles(found, img)]
         letters = [b for b, g in whole if g is not None and g.ink_fraction >= 0.01]
         # a rack never has more blanks than the game
