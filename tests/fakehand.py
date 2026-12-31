@@ -1,6 +1,8 @@
 """A hand for tests: it plays on a fake game and sends no event to the system."""
 
-from tilelens.placing.hand import Hand
+import math
+
+from tilelens.placing.hand import SHAKE, Hand
 
 
 class FakeHand(Hand):
@@ -9,6 +11,7 @@ class FakeHand(Hand):
     def __init__(self, game, at=(5.0, 5.0)):
         """`game` has press, carry and release (each x, y) and name_blank (a letter)."""
         self.game = game
+        self._origin = None
         self.at = at
         self.down = False
         self.trusted = True
@@ -43,6 +46,19 @@ class FakeHand(Hand):
 
     def let_through(self, win_id, on):
         self.through = on
+
+    @property
+    def at(self):
+        return self._at
+
+    @at.setter
+    def at(self, at):
+        if self._origin is not None and math.dist(at, self._origin) > SHAKE:
+            self.player = "You moved the mouse"
+        self._at = at
+
+    def moving(self):
+        self._origin = None
 
     def position(self):
         return self.at
@@ -80,9 +96,11 @@ class FakeHand(Hand):
 
     def watch(self):
         if not self.watching:
+            self._origin = self.at
             self.watching, self.player = True, ""
 
     def unwatch(self):
+        self._origin = None
         self.watching = False
 
     def touched(self):

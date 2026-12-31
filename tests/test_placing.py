@@ -2289,6 +2289,7 @@ def test_the_mac_hand_keeps_one_watch_and_what_it_saw_until_the_end(monkeypatch)
         addGlobalMonitorForEventsMatchingMask_handler_=lambda mask, saw: (
             monitors.append(saw) or saw
         ),
+        addLocalMonitorForEventsMatchingMask_handler_=lambda mask, saw: monitors.append(saw) or saw,
         removeMonitor_=monitors.remove,
     )
     for event, text in ((press, "You pressed a mouse button"), (key, "You pressed Escape")):
@@ -2299,10 +2300,73 @@ def test_the_mac_hand_keeps_one_watch_and_what_it_saw_until_the_end(monkeypatch)
             hand.watch()  # at the click
             monitors[0](event)
             hand.watch()  # at the start, a moment later
-            assert hand._touched == text and len(monitors) == 1
+            assert hand._touched == text and len(monitors) == 2
             hand.unwatch()
             hand.unwatch()
             assert not monitors
             hand.watch()
-            assert hand._touched == "" and len(monitors) == 1
+            assert hand._touched == "" and len(monitors) == 2
             hand.unwatch()
+
+
+@pytest.mark.parametrize("trips", [1, 3, 0])
+def test_returning_to_the_click_does_not_undo_a_move(trips):
+    table = Table()
+    table.placer.watch()
+    home = table.hand.at
+
+    def trip():
+        table.hand.at = (14.0, 5.0)
+        table.hand.at = home
+
+    if trips == 0:
+        table.each_step = trip
+    for _ in range(trips):
+        trip()
+    assert table.run(*SEATS) == "You moved the mouse"
+    assert not table.hand.log
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="AppKit events")
+@pytest.mark.parametrize("surface", ["panel", "board", "other app"])
+@pytest.mark.parametrize("distance", [8, 9])
+def test_mac_motion_during_the_wait(monkeypatch, surface, distance):
+    import AppKit
+    import Quartz
+
+    from tilelens.placing import macos
+
+    callbacks = {}
+
+    def attach(where, mask, callback):
+        assert mask & AppKit.NSEventMaskMouseMoved
+        callbacks[where] = callback
+        return where
+
+    def motion(x, own=False):
+        raw = Quartz.CGEventCreateMouseEvent(None, Quartz.kCGEventMouseMoved, (x, 5), 0)
+        if own:
+            Quartz.CGEventSetIntegerValueField(raw, Quartz.kCGEventSourceUserData, macos.MARK)
+        return AppKit.NSEvent.eventWithCGEvent_(raw)
+
+    events = [motion(100, True), motion(5 + distance), motion(5)]
+    hand = get_hand("darwin")
+    hand.position = lambda: (5, 5)
+    monkeypatch.setattr(
+        macos.AppKit,
+        "NSEvent",
+        SimpleNamespace(
+            addLocalMonitorForEventsMatchingMask_handler_=lambda *args: attach("local", *args),
+            addGlobalMonitorForEventsMatchingMask_handler_=lambda *args: attach("global", *args),
+            removeMonitor_=callbacks.pop,
+        ),
+    )
+    hand.watch()
+    for event in events:
+        if surface == "panel":
+            assert callbacks["local"](event) is event
+        else:
+            callbacks["global"](event)
+    assert hand._touched == ("You moved the mouse" if distance > 8 else "")
+    hand.unwatch()
+    assert not callbacks

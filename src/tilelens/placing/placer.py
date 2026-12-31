@@ -10,7 +10,7 @@ from collections import Counter, deque
 from collections.abc import Callable, Iterator
 from dataclasses import replace
 
-from tilelens.placing.hand import Hand
+from tilelens.placing.hand import SHAKE, Hand
 from tilelens.placing.plan import MORE_LIE, UNCLEAR, CannotPlace, Point, Square, Step, View, plan
 from tilelens.rules.board import Board
 from tilelens.rules.profile import BLANK, Placing
@@ -29,7 +29,6 @@ ASKS = 0.3  # until the game asks for the letter of a blank
 LOOK = 0.03
 STAYS = 0.5  # what a look shows for this long is no effect of the game
 LANDS = 2.0  # how long a tile may take to show on its square
-SHAKE = 8.0  # points in about half a second: a finger that leaves the mouse moves it less
 LATE = 2  # checks: so long the system can take to show the pointer where the hand sent it
 AIM = 0.25  # of a square or a rack tile: so far from its middle the pointer is still on it
 FAR = 2.0  # squares: a tile in the hand that is farther from a square does not hide it
@@ -673,6 +672,8 @@ class Placer:
 
     def _put(self, act: Callable[[Point], None], at: Point) -> None:
         self._sent = at
+        if not self._went:
+            self.hand.moving()
         self._went = True
         act(at)
 

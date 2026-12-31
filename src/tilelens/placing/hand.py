@@ -6,6 +6,7 @@ import sys
 
 from tilelens.placing.plan import Point
 
+SHAKE = 8.0
 PRESSED = "You pressed a mouse button"
 
 
@@ -60,6 +61,9 @@ class Hand:
 
     def watch(self) -> None:
         """Start to notice what the player does. A second call before unwatch() changes nothing."""
+
+    def moving(self) -> None:
+        """The hand is about to send its own movements."""
 
     def unwatch(self) -> None:
         """Stop noticing it."""

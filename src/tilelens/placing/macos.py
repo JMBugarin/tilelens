@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import os
 import subprocess
 
@@ -7,7 +8,7 @@ import AppKit
 import objc
 import Quartz
 
-from tilelens.placing.hand import PRESSED, Hand
+from tilelens.placing.hand import PRESSED, SHAKE, Hand
 from tilelens.placing.plan import Point
 from tilelens.platforms.macos import _native_window
 
@@ -40,7 +41,7 @@ class MacHand(Hand):
         self._games: set[int] = set()
         self._down = False
         self._touched = ""
-        self._monitor = None
+        self._monitor = self._local = self._origin = None
         # its own state, so keys that the player holds do not change what is sent
         self._source = Quartz.CGEventSourceCreate(Quartz.kCGEventSourceStatePrivate)
 
@@ -135,8 +136,16 @@ class MacHand(Hand):
         if self._monitor is not None:
             return  # what the player did since the first call still counts
         self._touched = ""
+        self._origin = self.position()
+        motion = (
+            AppKit.NSEventMaskMouseMoved
+            | AppKit.NSEventMaskLeftMouseDragged
+            | AppKit.NSEventMaskRightMouseDragged
+            | AppKit.NSEventMaskOtherMouseDragged
+        )
         mask = (
-            AppKit.NSEventMaskLeftMouseDown
+            motion
+            | AppKit.NSEventMaskLeftMouseDown
             | AppKit.NSEventMaskRightMouseDown
             | AppKit.NSEventMaskOtherMouseDown
             | AppKit.NSEventMaskKeyDown
@@ -145,16 +154,41 @@ class MacHand(Hand):
             mask, self._saw
         )
 
+        self._local = AppKit.NSEvent.addLocalMonitorForEventsMatchingMask_handler_(
+            motion, self._local_motion
+        )
+
+    def moving(self) -> None:
+        self._origin = None
+
+    def _local_motion(self, event):
+        self._saw(event)
+        return event
+
     def _saw(self, event) -> None:
         raw = event.CGEvent()
         if Quartz.CGEventGetIntegerValueField(raw, Quartz.kCGEventSourceUserData) == MARK:
             return
-        if event.type() != AppKit.NSEventTypeKeyDown:
+        if event.type() in (
+            AppKit.NSEventTypeMouseMoved,
+            AppKit.NSEventTypeLeftMouseDragged,
+            AppKit.NSEventTypeRightMouseDragged,
+            AppKit.NSEventTypeOtherMouseDragged,
+        ):
+            if (
+                self._origin is not None
+                and math.dist(self._origin, Quartz.CGEventGetLocation(raw)) > SHAKE
+            ):
+                self._touched = "You moved the mouse"
+        elif event.type() != AppKit.NSEventTypeKeyDown:
             self._touched = PRESSED
         elif event.keyCode() == ESCAPE:
             self._touched = "You pressed Escape"
 
     def unwatch(self) -> None:
+        if self._local is not None:
+            AppKit.NSEvent.removeMonitor_(self._local)
+            self._local = None
         if self._monitor is not None:
             AppKit.NSEvent.removeMonitor_(self._monitor)
             self._monitor = None

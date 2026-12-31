@@ -110,7 +110,8 @@ A key on a card (Space, Return or Enter) shows and holds its play as a shortcut 
 The first tile moves 0.25 seconds after the click. Until then the panel takes a second click, so a
 double-click does not reach the game. A click on another card in that time chooses that play.
 TileLens watches you from the click on, not from the first tile: if you press Escape, press a
-mouse button outside TileLens or move the mouse in that time, no tile moves and the pointer stays
+mouse button outside TileLens or move more than eight points from the click, even if you come
+back, no tile moves and the pointer stays
 where you left it. If the plays, the board or the rack change in that time, no tile moves either,
 and the panel asks you to click the play again.
 
