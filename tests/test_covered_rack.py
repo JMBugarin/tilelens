@@ -414,3 +414,14 @@ def test_a_tile_reaching_the_left_of_the_rack_stays_hidden():
     img, labels = render_view(scene, random_view(random.Random(10), (960, 640)))
     assert not labels["view"]["visible"][8][1]
     assert scanned("apricot").read(img).cells[8][1].state == UNSEEN
+
+
+@pytest.mark.parametrize("theme,frame", [("ember", 2), ("meadow", 3)])
+def test_the_rack_backing_stays_in_place_during_a_pan(theme, frame):
+    from tilelens.vision.autoread import _rack_bounds
+
+    scene = random_scene(31, theme=theme, cell=40, tentative=False)
+    center = 0.3 + 0.08 * frame
+    img, _ = render_view(scene, ViewSpec(zoom=1.8, center=(center, center)))
+    rects = [tile.rect for tile in scanned(theme).read(img).rack]
+    assert _rack_bounds(img, rects)[2:4] == (557, 627)
