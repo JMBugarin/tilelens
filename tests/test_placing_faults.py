@@ -123,7 +123,7 @@ def forbidden(table, kind, arg):
             return ""  # the button comes up, and a tile in the hand goes to the rack
         return closed(table, arg) or misfit(table, square, game.drag[2] or BLANK)
     if kind == "type":
-        if why := closed(table, None):
+        if why := closed(table, table.hand.at):
             return why
         if game.naming is None:
             return "the game asks for no letter"

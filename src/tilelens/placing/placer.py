@@ -313,12 +313,11 @@ class Placer:
         if not self.hand.in_front(self._window):
             raise CannotPlace("The game is not in front. Click it once")
 
-    def _gate(self, at: Point | None, what: str = "") -> None:
+    def _gate(self, at: Point, what: str) -> None:
         """The last checks before an event that the game acts on. No yield may follow."""
         self._mind_the_player(rests=True)
         self._check_front()
-        if at is not None:
-            self._check_window(at, what)
+        self._check_window(at, what)
 
     def _fresh(self) -> Iterator[float]:
         """The next look. It is newer than each movement of the hand up to here."""
@@ -584,7 +583,7 @@ class Placer:
         if not asks:
             return None
         if self.way.blank == "type":
-            self._gate(None)
+            self._gate(self.hand.position(), "the blank")
             self.hand.type(step.letter)
         elif self.way.blank == "click" and step.letter in self.way.picker:
             if (before := (yield from self._click_letter(step))) is None:

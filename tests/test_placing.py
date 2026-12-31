@@ -1244,8 +1244,7 @@ def test_no_event_goes_to_a_game_that_is_not_in_front_or_not_at_the_pointer(way,
         table, why, then = run_with(make, tiles, at_step, lambda table: change(table.hand))
         case = (at_step, then.after, why)
         assert "press" not in then.after and then.after.count("release") == then.down, case
-        # a key goes to the game in front, whatever lies under the pointer
-        assert "type" not in then.after or gone != "not in front", case
+        assert "type" not in then.after, case
         assert table.game.tentative.keys() == then.laid.keys(), "no tile after the fault"
         nothing_lies_wrong(table.game, tiles)
         # the last press was before the fault, or only the key was left
@@ -2378,3 +2377,20 @@ def test_mac_motion_during_the_wait(monkeypatch, surface, distance):
     assert hand._touched == ("You moved the mouse" if distance > 8 else "")
     hand.unwatch()
     assert not callbacks
+
+
+@pytest.mark.parametrize("panel", [True, False])
+def test_a_cover_before_the_blank_key_stops_typing(panel):
+    table = Table()
+
+    def cover():
+        if table.game.naming is not None:
+            if panel:
+                table.placer.covered = lambda at: True
+            else:
+                table.hand.covers = lambda at: 2
+
+    table.each_step = cover
+    why = table.run((6, 6, "S", True))
+    assert "covers" in why
+    assert not any(kind == "type" for kind, _ in table.hand.log)
