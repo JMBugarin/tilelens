@@ -209,12 +209,18 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   size of a rack tile. If the window has another size, the places scale with it, and only tiles of
   exactly the new size count there. A first rack that can also be a word gives no place to remember.
 - **Something over the rack.** Each rack tile must show by itself that nothing hides a part of it,
-  because one cover can cut most of the row. Its four corners are open and alike, it is as wide as
-  it is high, and it still has the edges that it had at an earlier look at the same place. All
-  other tiles are left out and counted. An empty tile must have corners as round as those of the
-  tiles with a letter.
+  because one cover can cut most of the row. Its four corners are open and alike, and it is about
+  as wide as it is high. An empty tile must have corners as round as those of the tiles with a
+  letter. A tile that was seen before must also have kept its edges. It is cut if one edge moved
+  inward by two pixels or more, the other three did not move, and the corners on that side are less
+  round or too small to tell it. If the rack is drawn in another size, more than one edge moves or
+  the corners stay round, so its tiles stay in play. All tiles that fail are left out.
+- **The number of covered tiles.** TileLens remembers which places of the rack had a tile. Such a
+  place counts as covered if it has no tile in play and at least a twentieth of it still has the
+  color of a tile. So one bar over several tiles counts each of them. A place that shows only the
+  color of the rack has lost its tile. A place with the answer "Not a tile" does not count.
 - **Squares under the rack.** The backing of the rack hides a square only if it ends on all sides
-  and the tiles lie in its middle. If its color goes on into the area beside the board, only a
+  and the tiles lie in its middle. If its color goes on into the area beside the board, at most a
   quarter of a tile around the tiles counts.
 - **Played tiles beside the rack.** The rack, or the edge of the picture, can hide one side of a
   played tile. Such a shape counts as a tile on the board if it would fill a square when it was

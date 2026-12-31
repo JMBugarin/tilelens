@@ -27,12 +27,26 @@
     can be taken for it.
 - **Something over the rack.** TileLens leaves a cut rack tile out of plays or asks about it, even
   if it read the tile before. A tile that loses only a thin line at its edge can stay in play, and
-  its letter is then read like that of a whole tile. In 162,041 drawn cut tiles, one letter that
-  the calibration did not know was wrong in this way, on two pictures, without a question.
-  - The panel says how many rack tiles are covered. It can miss a tile of which only a small part
-    is in view. At the first look it can also miss tiles if something covers most of the rack. The
-    panel can then say that the rack is empty. The number
-    can also be one too high, mostly for a rack of a few tiles.
+  its letter is then read like that of a whole tile. The check used pictures with something over
+  138,768 drawn tiles and over 23,273 tiles of one real rack in other sizes.
+  - TileLens read one drawn letter wrong without a question, on two pictures. The calibration did
+    not know that letter. No letter of the real rack was wrong.
+  - It did not find the 6,722 drawn tiles that were 20 pixels large in four of the six themes. It
+    does not find these when nothing covers them either.
+  - The panel says how many rack tiles are covered. If TileLens saw the whole rack before and
+    something hides at most 85% of each tile, the number is never lower than the number of covered
+    tiles that are out. This was so on all 23,293 pictures of that kind. If more is hidden, the
+    number can be too low.
+  - If something in the color of the rack hides a whole tile, that tile looks played. TileLens then
+    counts it again only after it was in full view, or when enough of it shows by itself.
+  - At the first look TileLens does not know how many tiles there are. If something covers four or
+    more of them, the number was too low on 3,264 of 7,255 pictures. The panel can then say that
+    the rack is empty. If something covers one to three, it was too low on 403 of 5,497.
+  - The number can be too high. TileLens can also leave out and count a whole tile beside the
+    cover, mostly if the cover has the color of the tiles. With one to three tiles in the rack, the
+    number was one to three too high on 55 of 8,064 pictures.
+  - If only the rack changes its size, by about a tenth or more, and the board does not, TileLens
+    can lose the last one or two tiles until the rack has its old size again.
   - An empty shape in the color of the tiles counts as a blank only if its corners are as round as
     those of the other tiles. On rack tiles smaller than 32 pixels in the picture, TileLens can
     leave out a blank that nothing covers, and the panel says that it is covered. This was so for

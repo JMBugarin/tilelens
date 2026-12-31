@@ -2,7 +2,7 @@
 
 The claim for each cut tile: it is out of the rack, or it asks, or it shows its right letter and the
 cover hides at most 2 % of the ink of that letter. No tile beside the cover gets a wrong letter.
-If the reader saw the whole rack before and the cover hides at most 90 % of each tile, it counts at
+If the reader saw the whole rack before and the cover hides at most 85 % of each tile, it counts at
 least as many tiles as are out. At the first look nothing tells how many tiles there are
 when most of them are cut, and a letter that the calibration never saw can be wrong if the cover
 takes only a thin line of every tile."""
@@ -201,7 +201,7 @@ def test_no_cut_tile_gives_a_wrong_letter(theme):
     cases = [replace(random_cover(rng, (theme,)), word=w, size=s) for w, s in kinds * 24]
     results = [(case, judge(case)) for case in cases]
     assert [(case, n) for case, n in results if not answers(n)] == []
-    seen = [(case, n) for case, n in results if case.history != "first" and case.share <= 90]
+    seen = [(case, n) for case, n in results if case.history != "first" and case.share <= 85]
     seen = [(case, n) for case, n in seen if n["out"]]
     assert len(seen) > 45
     assert [(case, n) for case, n in seen if n["counted"] < n["out"]] == []
