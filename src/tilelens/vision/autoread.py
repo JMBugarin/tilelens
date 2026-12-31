@@ -2052,17 +2052,19 @@ class ViewReader:
         left = [x for x in left if not self._at_sign((x - half, row.y - half, side, side), img)]
         hidden, held = 0, now
         if left:
-            top = max(0, round(row.y - half))
+            top, n = max(0, round(row.y - half)), max(1, int(side // 24))  # some pixels tell it
             band = img[top : round(row.y + half)]
             for x in left:
                 a, b = (max(0, round(at)) for at in (x - half, x + half))
                 part = band[:, a:b]
                 if not part.size:
                     continue
-                tile = lab_distance(to_lab(part), self.rack_lab) < radius
+                free = np.ones(part.shape[:2], bool)
                 for u, v, w, h in (t.rect for t in rack):
-                    tile[max(0, v - top) : v + h - top, max(0, u - a) : max(0, u + w - a)] = False
-                shows = tile.mean() > TILE_LEFT
+                    free[max(0, v - top) : v + h - top, max(0, u - a) : max(0, u + w - a)] = False
+                part, free = part[::n, ::n].copy(), free[::n, ::n]
+                tile = lab_distance(to_lab(part), self.rack_lab) < radius
+                shows = (tile & free).mean() > TILE_LEFT
                 hidden += shows
                 if shows or not _is_mostly(part, row.under):
                     held.append(x)
