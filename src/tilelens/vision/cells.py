@@ -648,16 +648,13 @@ def tiles_in_part(
 
     inside, beyond = (0.08, 0.26), (-0.1, -0.03)
 
-    shapes = None
+    shapes = cv2.connectedComponentsWithStats(near, connectivity=4)[2][1:]
 
     def exact(x, y, thin=False) -> bool:
-        nonlocal shapes
         near_by = max(2.0, 0.06 * side)
-        if shapes is None:
-            shapes = cv2.connectedComponentsWithStats(near, connectivity=4)[2][1:]
         return any(
             sum(
-                abs(a - b) <= (0.14 * side if thin and length > side / 2 else near_by)
+                abs(a - b) <= (0.19 * side if thin and length > side / 2 else near_by)
                 for a, b, length in (
                     (x - x0, u, w),
                     (y - y0, v, h),
@@ -667,7 +664,15 @@ def tiles_in_part(
             )
             >= 3
             for u, v, w, h, area in shapes
-            if not thin or (2 <= min(w, h) <= 0.25 * side and area >= 0.7 * w * h)
+            if not thin
+            or (
+                1 <= min(w, h) <= 0.25 * side
+                and area >= 0.45 * w * h
+                and u > 0
+                and v > 0
+                and u + w < near.shape[1]
+                and v + h < near.shape[0]
+            )
         )
 
     found = 0
@@ -680,8 +685,36 @@ def tiles_in_part(
             for low in (False, True)
         )
         inside_row = row[0] - side / 2 < x < row[1] + side / 2
-        # A thin strip can end before the corner samples. Its three outside edges must fit.
-        found += bool(inside_row or exact(x, y)) if corners >= 2 else exact(x, y, thin=True)
+        if any(
+            0.7 * side <= max(w, h) <= 1.1 * side
+            and 2 <= min(w, h) <= 0.25 * side
+            and area == w * h
+            and abs(u + w / 2 + x0 - x - side / 2) < 0.55 * side
+            and abs(v + h / 2 + y0 - y - side / 2) < 0.55 * side
+            for u, v, w, h, area in shapes
+        ):
+            continue
+        # A cover in the tile colour can extend beyond an edge while leaving two corners.
+        if (corners >= 2 and (inside_row or exact(x, y))) or exact(x, y, thin=True):
+            found += 1
+        else:
+            narrow = (0.06, 0.16)
+            clear = sum(
+                filled(x, y, (right, narrow), (low, narrow)) > 0.5
+                and filled(x, y, (right, beyond), (low, narrow)) < 0.2
+                and filled(x, y, (right, narrow), (low, beyond)) < 0.2
+                for right in (False, True)
+                for low in (False, True)
+            )
+            if clear >= 2 and any(
+                w >= side
+                and h >= side
+                and abs(u + w / 2 + x0 - x - side / 2) < 0.12 * side
+                and abs(v + h / 2 + y0 - y - side / 2) < 0.12 * side
+                and area > 0.8 * side**2
+                for u, v, w, h, area in shapes
+            ):
+                found += 1
     return found
 
 

@@ -18,6 +18,7 @@ import numpy as np
 from tilelens.rules.profile import BLANK, Profile
 from tilelens.vision.cells import (
     CROP,
+    OTHER_INK,
     PATCH,
     RING,
     SAME_SURFACE,
@@ -34,6 +35,7 @@ from tilelens.vision.cells import (
     lab_distance,
     lies_across,
     margin_of,
+    mask_to_vec,
     median_over,
     off_line,
     one_digit,
@@ -288,7 +290,7 @@ def find_rack(
         first = 0 < x0 >= x - 1 or 0 < y0 >= y - 1
         return first or W > x1 <= x + w + 1 or H > y1 <= y + h + 1
 
-    least = max(0.01 * H, 0.0 if view is None else RACK_LEAST * view.grid.pitch_x)
+    least = max(0.01 * H, 0.0 if view is None else round(RACK_LEAST * view.grid.pitch_x))
     blobs = find_tile_blobs(img, band, tile_lab, radius, (least, 0.14 * H), memo=memo)
     blobs = [
         b
@@ -401,7 +403,10 @@ def _without_played(rack: list[Blob], view: BoardView | None, most: int) -> list
     another size."""
     side = np.median([s for b in rack for s in b.rect[2:]])
     rack = [b for b in rack if max(b.rect[2:]) > PLAYED * side or not _on_board(b, view)]
-    whole = [b for b in rack if not _on_board(b, view) and min(b.rect[2:]) > WHOLE_SIDE * side]
+    free = [b for b in rack if not _on_board(b, view)]
+    if len(free) >= RACK_ROW and len(free) < len(rack):
+        side = np.median([s for b in free for s in b.rect[2:]])
+    whole = [b for b in free if min(b.rect[2:]) > WHOLE_SIDE * side]
     if view is not None and RACK_ROW <= len(whole) < len(rack):
         place = _place_of([b.rect for b in whole], (0, 0), view.grid)
         at = [place.holds(b) and place.reaches(b, most) for b in rack]
@@ -411,6 +416,9 @@ def _without_played(rack: list[Blob], view: BoardView | None, most: int) -> list
         step = np.median(gaps / np.maximum(1, np.round(gaps / (1.15 * side))))
         for end, gap in ((0, gaps[0]), (-1, gaps[-1])):
             places = gap / step
+            neighbour = rack[1 if end == 0 else -2]
+            if min(neighbour.rect[2:]) < WHOLE_SIDE * side:
+                continue
             if abs(places - round(places)) > 0.12 and _on_board(rack[end], view):
                 del rack[end]
                 break
@@ -650,47 +658,111 @@ def _without_line(raw: np.ndarray) -> bool:
     return any(np.abs(side - middle).max(axis=1).mean() < 0.5 for side in sides)
 
 
+def _flat_corner(img, rect):
+    """A solid rectangle has replaced a rounded corner or runs along an entire edge."""
+    x, y, w, h = rect
+    tile = img[y : y + h, x : x + w]
+    n = max(4, round(min(w, h) * 0.09))
+    for row in (tile[:n], tile[-n:]):
+        for corner in (row[:, :n], row[:, -n:]):
+            if cv2.norm(corner[:-1, :-1], corner[1:, 1:], cv2.NORM_INF) == 0:
+                return True
+    for edge in (tile[0], tile[-1], tile[:, 0], tile[:, -1]):
+        if cv2.norm(edge[:-1], edge[1:], cv2.NORM_INF) == 0:
+            return True
+    return False
+
+
+def _rack_bounds(img: np.ndarray, rects):
+    """The tiles and any continuous backing around them."""
+    xs = [x for x, _, w, _ in rects] + [x + w for x, _, w, _ in rects]
+    ys = [y for _, y, _, h in rects] + [y + h for _, y, _, h in rects]
+    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
+    x, y, width, side = max(rects, key=lambda r: r[1])
+    top = max(0, y - side)
+    band = img[top : y + 2 * side]
+    for offset, tolerance in ((2, 0), (2, 5), (round(side * 0.17), 30)):
+        if y - offset < top:
+            continue
+        seed = x + width // 2, y - offset - top
+        diff = (tolerance,) * 3
+        _, _, mask, (left, above, wide, tall) = cv2.floodFill(
+            band, None, seed, 0, diff, diff, cv2.FLOODFILL_MASK_ONLY | 4
+        )
+        if tall >= 2 * side:
+            # A matching board line can join the backing.
+            solid = np.flatnonzero(mask[1:-1, 1:-1].sum(axis=1) > wide / 2)
+            if not solid.size:
+                continue
+            above, tall = int(solid[0]), int(solid[-1] - solid[0]) + 1
+        above += top
+        if (
+            left < x0
+            and left + wide > x1
+            and above < y
+            and above + tall > y + side
+            and 2 * side < wide < 10 * side
+            and tall < 2 * side
+        ):
+            # A fine outline can divide the backing into inner and outer bands.
+            if above >= top + 3 and np.array_equal(
+                img[above - 3, seed[0]], img[y - offset, seed[0]]
+            ):
+                _, _, _, (a, b, w, h) = cv2.floodFill(
+                    band, None, (seed[0], above - top - 3), 0, flags=cv2.FLOODFILL_MASK_ONLY | 4
+                )
+                if a < left and a + w > left + wide and b + top + h > above + tall and h < 2 * side:
+                    left, above, wide, tall = a, b + top, w, h
+            fringe = int(tolerance > SAME_PIXEL)
+            x0, x1 = left - fringe, left + wide + fringe
+            y0, y1 = min(y0, above), max(y1, above + tall)
+            return x0, x1, y0, y1, True
+    return x0, x1, y0, y1, False
+
+
 def _covered_by(img: np.ndarray, grid, rows: int, cols: int, rects) -> np.ndarray:
     """Squares under the rack, which floats on top of the board in zoomed views."""
     if not rects:
         return np.zeros((rows, cols), bool)
-    xs = [x for x, _, w, _ in rects] + [x + w for x, _, w, _ in rects]
-    ys = [y for _, y, _, h in rects] + [y + h for _, y, _, h in rects]
-    x0, x1, y0, y1 = min(xs), max(xs), min(ys), max(ys)
-    # A flat band above the tiles shows the backing. Its rounded ends can fall short
-    # of the rack, so measure its height in the middle of a tile.
-    pad = 0.25 * rects[0][3]
-    x, y = x0 + rects[0][2] // 2, y0 - max(3, round(pad / 3))
-    if y >= 0:
-        color = img[y, x].astype(float)
-        line = img[y : y + 1, x0:x1]
-        if cv2.inRange(line, color - SAME_PIXEL, color + SAME_PIXEL).all():
-            top = max(0, y0 - round(pad))
-            band = img[top : y + 1, x : x + 1]
-            same = cv2.inRange(band, color - SAME_PIXEL, color + SAME_PIXEL)
-            height = int(np.argmin(np.append(same[::-1], 0)))
-            y0 = max(y0 - pad, y + 1 - height - 2)  # allow for rounding the grid
-            inset, middle = round(pad / 2), (min(ys) + max(ys)) // 2
-            if x0 >= inset and max(abs(img[middle, x0 - inset] - color)) <= SAME_PIXEL:
-                x0 -= pad
-            if (
-                x1 + inset < img.shape[1]
-                and max(abs(img[middle, x1 + inset] - color)) <= SAME_PIXEL
-            ):
-                x1 += pad
-            if y1 + inset < img.shape[0] and max(abs(img[y1 + inset, x] - color)) <= SAME_PIXEL:
-                y1 += pad
+    x0, x1, y0, y1, backing = _rack_bounds(img, rects)
     xs_, ys_, w, h = grid.axes(rows, cols)
     cx, cy = np.array(xs_), np.array(ys_)
     across = (cx < x1) & (x0 < cx + w)
     down = (cy < y1) & (y0 < cy + h)
-    return down[:, None] & across[None, :]
+    mask = down[:, None] & across[None, :]
+
+    # Check for a tile face continuing across a misplaced grid line up to the backing.
+    def beside(frame, origin, pitch, starts, size, other, span, lo, hi, a, b, result):
+        for edge, offsets, direction in ((lo, lo - starts - size, -1), (hi, starts - hi, 1)):
+            for i in np.flatnonzero((offsets >= 0) & (offsets < margin_of(size))):
+                for j in np.flatnonzero((other + span > a) & (other < b)):
+                    u, v = sorted((edge, edge + direction * (offsets[i] + size // 5)))
+                    lines = frame[
+                        max(0, other[j] + span // 4) : other[j] + 3 * span // 4,
+                        max(0, u) : v,
+                    ]
+                    if not lines.size:
+                        continue
+                    # A grid line may itself be cut off as its colour changes.
+                    # Include the rounding gap, up to the width of a grid line.
+                    depth = min(2 + offsets[i], max(2, round(size * 0.03)))
+                    end = lines[:, -depth:] if direction < 0 else lines[:, :depth]
+                    if (np.ptp(lines, axis=1).max(axis=1) <= SAME_PIXEL).mean() > 0.4 or (
+                        abs(origin + (i + (direction < 0)) * pitch - edge) < 1
+                        and (np.ptp(end, axis=1).max(axis=1) > SAME_PIXEL).mean() > 0.8
+                    ):
+                        result[j, i] = True
+
+    if backing and min(w, h) > 10:
+        beside(img, grid.x0, grid.pitch_x, cx, w, cy, h, x0, x1, y0, y1, mask)
+        beside(img.transpose(1, 0, 2), grid.y0, grid.pitch_y, cy, h, cx, w, y0, y1, x0, x1, mask.T)
+    return mask
 
 
 def _place_of(rects, size: tuple[int, int], grid: Grid) -> RackPlace:
     _, y, w, h = np.median(rects, axis=0)
     xs = tuple(rect[0] + rect[2] / 2 for rect in rects)
-    return RackPlace(size, grid, xs, float(y + h / 2), float(w))
+    return RackPlace(size, grid, xs, float(y + h / 2), float(w), float(h))
 
 
 class ObstructionMap:
@@ -763,6 +835,7 @@ class RackPlace:
     xs: tuple[float, ...]  # the middles of its tiles
     y: float
     side: float
+    height: float
 
     @property
     def step(self) -> float:
@@ -788,7 +861,7 @@ class RackPlace:
         was, f = self.grid, grid.pitch_x / self.grid.pitch_x
         xs = tuple(grid.x0 + (x - was.x0) * f for x in self.xs)
         y = grid.y0 + (self.y - was.y0) * f
-        return replace(self, grid=grid, xs=xs, y=y, side=self.side * f)
+        return replace(self, grid=grid, xs=xs, y=y, side=self.side * f, height=self.height * f)
 
     def apart(self, other: RackPlace) -> float:
         """How far one place lies from the other, in tiles."""
@@ -1123,6 +1196,12 @@ class ViewReader:
                     continue
                 feat, crop_ = cell_sample(board_img, board_grid, r, c)
                 cell = self._read_cell(r, c, feat, crop_)
+                if (
+                    self.cal.no_tiles
+                    and (cell.uncertain or cell.under)
+                    and self._same_sign(img, grid, r, c)
+                ):
+                    cell = CellRead(no_tile=True)
                 around = None
                 if cell.letter or (cell == CellRead() and self._off_color(r, c, feat)):
                     rect, m = (x, y, bw, bh), edge
@@ -1395,6 +1474,23 @@ class ViewReader:
         look = NoTile.of(glyph, feat, self._own_color(r, c, feat), (r, c), (x / w, y / h))
         return look, (grid.pitch_x / w, grid.pitch_y / h)
 
+    def _same_sign(self, img, grid, r, c):
+        """After a pan the grid can shift a few pixels. Check the sign at its saved centre."""
+        x, y = grid.cell_center(r, c)
+        for seen in self.cal.no_tiles:
+            if seen.square != (r, c) or seen.vec is None:
+                continue
+            dx = seen.spot[0] * img.shape[1] - x
+            dy = seen.spot[1] * img.shape[0] - y
+            if max(abs(dx), abs(dy)) > margin_of(grid.pitch_x):
+                continue
+            aligned = replace(grid, x0=grid.x0 + dx, y0=grid.y0 + dy)
+            feat, part = cell_sample(img, aligned, r, c)
+            glyph = self._outline(r, c, feat, part)
+            if glyph is not None and seen.shows(self._look(r, c, feat, glyph)[0]):
+                return True
+        return False
+
     def _read_cell(self, r: int, c: int, feat: np.ndarray, crop_: np.ndarray) -> CellRead:
         ring_ok = self._own_color(r, c, feat)
         if not ring_ok and not tile_like(feat[:3]):
@@ -1617,8 +1713,43 @@ class ViewReader:
         self.last_rack_glyphs, self.last_rack_covered = [], 0
         blobs = self._find_rack(img, view, radius)
         side = np.median([s for b in blobs for s in b.rect[2:]]) if blobs else 0
-        tolerance = max(2, RACK_SIZE * side)
-        blobs = [b for b in blobs if abs(b.rect[2] - b.rect[3]) <= tolerance]
+        if blobs:
+            middle = (len(blobs) - 1) // 2
+            width, height = (sorted(b.rect[i] for b in blobs)[middle] for i in (2, 3))
+            row = self._rack_row
+            if (
+                row
+                and row.size == img.shape[1::-1]
+                and len(blobs) < RACK_ROW
+                and _same(max(width, height), row.side)
+            ):
+                width, height = row.side, row.height
+            tolerance = max(2, round(RACK_SIZE * side))
+
+            def whole(b):
+                x, y, w, h = b.rect
+                if w < width - tolerance or h < height - tolerance:
+                    return False
+                if tolerance == 2 and (w < width or h < height):
+                    # A straight cut on a small tile can take only one or two pixels.
+                    for edge in (
+                        img[y - 3 : y, x : x + w],
+                        img[y + h : y + h + 3, x : x + w],
+                        img[y : y + h, x - 3 : x],
+                        img[y : y + h, x + w : x + w + 3],
+                    ):
+                        if edge.size and not np.ptp(edge, axis=(0, 1)).any():
+                            return False
+                return True
+
+            flat = (
+                [b for b in blobs if _flat_corner(img, b.rect)]
+                if len(blobs) >= RACK_ROW and side >= PATCH
+                else []
+            )
+            if len(flat) * 2 >= len(blobs):
+                flat = []
+            blobs = [b for b in blobs if whole(b) and b not in flat]
         for b in blobs:
             glyph = extract_glyph(b.crop, b.ring)
             self.last_rack_glyphs.append(None if glyph is None else glyph.vec)
@@ -1671,6 +1802,27 @@ class ViewReader:
         self._rack_row = now
         return now
 
+    def _cut_sign(self, img, x, y, side):
+        """A cut sign can lose its outline. Compare the remaining ink at its saved place."""
+        height, width = img.shape[:2]
+        for sign in self.cal.no_tiles:
+            if sign.square is not None or sign.vec is None:
+                continue
+            cx, cy = sign.spot[0] * width, sign.spot[1] * height
+            if max(abs(cx - x - side / 2), abs(cy - y - side / 2)) > RACK_EXACT * side:
+                continue
+            inset = round(0.4 * side)
+            part = img[
+                max(0, round(cy) - inset) : round(cy) + inset,
+                max(0, round(cx) - inset) : round(cx) + inset,
+            ]
+            if part.size:
+                ink = lab_distance(to_lab(part), sign.ink) < OTHER_INK
+                vec = mask_to_vec(ink)
+                if vec is not None and float(vec @ sign.vec) > 0.8:
+                    return True
+        return False
+
     def _tiles_in_part(
         self, img: np.ndarray, rack: list[RackRead], row: RackPlace, radius: float
     ) -> int:
@@ -1693,7 +1845,12 @@ class ViewReader:
             if max(x, last) - min(x, first) < (most - 0.5) * step
             and -left < x < img.shape[1] + left
             and all(abs(x - other) > step / 2 for other in taken)
+            and not self._cut_sign(img, x - left, top, side)
         ]
+        if places and rack:
+            lo, hi, _, _, backing = _rack_bounds(img, [t.rect for t in rack])
+            if backing:
+                places = [(x, y) for x, y in places if lo < x + left < hi]
         if not places:
             return 0
         ends = first - left, last - left

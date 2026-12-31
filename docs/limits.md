@@ -6,8 +6,8 @@
   unclear letters, so a play the list lacks can make TileLens doubt a correctly read tile; the
   panel says when it changed a letter.
 - **The board must be on screen.** A menu, popup or another window over the board reads as
-  "Board obscured". Squares behind the game's own panels (timer, rack) are never read, and
-  suggestions avoid them.
+  "Board obscured". Suggestions avoid squares TileLens sees behind the timer or rack. If the grid is
+  slightly off, it can still read a square that the edge of a panel barely overlaps.
 - **Things that look like tiles.** TileLens can still ask about a sign that has the shape, the
   color and the size of a tile and lies beside one. Answer **Not a tile**.
   - The answer is about one picture. If the game changes the picture much, or shows it in
