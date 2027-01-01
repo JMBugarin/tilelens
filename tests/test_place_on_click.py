@@ -1304,7 +1304,7 @@ def test_the_readme_warns_in_the_step_that_places():
     readme = (Path(__file__).parents[1] / "README.md").read_text()
     step = " ".join(readme.split("7. **Place.**")[1].split("\n\n")[0].split())
     assert "Discord forbids" in step and "ban" in step
-    assert "you press the game's play button" in step and "only in our test game" in step
+    assert "you press the game's play button" in step and "one real game so far" in step
 
 
 PLACES = re.compile(  # a text that tells how a click, or TileLens, gets tiles on the board
