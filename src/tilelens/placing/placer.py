@@ -11,7 +11,17 @@ from collections.abc import Callable, Iterator
 from dataclasses import replace
 
 from tilelens.placing.hand import SHAKE, Hand
-from tilelens.placing.plan import MORE_LIE, UNCLEAR, CannotPlace, Point, Square, Step, View, plan
+from tilelens.placing.plan import (
+    MORE_LIE,
+    UNCLEAR,
+    CannotPlace,
+    Point,
+    Square,
+    Step,
+    View,
+    plan,
+    shows_other,
+)
 from tilelens.rules.board import Board
 from tilelens.rules.profile import BLANK, Placing
 from tilelens.solver.movegen import Move
@@ -447,11 +457,12 @@ class Placer:
             view = yield from self._settled(dropped)
             shown = view.tiles.get(step.square)
             out = len(view.rack) + view.covered < held
-            # a tile of another letter on the square is not the tile of this step
-            if shown is not None and shown.upper() in (UNCLEAR, BLANK, step.letter):
+            if shown is not None:
+                fits = out and shown.upper() in (UNCLEAR, BLANK, step.letter)
                 with contextlib.suppress(CannotPlace):  # another tile can be back in the rack
-                    out = out or all(s.square != step.square for s in self._plan(view))
-                if out:
+                    # another letter is this tile, misread, only if the plan says so
+                    fits = fits or all(s.square != step.square for s in self._plan(view))
+                if fits:
                     return view
             if shown is None and not out and self.clock() > start + STAYS:
                 if again:
@@ -555,7 +566,7 @@ class Placer:
         if shown in (UNCLEAR, BLANK):
             raise CannotPlace(f"Square {name} is hard to read")
         if shown is not None:
-            other = f"Square {name} shows {shown.upper()}, not {step.letter}"
+            other = shows_other(step.square, shown, step.letter)
             raise CannotPlace(MORE_LIE if shown.upper() == step.letter else other)
 
     def _with_tile_down(self, view: View, step: Step, then: bool) -> View:
@@ -573,6 +584,8 @@ class Placer:
             if shown is not None and step.blank:
                 raise CannotPlace(MORE_LIE)
             tiles[step.square] = _laid(step)
+        else:
+            raise CannotPlace(shows_other(step.square, shown, step.letter))
         return replace(view, tiles=tiles)
 
     def _name_blank(self, step: Step) -> Iterator[float]:

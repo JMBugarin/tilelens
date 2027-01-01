@@ -17,6 +17,26 @@ Point = tuple[float, float]
 Square = tuple[int, int]
 
 UNCLEAR = ""
+# what a letter can look like while something hides a part of it
+PART_OF = {
+    "B": "IPR",
+    "D": "I",
+    "E": "FIL",
+    "F": "I",
+    "G": "C",
+    "H": "I",
+    "K": "I",
+    "L": "I",
+    "M": "IN",
+    "N": "I",
+    "O": "C",
+    "P": "FI",
+    "Q": "CO",
+    "R": "IP",
+    "T": "I",
+    "U": "IJ",
+    "W": "V",
+}
 MORE_LIE = "The board shows more tiles of this play than left your rack"
 
 
@@ -121,7 +141,7 @@ def plan(
     seen = Counter(t.letter for t in view.rack if t.letter != UNCLEAR)
     gone, missing = rack - seen, rack.total() + unread + covered - len(view.rack)
     out = missing - view.covered  # so many can lie on the board
-    todo, lying, unclear = [], Counter(), []
+    todo, lying, unclear, wrong = [], Counter(), [], []
     for square, tile in own.items():
         name = square_name(*square)
         if square not in view.squares:
@@ -135,8 +155,16 @@ def plan(
             if shown != tile.letter and not tile.blank:
                 raise CannotPlace(blank_on(square, tile.letter))
             lying[_kind(tile)] += 1
+        elif tile.blank or shown.upper() not in PART_OF.get(tile.letter, ""):
+            raise CannotPlace(shows_other(square, shown, tile.letter))
         else:
-            raise CannotPlace(f"Square {name} shows {shown.upper()}, not {tile.letter}")
+            wrong.append((tile, shown.upper()))
+    for tile, shown in wrong:
+        # the letter was misread if exactly its tile left a rack that is read in full
+        whole = not (unread or covered or view.covered) and seen.total() == len(view.rack)
+        if not whole or gone[tile.letter] <= lying[tile.letter] or gone[shown] > lying[shown]:
+            raise CannotPlace(shows_other((tile.row, tile.col), shown, tile.letter))
+        lying[tile.letter] += 1
     for tile in unclear:
         # a tile that was just laid can be hard to read, but its letter left the rack
         if gone[_kind(tile)] <= lying[_kind(tile)] or lying.total() >= out:
@@ -167,6 +195,10 @@ def plan(
 
 def astray(square: Square) -> str:
     return f"The tile on {square_name(*square)} is not part of this play. Take it back"
+
+
+def shows_other(square: Square, shown: str, letter: str) -> str:
+    return f"Square {square_name(*square)} shows {shown.upper()}, not {letter}"
 
 
 def blank_on(square: Square, letter: str) -> str:

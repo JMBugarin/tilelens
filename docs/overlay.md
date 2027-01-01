@@ -161,6 +161,11 @@ that the word is on the board. A tile that a look showed on its square stays lai
 hides it later, as long as the rack agrees. A tile that the game puts back in the rack gets one
 more try.
 
+A laid tile can read as another letter, for example an L as an I when its foot is hidden. TileLens
+takes it for the right tile only if all of these are true: the letter that shows can be a part of the
+right one, TileLens reads the whole rack, the right tile left the rack, and no tile with the letter
+that shows left the rack without a square of its own. A blank with another letter always stops it.
+
 **If something is not as expected,** TileLens stops, puts the pointer back where it was, and the
 panel says why. A reason that lasts less than half a second is an effect of the game and stops
 nothing. Click the card again to go on with the tiles that are left.

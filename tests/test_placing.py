@@ -92,6 +92,61 @@ def test_a_laid_tile_may_be_hard_to_read_if_its_letter_left_the_rack():
             plan(SEES, CAT, Counter("XSE?"), view(rack_of(rack), {(4, 3): ""}))
 
 
+LINE = play((4, 3, "L"), (5, 3, "I"), (6, 3, "E"))
+
+
+def test_a_laid_tile_may_show_another_letter_if_exactly_its_tile_left_the_rack():
+    def left(rack, laid, **kw):
+        return [s.letter for s in plan(LINE, CAT, Counter("XLIE"), view(rack_of(rack), laid), **kw)]
+
+    assert sorted(left("XIE", {(4, 3): "I"})) == ["E", "I"]
+    assert left("XE", {(4, 3): "I", (5, 3): "I"}) == ["E"]
+    assert left("X", {(4, 3): "I", (5, 3): "I", (6, 3): "F"}) == []
+
+
+@pytest.mark.parametrize(
+    "rack, laid, more",
+    [
+        ("XLIE", {(4, 3): "I"}, {}),  # the L is still in the rack
+        ("XLE", {(4, 3): "I"}, {}),  # the I lies on the square of the L
+        ("XE", {(4, 3): "I", (5, 3): "L"}, {}),  # they lie the wrong way round
+        (["X", "I", ""], {(4, 3): "I"}, {}),  # a tile in the rack is hard to read
+        ("XIE", {(4, 3): "I"}, {"unread": 1}),
+        ("XIE", {(4, 3): "I"}, {"covered": 1}),
+    ],
+)
+def test_another_tile_on_a_square_of_the_play_is_not_a_misread_one(rack, laid, more):
+    with pytest.raises(CannotPlace, match=r"shows (I, not L|L, not I)"):
+        plan(LINE, CAT, Counter("XLIE"), view(rack_of(rack), laid), **more)
+
+
+def test_a_blank_that_shows_another_letter_is_not_accepted():
+    laid = {(4, 3): "S", (5, 3): "E", (6, 3): "f"}
+    with pytest.raises(CannotPlace, match="D7 shows F, not E"):
+        plan(SEES, CAT, Counter("XSE?"), view(rack_of("X"), laid))
+
+
+def test_a_letter_that_is_no_part_of_the_right_one_is_another_tile():
+    with pytest.raises(CannotPlace, match="D5 shows Q, not L"):
+        plan(LINE, CAT, Counter("XLIE"), view(rack_of("XIE"), {(4, 3): "Q"}))
+
+
+@pytest.mark.parametrize("closes", [False, True])
+@pytest.mark.parametrize("tiles", ["drag", "click"])
+def test_a_tile_that_reads_as_another_letter_once_it_lies_does_not_stop_the_hand(tiles, closes):
+    table = Table(closes_gaps=closes, way=Placing(tiles=tiles))
+
+    def see():
+        seen = truth(table.game)
+        shown = {sq: "F" if sq in table.game.tentative and ch == "E" else ch
+                 for sq, ch in seen.tiles.items()}  # fmt: skip
+        return replace(seen, tiles=shown)
+
+    table.see = see
+    assert table.run(*SEATS) == ""
+    assert table.game.tentative == wanted(SEATS)
+
+
 @pytest.mark.parametrize(
     "shown, why",
     [
