@@ -217,7 +217,7 @@ worst.
   seed can differ by some tens of milliseconds. An opponent's move fades in, and its tiles read
   the same before the last animation frame. The count starts earlier then, so these changes can
   take less than 200 ms.
-- Reading takes 17 to 23 ms per frame ([vision](vision.md#measured-accuracy)) and the search takes a
+- Reading takes 18 to 25 ms per frame ([vision](vision.md#measured-accuracy)) and the search takes a
   few ms on the demo list. The search starts on the second equal frame, so its result is usually
   ready at the third.
 - In the slowest change of seed 3, a rack tile is unclear. The benchmark answers the question

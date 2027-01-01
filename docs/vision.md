@@ -342,7 +342,7 @@ wrong. The others are flagged, and one answer teaches the letter.
   board only: 12 in slate and 3 in apricot.
 - A second run per theme with tentative tiles on the board found no tentative tile read as
   played.
-- Reading a frame takes 18 to 26 ms (median), and calibrating takes under a second.
+- Reading a frame takes 18 to 25 ms (median), and calibrating takes under a second.
 
 Because there were no silent errors, no learned classifier was added.
 
@@ -375,15 +375,15 @@ in the next one, `ember` is not held out.
 
 | Theme | Views found | Tiles in view | Doubted by the reader | Asked about | Not read | Wrong letter | Shown as empty |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| meadow | 50 of 60 | 1,470 | 232 | 214 | 111 | 0 | 0 |
-| slate | 53 of 60 | 1,509 | 36 | 15 | 289 | 0 | 0 |
+| meadow | 50 of 60 | 1,469 | 232 | 213 | 108 | 0 | 0 |
+| slate | 53 of 60 | 1,514 | 37 | 16 | 278 | 0 | 0 |
 | candy | not calibrated | | | | | | |
 | paper | not calibrated | | | | | | |
 | harbor | 53 of 60 | 1,482 | 6 | 4 | 1,425 | 0 | 1 |
 | mosaic | 56 of 60 | 1,560 | 55 | 21 | 183 | 0 | 0 |
-| apricot | 55 of 60 | 1,542 | 219 | 56 | 109 | 0 | 0 |
-| ember | 53 of 60 | 1,513 | 212 | 102 | 216 | 1 | 0 |
-| **all** | | **9,076** | **760** | **412** | **2,333** | **1** | **1** |
+| apricot | 55 of 60 | 1,541 | 219 | 56 | 109 | 0 | 0 |
+| ember | 53 of 60 | 1,514 | 216 | 99 | 208 | 1 | 0 |
+| **all** | | **9,080** | **765** | **409** | **2,311** | **1** | **1** |
 
 No empty square was shown as a tile, and none of the 275 blanks as a normal tile. Two tiles were
 wrong without a question. In `ember`, the word list settled an unclear Y as a T. In `harbor`, a light
