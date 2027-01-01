@@ -113,6 +113,7 @@ class Placer:
         self.unread, self.hidden = unread, covered
         self._own = {(t.row, t.col) for t in play.tiles}
         self._lies: set[Square] = set()  # a look showed the tile there after its drop
+        self._right: set[Square] = set()  # a look showed the right tile there
         self._named: set[Square] = set()  # the blank there took the letter from the hand
         self._view = self._before = self._seen = self._fixed = self._window = self._why = None
         self._showed: View | None = None  # the newest look that showed the board
@@ -358,7 +359,7 @@ class Placer:
         if view.picked is not None and self.picked is None:
             raise CannotPlace(SELECTED)
         known = self._known(view)
-        return plan(self.play, self.board, self.rack, known, self.unread, self.hidden)
+        return plan(self.play, self.board, self.rack, known, self.unread, self.hidden, self._right)
 
     # the work
 
@@ -369,6 +370,7 @@ class Placer:
             self._check_window(step.start, f"the {step.letter} in your rack")
             self._check_window(step.end, f"square {square_name(*step.square)}")
         self.left = len(steps)
+        self._right = self._own - {step.square for step in steps}
         tries: Counter = Counter()
         while steps:
             # from the bottom up: the game's button grows over the lowest rows
@@ -389,6 +391,7 @@ class Placer:
                 view = yield from self._landed(step, held, again, dropped)
                 if view is not None:
                     self._lies.add(step.square)
+                    self._right.add(step.square)
                     self.left = len(steps) - 1
                     if step.blank:
                         view = yield from self._name_blank(step)

@@ -131,6 +131,39 @@ def test_a_letter_that_is_no_part_of_the_right_one_is_another_tile():
         plan(LINE, CAT, Counter("XLIE"), view(rack_of("XIE"), {(4, 3): "Q"}))
 
 
+@pytest.mark.parametrize("knows_blanks", [True, False])
+@pytest.mark.parametrize("way", ["drag", "click"])
+def test_a_blank_that_took_a_part_of_the_right_letter_is_not_the_right_tile(way, knows_blanks):
+    """The player laid AIL: a blank named I where the L belongs, and the L where the blank does."""
+    table = Table(rack=["A", None, None, *"XYZU"], **WAYS[way])
+    table.game.tentative = {(6, 6): ("I", True), (6, 7): ("L", False)}
+
+    def see():
+        seen = truth(table.game)
+        tiles = {sq: ch if knows_blanks else ch.upper() for sq, ch in seen.tiles.items()}
+        return replace(seen, tiles=tiles)
+
+    table.see = see
+    why = table.run((6, 5, "A"), (6, 6, "L"), (6, 7, "L", True))
+    assert why == "Square G7 shows I, not L" and not table.hand.log
+
+
+@pytest.mark.parametrize("knows_blanks", [True, False])
+@pytest.mark.parametrize("way", ["drag", "click"])
+def test_a_misread_tile_does_not_keep_a_later_blank_from_its_letter(way, knows_blanks):
+    table = Table(**WAYS[way])
+
+    def see():
+        seen = truth(table.game)
+        tiles = {sq: ch if knows_blanks else ch.upper() for sq, ch in seen.tiles.items()}
+        tiles |= {sq: "F" for sq, ch in tiles.items() if sq in table.game.tentative and ch == "E"}
+        return replace(seen, tiles=tiles)
+
+    table.see = see
+    assert table.run(*SEAT_BLANK) == ""
+    assert table.game.tentative == wanted(SEAT_BLANK)
+
+
 @pytest.mark.parametrize("closes", [False, True])
 @pytest.mark.parametrize("tiles", ["drag", "click"])
 def test_a_tile_that_reads_as_another_letter_once_it_lies_does_not_stop_the_hand(tiles, closes):

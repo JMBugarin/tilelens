@@ -124,7 +124,13 @@ def view_of(
 
 
 def plan(
-    play: Move, board: Board, rack: Counter, view: View, unread: int = 0, covered: int = 0
+    play: Move,
+    board: Board,
+    rack: Counter,
+    view: View,
+    unread: int = 0,
+    covered: int = 0,
+    known: Collection[Square] = (),
 ) -> list[Step]:
     """The tiles of the play that are not on their squares yet, with the way for each one.
 
@@ -133,7 +139,8 @@ def plan(
     rack that moves in another way, make the plan again from the next look and use its first step.
 
     `unread` and `covered` are how many rack tiles were unclear or hidden in part when the play was
-    found: `rack` does not have them. Raises CannotPlace if the view does not show the position of
+    found: `rack` does not have them. `known` are squares on which an earlier look at this turn
+    showed the right tile. Raises CannotPlace if the view does not show the position of
     the play.
     """
     own = {(t.row, t.col): t for t in play.tiles}
@@ -142,6 +149,7 @@ def plan(
     gone, missing = rack - seen, rack.total() + unread + covered - len(view.rack)
     out = missing - view.covered  # so many can lie on the board
     todo, lying, unclear, wrong = [], Counter(), [], []
+    named = 0  # blanks of the play that the look knows as blanks
     for square, tile in own.items():
         name = square_name(*square)
         if square not in view.squares:
@@ -155,13 +163,16 @@ def plan(
             if shown != tile.letter and not tile.blank:
                 raise CannotPlace(blank_on(square, tile.letter))
             lying[_kind(tile)] += 1
-        elif tile.blank or shown.upper() not in PART_OF.get(tile.letter, ""):
+            named += shown != tile.letter
+        elif tile.blank or shown not in PART_OF.get(tile.letter, ""):
             raise CannotPlace(shows_other(square, shown, tile.letter))
         else:
-            wrong.append((tile, shown.upper()))
+            wrong.append((tile, shown))
     for tile, shown in wrong:
         # the letter was misread if exactly its tile left a rack that is read in full
         whole = not (unread or covered or view.covered) and seen.total() == len(view.rack)
+        # a blank can have taken the letter that shows, and the look may not tell which tile it is
+        whole = whole and (gone[BLANK] <= named or (tile.row, tile.col) in known)
         if not whole or gone[tile.letter] <= lying[tile.letter] or gone[shown] > lying[shown]:
             raise CannotPlace(shows_other((tile.row, tile.col), shown, tile.letter))
         lying[tile.letter] += 1
