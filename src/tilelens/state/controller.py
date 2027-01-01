@@ -415,7 +415,8 @@ class LiveController:
         if the newest frame still shows the position it was computed for."""
         now = self.clock()
         self._observe(now)
-        self._drain(self.clock())
+        if not getattr(self.solver, "closed", False):
+            self._drain(self.clock())
 
     def _read_frame(self, frame) -> Reading:
         reading = self.recognizer.read(frame)
@@ -573,7 +574,7 @@ class LiveController:
             self.event(f"hold started on card {index + 1}")
         else:
             self.hold.index = index
-        self._cancel_search()
+        self._keep_only_later_plays()
         self._refining = None
         self._force = True  # the last look can differ from the position, and stay on screen
         self._set(Status.READY, HELD, result=snap.result, published_at=snap.published_at,
@@ -1226,7 +1227,7 @@ class LiveController:
         for that same position with better known numbers goes on."""
         if self._refining is None or not self._showing():
             self._refining = None
-            self._cancel_search()
+            self._keep_only_later_plays()
         if self._showing():
             snap = self._snapshot
             self._set(
@@ -1387,6 +1388,8 @@ class LiveController:
                 Status.READY, "", result=self.cache[pid], published_at=now, solve_ms=0.0, **base
             )
             telemetry.emit("publish", cached=True, solve_ms=0.0, moves=len(self.cache[pid].moves))
+            if self.cache[pid].more:
+                self._search(pid, board, rack)
             return
         if not rack:
             empty = SearchResult([], True, 0, 0.0)
@@ -1441,6 +1444,14 @@ class LiveController:
         self._searching = None
         self.solver.cancel()
 
+    def _keep_only_later_plays(self) -> None:
+        """Stop the search, unless it finds the later plays of the position on show."""
+        snap = self._snapshot
+        if self._showing() and snap.result.more:
+            self._search(snap.pid, snap.board, snap.rack)
+        else:
+            self._cancel_search()
+
     def _look_ahead(self, reading: Reading, memory: BoardMemory) -> None:
         """Start the search one frame before the position is confirmed. Its result is shown only
         if the last frame agrees; otherwise it is dropped like any other old result. It works on
@@ -1485,9 +1496,10 @@ class LiveController:
         for outcome in outcomes:
             res = outcome.result
             ahead = outcome.pid == self._searching
-            if ahead:
+            if ahead and not (res is not None and res.more):
                 self._searching = None
-            if res is not None and res.complete:
+            known = self.cache.get(outcome.pid)
+            if res is not None and res.complete and (known is None or known.more):
                 self.cache[outcome.pid] = res
                 self.cache.move_to_end(outcome.pid)
                 while len(self.cache) > CACHE_SIZE:
@@ -1509,6 +1521,12 @@ class LiveController:
                         **refining[1],
                     )
                     continue
+            if self._showing() and outcome.pid == snap.pid and snap.result.more:
+                if res is None:
+                    self.event(f"no later plays: {outcome.error}")
+                elif not res.more:
+                    self._publish(replace(snap, result=res))
+                continue
             if snap.status != Status.SOLVING or outcome.pid != snap.pid:
                 self.stale_discarded += not ahead
                 continue

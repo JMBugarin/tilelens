@@ -294,6 +294,11 @@ class PlayCard(GlassCard):
         self._lead_lay.setContentsMargins(0, max(0, round(first - side / 2)), 0, 0)
         self.updateGeometry()
 
+    def set_index(self, index: int) -> None:
+        """The place of the card's play in the whole list."""
+        self.index = index
+        self.rank.set_rank(index + 1)
+
     def set_move(self, move: Move | None) -> None:
         self.move_shown = move
         self.setVisible(move is not None)

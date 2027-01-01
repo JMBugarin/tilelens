@@ -7,7 +7,7 @@ from collections.abc import Callable
 from pathlib import Path
 
 import numpy as np
-from PySide6.QtCore import QObject, QPoint, QRectF, QTimer, Signal
+from PySide6.QtCore import QObject, QPoint, QRectF, QSocketNotifier, QTimer, Signal
 from PySide6.QtGui import QGuiApplication
 
 from tilelens.capture.source import PermissionGate, ScreenSource
@@ -15,7 +15,7 @@ from tilelens.paths import calibration_dir, debug_dump_dir
 from tilelens.platforms import PlatformAdapter, Region
 from tilelens.rules.lexicon import Lexicon, WordListError, lexicon_for
 from tilelens.rules.profile import Profile, ProfileError, demo_profile_dir, load_profile
-from tilelens.state.controller import LiveController, Snapshot, Status
+from tilelens.state.controller import SOLVE_INTERVAL, LiveController, Snapshot, Status
 from tilelens.state.worker import InlineSolver, ProcessSolver
 from tilelens.ui import notify
 from tilelens.ui.design import Appearance
@@ -31,7 +31,6 @@ from tilelens.vision.recognizer import Calibration, CalibrationError, Recognizer
 BACKDROP_EVERY = 1.0
 PANEL_SAVE_MS = 600
 MIN_REST = 0.5
-VISIBLE_PLAYS = 3
 
 
 class SuppressingSource:
@@ -82,6 +81,7 @@ class LiveSession(QObject):
         self.overlay = overlay if overlay is not None else OverlayWindow()
         self.panel = panel if panel is not None else GlassPanel()
         self.panel.card_clicked.connect(self.select)
+        self.panel.page_turned.connect(self._page_turned)
         self.panel.pause_clicked.connect(self.toggle_pause)
         self.panel.rescan_clicked.connect(self.rescan)
         self.panel.release_clicked.connect(self.release_hold)
@@ -108,6 +108,8 @@ class LiveSession(QObject):
         # the reader whose calibration is in a file, that file, and the calibration it has
         self._kept: tuple = (None, None, None)
         self.selected = 0
+        self._shown_pid: str | None = None
+        self._later: QSocketNotifier | None = None
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
         self.timer.timeout.connect(self._tick)
@@ -453,6 +455,7 @@ class LiveSession(QObject):
         self.timer.stop()
         unsaved = None if self._save_calibration() else (self.recognizer.cal, self._kept[1])
         if self.solver is not None:
+            self._stop_watching()
             self.solver.close()
             self.solver = None
         self.controller = None
@@ -481,6 +484,7 @@ class LiveSession(QObject):
         self.timer.stop()
         self._save_calibration()
         if self.solver is not None:
+            self._stop_watching()
             self.solver.close()
             self.solver = None
         self._offset_timer.stop()
@@ -497,24 +501,40 @@ class LiveSession(QObject):
     # loop
 
     def _tick(self) -> None:
-        if self.controller is None:
+        controller = self.controller
+        if controller is None or self.solver is None:
             return
         started = time.monotonic()
         try:
             self._look()
         finally:  # an error in one look does not stop the loop
-            # Count capture and recognition toward the frame period, but after a slow frame still
-            # leave this thread free for painting and clicks.
-            spent = time.monotonic() - started
-            pause = max(self.controller.interval() - spent, spent * MIN_REST)
-            self.timer.start(max(1, round(pause * 1000)))
+            if self.controller is controller and self.solver is not None:
+                self._schedule_look(started)
+
+    def _schedule_look(self, started: float) -> None:
+        # Count capture and recognition toward the frame period, but after a slow frame still
+        # leave this thread free for painting and clicks.
+        spent = time.monotonic() - started
+        pause = max(self.controller.interval() - spent, spent * MIN_REST)
+        if self._later is not None:
+            if getattr(self.solver, "fatal", None):
+                self._stop_watching()
+            else:
+                self._later.setEnabled(True)
+        elif self.snapshot.result and self.snapshot.result.more and self.solver.busy:
+            pause = min(pause, SOLVE_INTERVAL)
+        self.timer.start(max(1, round(pause * 1000)))
 
     def _look(self) -> None:
+        controller = self.controller
         try:
-            self.controller.tick()
+            controller.tick()
         except Exception:
-            self.controller.rescan()  # the frame counts as seen, but nothing read it
+            if self.controller is controller and self.solver is not None:
+                controller.rescan()  # the frame counts as seen, but nothing read it
             raise
+        if self.controller is not controller or self.solver is None:
+            return
         self._sample_backdrop()
         self._check_values()
         self._check_words()
@@ -598,6 +618,7 @@ class LiveSession(QObject):
 
     def _restart_solver(self) -> None:
         if self.solver is not None:
+            self._stop_watching()
             self.solver.close()
         self.solver = None
         if self.use_process and self.profile.source is not None:
@@ -655,12 +676,33 @@ class LiveSession(QObject):
             self.adopt_values(learned)
 
     def _on_update(self, snap: Snapshot) -> None:
-        if (snap.result is None or snap.status != Status.READY) and snap.held is None:
-            self.selected = 0
         if snap.held is not None:
             self.selected = snap.held
+        elif snap.result is None or snap.status != Status.READY or snap.pid != self._shown_pid:
+            self.selected = 0
+        self._shown_pid = snap.pid
         self.refresh_overlay(snap)
+        self._watch_later(snap)
         self.updated.emit(snap)
+
+    def _stop_watching(self) -> None:
+        if self._later is not None:
+            self._later.setEnabled(False)
+            self._later.deleteLater()
+            self._later = None
+
+    def _watch_later(self, snap: Snapshot) -> None:
+        self._stop_watching()
+        if snap.result is None or not snap.result.more:
+            return
+        fd = getattr(self.solver, "result_fd", None)
+        if fd is not None:
+            self._later = QSocketNotifier(fd, QSocketNotifier.Type.Read, self)
+            self._later.activated.connect(self._later_ready)
+
+    def _later_ready(self) -> None:
+        self._later.setEnabled(False)
+        self.wake()
 
     # actions
 
@@ -749,11 +791,18 @@ class LiveSession(QObject):
         self.selection_changed.emit(index)
 
     def _playable(self, index: int) -> bool:
-        """A shortcut or click can name a play that is not on show; that changes nothing."""
+        """A shortcut or click can name a play that does not exist; that changes nothing."""
         snap = self.snapshot
         if snap is None or snap.result is None or snap.status != Status.READY:
             return True
-        return 0 <= index < min(VISIBLE_PLAYS, len(snap.result.moves))
+        return 0 <= index < len(snap.result.moves)
+
+    def _page_turned(self, first: int) -> None:
+        """The board shows the first play of the new page, unless another play is held."""
+        if self.controller is not None and self.controller.hold is None:
+            self.select(first, hold=False)
+        else:
+            self._place_panel()
 
     def release_hold(self) -> None:
         if self.controller is not None:
@@ -770,8 +819,7 @@ class LiveSession(QObject):
     def next_card(self) -> None:
         snap = self.snapshot
         if snap and snap.result and snap.result.moves:
-            shown = min(VISIBLE_PLAYS, len(snap.result.moves))
-            self.select((self.selected + 1) % shown, hold=False)
+            self.select((self.selected + 1) % len(snap.result.moves), hold=False)
 
     @property
     def snapshot(self) -> Snapshot | None:
@@ -865,7 +913,7 @@ class LiveSession(QObject):
         move = None if self.preview_hidden else self.selected_move()
         total = None
         if move is not None and snap.result is not None:
-            total = min(VISIBLE_PLAYS, len(snap.result.moves))
+            total = len(snap.result.moves)
         steps = (round(v / 8) for v in (board.x(), board.y(), board.width(), board.height()))
         lock = (region.width, region.height, *steps)
         return OverlayScene(

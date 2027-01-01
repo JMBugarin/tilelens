@@ -10,6 +10,7 @@ from tilelens.rules.profile import demo_profile
 from tilelens.solver.dawg import Dawg, load_or_build
 from tilelens.solver.exhaustive import exhaustive_moves
 from tilelens.solver.movegen import MoveGenerator, TopK
+from tilelens.state.worker import PLAYS
 
 
 def lex(*words):
@@ -196,15 +197,18 @@ def check_seed(seed):
     assert got == expected, f"seed {seed}: board={b.to_rows()} rack={dict(rack)}"
     result = gen.solve(b, rack)
     assert [(m.tiles, m.score) for m in result.moves] == ranked(expected), f"seed {seed}"
-    return len(expected)
+    longer = gen.solve(b, rack, top_k=PLAYS)
+    assert [(m.tiles, m.score) for m in longer.moves] == ranked(expected, PLAYS), f"seed {seed}"
+    assert longer.moves[:3] == result.moves, f"seed {seed}"
+    scores = [m.score for m in longer.moves]
+    return len(expected), len(scores) - len(set(scores))
 
 
 @pytest.mark.parametrize("chunk", range(4))
 def test_randomized_against_exhaustive(chunk):
-    total = 0
-    for seed in range(chunk * 100, chunk * 100 + 100):
-        total += check_seed(seed)
-    assert total > 0
+    cases = [check_seed(seed) for seed in range(chunk * 100, chunk * 100 + 100)]
+    assert sum(found for found, _ties in cases) > 0
+    assert sum(ties > 0 for _found, ties in cases) > 30, "equal scores are part of the test"
 
 
 @pytest.mark.slow

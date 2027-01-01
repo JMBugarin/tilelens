@@ -12,7 +12,7 @@ from tilelens.capture.source import CallableSource
 from tilelens.rules.profile import demo_profile_dir
 from tilelens.state.controller import HAND_AFTER, WAITING, LiveController, Status
 from tilelens.state.position import position_id
-from tilelens.state.worker import InlineSolver, ProcessSolver, SolveOutcome
+from tilelens.state.worker import PLAYS, InlineSolver, ProcessSolver, SolveOutcome
 from tilelens.synth.game import FakeGame, calibration_samples
 from tilelens.synth.render import RECENT, TENTATIVE
 from tilelens.vision.recognizer import CellFix, Recognizer, calibrate
@@ -166,7 +166,7 @@ def test_reaches_ready_with_exact_result(calibration):
     assert snap.status == Status.READY, snap.detail
     board, rack = h.game.position()
     assert snap.board == board and snap.rack == rack
-    direct = h.game.gen.solve(board, rack)
+    direct = h.game.gen.solve(board, rack, top_k=PLAYS)
     assert [(m.tiles, m.score) for m in snap.result.moves] == [
         (m.tiles, m.score) for m in direct.moves
     ]

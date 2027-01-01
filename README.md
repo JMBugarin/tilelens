@@ -3,7 +3,7 @@
 [![CI](https://github.com/JMBugarin/tilelens/actions/workflows/ci.yml/badge.svg)](https://github.com/JMBugarin/tilelens/actions/workflows/ci.yml)
 ![Python 3.12+](https://img.shields.io/badge/Python-3.12%2B-blue) ![macOS](https://img.shields.io/badge/macOS-Apple%20silicon-lightgrey) ![License](https://img.shields.io/badge/license-MIT-green)
 
-**TileLens reads a board from your screen, searches legal placements locally and previews the top three as ghost tiles.**
+**TileLens reads a board from your screen, searches legal placements locally and previews the best plays, three at a time, as ghost tiles.**
 
 ![TileLens over a live Letter League game in Discord: ghost tiles for the selected play and the top three placements in the glass panel](docs/images/discord-live.png)
 
@@ -18,7 +18,7 @@ On a captured test window, the panel updated a median **252 ms** after the board
 - **Fast exact search.** DAWG-based move generator finds every legal placement: **1.98 ms median** on mid-game 13x13 boards with a 204k-word list. Checked against an independent brute-force solver on 400 seeded positions per test run (5,000+ more in the slow suite).
 - **Recognition.** On six Letter League rack captures, the top letter was correct for **42/42 tiles** at native size and at 80%, 65% and 50%. It read 37 to 39 of the 42 printed values, depending on the size, and none of them wrong. 12 of the 42 tiles repeat an earlier tile of the same game. On synthetic boards in eight themes there were no silent errors after a calibration by hand: what the reader doubts, it flags. In zoomed views with panels over the board, the automatic calibration showed 2 of 9,076 tiles wrong without a question, and it refuses two of the eight themes.
 - **Live updates.** The app looks at the screen 10 times a second during play, skips recognition on unchanged frames and checks the latest capture before it shows a result.
-- **Engineered like a product.** Strict lint and format checks, 935 test functions including GUI and randomized suites, CI on macOS and Ubuntu, reproducible `uv` lockfile, benchmarks with raw JSON committed.
+- **Engineered like a product.** Strict lint and format checks, 961 test functions including GUI and randomized suites, CI on macOS and Ubuntu, reproducible `uv` lockfile, benchmarks with raw JSON committed.
 - **Private.** No telemetry, accounts or cloud models, and no network requests while you play. Frames stay in memory.
 
 **Stack:** Python · OpenCV · NumPy · PySide6 · PyObjC/Quartz · DAWG · multiprocessing · uv · pytest · ruff · GitHub Actions
@@ -43,8 +43,9 @@ On a captured test window, the panel updated a median **252 ms** after the board
    and the panel names the tile and offers its likeliest letters, all letters, and "Not a
    tile" as buttons.
 5. **Search.** A word graph (DAWG) search runs in a separate process. It finds every legal
-   placement and keeps the top three by total score, premiums and crossing words included. A
-   result is shown only while the board on screen is still the position it was computed for.
+   placement and keeps the top 30 by total score, premiums and crossing words included. The
+   panel shows the first three, and its arrows show the next three. A result is shown only while
+   the board on screen is still the position it was computed for.
 6. **Preview.** A click-through overlay draws the selected placement as smoked-glass ghost
    tiles with one score tag, and marks nothing else: tiles that were read are never
    highlighted. Alignment guides flash when the board is found and stay only while something

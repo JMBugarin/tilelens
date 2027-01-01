@@ -44,7 +44,8 @@ the window paints the solid fallback body.
 
 - **Panel** (always-on-top, never takes focus): header with mark, status pill and quick
   controls; three play cards (rank, word, position and direction, score; the selected card
-  shows its score breakdown); one banner at a time for notices; letter buttons when a tile
+  shows its score breakdown); two small arrows and the range on show, such as "4 to 6", beside
+  the caption; one banner at a time for notices; letter buttons when a tile
   needs an answer; footer with the age of the result. A compact mode keeps one play and
   arrows. It sits on the side of the board with the most free room and remembers where it
   was dragged.

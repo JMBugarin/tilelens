@@ -36,6 +36,7 @@ class RunReport:
     events: int = 0
     position_changes: int = 0
     latencies_ms: list[float] = field(default_factory=list)
+    later_plays_ms: list[float] = field(default_factory=list)
     stale_published: int = 0
     checks_corrected: int = 0
     unresolved: int = 0
@@ -61,6 +62,9 @@ class RunReport:
             "latency_median_ms": round(statistics.median(lat), 1) if lat else None,
             "latency_p95_ms": pct(0.95),
             "latency_worst_ms": round(lat[-1], 1) if lat else None,
+            "later_plays_after_the_first_worst_ms": round(max(self.later_plays_ms), 1)
+            if self.later_plays_ms
+            else None,
             "stale_results_published": self.stale_published,
             "check_tiles_answered": self.checks_corrected,
             "changes_never_resolved": self.unresolved,
@@ -224,6 +228,7 @@ def run(
 
     pending: dict = {}
     last_ready_pid = {"pid": None}
+    awaiting: dict = {}  # the position on show whose later plays are not there yet
 
     def on_update(snap):
         now = time.monotonic()
@@ -246,6 +251,11 @@ def run(
                 report.latencies_ms.append((now - pending["t"]) * 1000)
                 pending.clear()
             last_ready_pid["pid"] = snap.pid
+            if awaiting.get("pid") != snap.pid:
+                awaiting.update(pid=snap.pid, t=now, open=True)
+            if awaiting["open"] and not snap.result.more:
+                report.later_plays_ms.append((now - awaiting["t"]) * 1000)
+                awaiting["open"] = False
         if snap.status == Status.CHECK and snap.reading is not None:
             QTimer.singleShot(0, lambda s=snap: answer_check(s))
         elif snap.unsure and snap.held is None:

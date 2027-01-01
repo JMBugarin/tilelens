@@ -1,4 +1,4 @@
-"""The floating results panel: three plays beside the board, in glass."""
+"""The floating results panel: three plays at a time beside the board, in glass."""
 
 from __future__ import annotations
 
@@ -67,6 +67,8 @@ CONTENT_WIDTH = 340
 PAD = Space.S
 BAR_HEIGHT = 44
 HEADER_HEIGHT = 32
+PAGER_HEIGHT = 22
+PAGE = 3
 STALE_AFTER = 10.0
 MAX_CHIPS = 5
 CHIP_ROOM = 6
@@ -79,11 +81,17 @@ _KIND = {ERROR: "error", ANSWER: "warning", INFO: "info"}
 def coverage_subtitle(snap: Snapshot | None) -> str:
     if snap is None or snap.status != Status.READY or snap.result is None:
         return "Highest-scoring plays"
+    if not snap.result.complete:
+        return (
+            "Best found so far · in view"
+            if snap.coverage == Coverage.PARTIAL
+            else "Best plays found so far"
+        )
     if snap.coverage == Coverage.PARTIAL:
         return "Best plays among squares in view"
-    if snap.coverage == Coverage.TRACKING and snap.result.complete:
-        return "Highest-scoring plays · view partly remembered"
-    return "Highest-scoring plays" if snap.result.complete else "Best plays found so far"
+    if snap.coverage == Coverage.TRACKING:
+        return "Best plays · partly remembered"
+    return "Highest-scoring plays"
 
 
 @dataclass(frozen=True)
@@ -118,6 +126,8 @@ class PanelView:
 
 
 def _empty_reason(snap: Snapshot) -> tuple[str, str]:
+    if snap.result is not None and not snap.result.complete:
+        return "Search incomplete", "No plays found so far."
     detail = (snap.detail or "").strip()
     if detail.lower().startswith("rack is empty"):
         return "Rack is empty", "Plays return when your next tiles arrive."
@@ -155,7 +165,7 @@ def view_of(snap: Snapshot | None, framed: bool = False, note: str = "") -> Pane
     label, tone = phase.label, phase.tone
     held = snap.held
     ready = st == Status.READY and snap.result is not None
-    moves = tuple(snap.result.moves[:3]) if ready else ()
+    moves = tuple(snap.result.moves) if ready else ()
     unsure = snap.unsure if held is None else ()
     chips = None
     if unsure:
@@ -168,16 +178,16 @@ def view_of(snap: Snapshot | None, framed: bool = False, note: str = "") -> Pane
         if not moves:
             empty = _empty_reason(snap)
             caption = ""
-        elif detail == WAITING:
-            caption = "This suggestion stays until you submit"
-        elif detail == "Updating":
+        elif snap.result.complete and detail == WAITING:
+            caption = "This suggestion stays until submit"
+        elif snap.result.complete and detail == "Updating":
             caption = "Updating for newly seen squares"
         if held is not None:
             notes.insert(
                 0,
                 Notice(
                     INFO,
-                    "Holding this play. Tracking resumes when your rack refills.",
+                    f"Holding play {held + 1}. Tracking resumes when your rack refills.",
                     "Resume tracking",
                     "release",
                 ),
@@ -925,6 +935,41 @@ class OverflowMenu(GlassWindow):
         super().keyPressEvent(event)
 
 
+class Pager(QWidget):
+    """Which plays of the list are on the cards, with an arrow to each side."""
+
+    turned = Signal(int)
+
+    def __init__(self):
+        super().__init__()
+        self.prev = RoundButton("chevron-right", "Previous three plays", PAGER_HEIGHT, flip=True)
+        self.next = RoundButton("chevron-right", "Next three plays", PAGER_HEIGHT)
+        self.range = Label("", "footnote", "secondary", align=Qt.AlignmentFlag.AlignHCenter)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(2)
+        for w in (self.prev, self.range, self.next):
+            lay.addWidget(w)
+        self.prev.clicked.connect(lambda: self.turned.emit(-1))
+        self.next.clicked.connect(lambda: self.turned.emit(1))
+
+    def set_scale(self, scale: float) -> None:
+        self.prev.set_scale(scale)
+        self.next.set_scale(scale)
+        restyle(self.range, "footnote", scale)
+        # as wide as its widest text, so the arrows stay under the cursor
+        self.range.setFixedWidth(
+            math.ceil(QFontMetricsF(self.range.font()).horizontalAdvance("28 to 30")) + 2
+        )
+
+    def show_range(self, first: int, last: int, total: int) -> None:
+        text = f"{first} to {last}" if last > first else f"{first}"
+        self.range.set_text(text)
+        self.range.setAccessibleName(f"Plays {text} of {total}")
+        self.prev.setEnabled(first > 1)
+        self.next.setEnabled(last < total)
+
+
 class CompactBar(QWidget):
     """The one-line form of the panel: status dot, the shown play, its score and arrows."""
 
@@ -942,6 +987,7 @@ class CompactBar(QWidget):
         self.word = Label("", "headline", elide=True)
         self.where = Label("", "caption", "secondary", elide=True)
         self.points = ScoreText()
+        self.notice = Label("", "caption", "secondary", elide=True)
         self.status = Label("", "headline", elide=True)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(Space.M, Space.XS + 2, Space.XS + 2, Space.XS + 2)
@@ -953,6 +999,7 @@ class CompactBar(QWidget):
         self.center.addStretch(1)
         self.center.addWidget(self.word)
         self.center.addWidget(self.where)
+        self.center.addWidget(self.notice)
         self.center.addWidget(self.status)
         self.center.addStretch(1)
         lay.addWidget(self.dot)
@@ -972,7 +1019,8 @@ class CompactBar(QWidget):
 
     def set_scale(self, scale: float) -> None:
         self._scale = scale
-        self.setFixedHeight(round(BAR_HEIGHT * scale))
+        restyle(self.notice, "caption", scale)
+        self._set_notice(self.notice.text())
         self._lay.setContentsMargins(
             round(Space.M * scale), round(6 * scale), round(6 * scale), round(6 * scale)
         )
@@ -985,7 +1033,14 @@ class CompactBar(QWidget):
         restyle(self.status, "headline", scale)
         self.points.set_scale(scale)
 
-    def show_play(self, move: Move, position: int, total: int, held: bool) -> None:
+    def _set_notice(self, text: str) -> None:
+        self.notice.set_text(text)
+        self.notice.setVisible(bool(text))
+        extra = self.notice.sizeHint().height() if text else 0
+        self.setFixedHeight(round(BAR_HEIGHT * self._scale) + extra)
+
+    def show_play(self, move: Move, position: int, total: int, held: bool, notice: str) -> None:
+        self._set_notice(notice)
         self.word.set_text(move.word)
         place = where_text(move).rsplit(" · ", 1)[0]
         self.where.set_text(
@@ -1001,6 +1056,7 @@ class CompactBar(QWidget):
         self.setAccessibleName(f"Play {position} of {total}: {move.word}, {move.score} points")
 
     def show_status(self, text: str, tone: str, working: bool = False) -> None:
+        self._set_notice("")
         self.status.set_text(text)
         self.status.set_tone({"error": "danger", "warn": "warning"}.get(tone, "primary"))
         for w in (self.word, self.where, self.points, self.prev, self.next):
@@ -1011,9 +1067,13 @@ class CompactBar(QWidget):
 
 
 class GlassPanel(GlassWindow):
-    """Shows the three best plays. Clicking a card previews that play on the board."""
+    """Shows the best plays, three at a time. Clicking a card previews that play on the board.
+
+    Each index is the place of a play in the whole list, on every page.
+    """
 
     card_clicked = Signal(int)
+    page_turned = Signal(int)  # the index of the first play on the new page
     pause_clicked = Signal()
     rescan_clicked = Signal()
     check_clicked = Signal()
@@ -1042,6 +1102,7 @@ class GlassPanel(GlassWindow):
         self._compact = False
         self._snap: Snapshot | None = None
         self._selected = 0
+        self._first = 0
         self._age: float | None = None
         self._framed = False
         self._note = ""
@@ -1101,7 +1162,10 @@ class GlassPanel(GlassWindow):
         self.subtitle = self._label("Highest-scoring plays", "footnote", "secondary", elide=True)
         cap = QHBoxLayout()
         cap.setContentsMargins(Space.M, 0, Space.M, 0)
-        cap.addWidget(self.subtitle)
+        cap.setSpacing(Space.XS)
+        cap.addWidget(self.subtitle, 1)
+        self.pager = Pager()
+        cap.addWidget(self.pager)
         self._cap = cap
         self._cap_row = QWidget()
         self._cap_row.setLayout(cap)
@@ -1114,8 +1178,8 @@ class GlassPanel(GlassWindow):
         full.addLayout(top)
 
         # plays and the states that stand in for them
-        self.cards = [PlayCard(i) for i in range(3)]
-        self.skeletons = [SkeletonCard(tall=i == 0) for i in range(3)]
+        self.cards = [PlayCard(i) for i in range(PAGE)]
+        self.skeletons = [SkeletonCard(tall=i == 0) for i in range(PAGE)]
         self.empty = EmptyCard()
         self.setup = SetupCard()
         for w in (*self.cards, *self.skeletons, self.empty, self.setup):
@@ -1191,6 +1255,7 @@ class GlassPanel(GlassWindow):
         self.setup.action_clicked.connect(self._do)
         for i, card in enumerate(self.cards):
             card.clicked.connect(lambda _=False, n=i: self._card(n))
+        self.pager.turned.connect(self._turn)
         self._bar.expand_clicked.connect(lambda: self.set_compact(False))
         self._bar.prev_clicked.connect(lambda: self._step(-1))
         self._bar.next_clicked.connect(lambda: self._step(1))
@@ -1246,6 +1311,9 @@ class GlassPanel(GlassWindow):
         self._tools.setSpacing(round(Space.XS * s))
         self._header.setFixedHeight(round(HEADER_HEIGHT * s))
         self._cap.setContentsMargins(round(Space.M * s), 0, round(Space.M * s), 0)
+        self._cap.setSpacing(round(Space.XS * s))
+        self._cap_row.setFixedHeight(round(PAGER_HEIGHT * s))
+        self.pager.set_scale(s)
         for keys in (self._chips_lay, self._more_lay):
             keys.setContentsMargins(round(Space.M * s), 0, round(Space.M * s), 0)
             keys.setSpacing(round(Space.S * s))
@@ -1313,6 +1381,9 @@ class GlassPanel(GlassWindow):
         age: float | None = None,
         framed: bool = False,
     ) -> None:
+        before = self._snap
+        if selected != self._selected or snap is None or before is None or snap.pid != before.pid:
+            self._first = max(0, selected) // PAGE * PAGE
         self._snap, self._selected, self._age, self._framed = snap, selected, age, framed
         self._render()
 
@@ -1365,11 +1436,15 @@ class GlassPanel(GlassWindow):
         self.collapse_btn.setVisible(not view.setup)
         self.subtitle.set_text(view.caption)
         self._cap_row.setVisible(bool(view.caption))
-        selected = self._selected if 0 <= self._selected < n else -1
-        for i, card in enumerate(self.cards):
+        self._first = min(self._first, max(0, n - 1) // PAGE * PAGE)
+        self.pager.setVisible(n > 0)
+        if n:
+            self.pager.show_range(self._first + 1, min(self._first + PAGE, n), n)
+        for i, card in enumerate(self.cards, self._first):
+            card.set_index(i)
             card.set_move(moves[i] if i < n else None)
-            card.set_selected(i == selected)
-            card.set_held(view.held == i and i < n)
+            card.set_selected(i == self._selected and i < n)
+            card.set_held(i == view.held and i < n)
         for sk in self.skeletons:
             sk.setVisible(view.skeleton and not self._compact)
         self.empty.setVisible(view.empty is not None)
@@ -1379,7 +1454,7 @@ class GlassPanel(GlassWindow):
         self._show_notice(view)
         self._show_chips(view)
         self._show_footer(view)
-        self._render_bar(view, selected)
+        self._render_bar(view)
 
     def _show_notice(self, view: PanelView) -> None:
         notice = view.notice
@@ -1424,6 +1499,7 @@ class GlassPanel(GlassWindow):
         if is_open:
             self.subtitle.set_text("Which letter does the tile show?")
             self._cap_row.show()
+            self.pager.hide()
             self.letter_board.set_kind(view.chips[0])
             plays = [w for w in (*self.cards, self.empty, *self.skeletons) if not w.isHidden()]
             gaps = self._stack.spacing() * max(0, len(plays) - 1)
@@ -1446,10 +1522,15 @@ class GlassPanel(GlassWindow):
         self.hint_keys.set_sequence(keycaps(self._shortcuts.get("next_card", "")))
         self._footer.setVisible(bool(view.moves) and (shown or many) and not self._compact)
 
-    def _render_bar(self, view: PanelView, selected: int) -> None:
+    def _render_bar(self, view: PanelView) -> None:
         if view.moves:
-            at = selected if selected >= 0 else 0
-            self._bar.show_play(view.moves[at], at + 1, len(view.moves), view.held == at)
+            at = self._selected if 0 <= self._selected < len(view.moves) else 0
+            notice = ""
+            if not self._snap.result.complete:
+                notice = "found so far"
+                if self._snap.coverage == Coverage.PARTIAL:
+                    notice += " · in view"
+            self._bar.show_play(view.moves[at], at + 1, len(view.moves), view.held == at, notice)
             asks = view.chips is not None  # the letter keys are on the full panel only
             self._bar.dot.set_status(
                 "Check one tile" if asks else view.label, "warn" if asks else view.tone
@@ -1469,15 +1550,36 @@ class GlassPanel(GlassWindow):
         self.layout().invalidate()
         self.layout().activate()
 
+    def _fit_text(self, label: Label, role: str) -> None:
+        if label.isHidden() or not label.text():
+            return
+        font = type_font(role, self._scale)
+        while (
+            font.pixelSize() > 1
+            and QFontMetricsF(font).horizontalAdvance(label.text()) > label.width() - 1
+        ):
+            font.setPixelSize(font.pixelSize() - 1)
+        if label.font() != font:
+            label.setFont(font)
+
     def _fit(self) -> None:
         lay = self.layout()
         self._settle_layouts()
         if self._compact:
-            h = round(BAR_HEIGHT * self._scale) + 2 * SHADOW_BLEED
-        elif lay.hasHeightForWidth():
-            h = lay.totalHeightForWidth(self.width())
+            self._fit_text(self._bar.word, "headline")
+            self._fit_text(self._bar.where, "caption")
+            self._fit_text(self._bar.notice, "caption")
+            h = self._bar.height() + 2 * SHADOW_BLEED
         else:
-            h = lay.sizeHint().height()
+            self._fit_text(self.subtitle, "footnote")
+            for card in self.cards:
+                if not card.isHidden():
+                    self._fit_text(card.word, "word")
+            h = (
+                lay.totalHeightForWidth(self.width())
+                if lay.hasHeightForWidth()
+                else lay.sizeHint().height()
+            )
         if h != self.height():
             self.setFixedHeight(h)
 
@@ -1498,7 +1600,12 @@ class GlassPanel(GlassWindow):
     def _card(self, index: int) -> None:
         card = self.cards[index]
         if card.move_shown is not None:
-            self.card_clicked.emit(index)
+            self.card_clicked.emit(card.index)
+
+    def _turn(self, delta: int) -> None:
+        self._first = max(0, self._first + delta * PAGE)
+        self._render()
+        self.page_turned.emit(self._first)
 
     def _step(self, delta: int) -> None:
         n = len(self._view.moves)
