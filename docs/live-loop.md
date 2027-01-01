@@ -10,7 +10,7 @@ older position is never shown.
 | Reading | The board changed and is being re-read, or it has not stopped changing yet. "Waiting for board" means tiles are placed but not submitted, or a tile is being dragged. "Aligning" means the board moved (zoom, pan, resize) and is being found again. |
 | Solving | The position is stable and confirmed; the search runs in the worker process. |
 | Ready | The cards show the top placements for exactly the position on screen. A **banner** under the cards says when a tile is unsure or a letter was settled by the word list; the cards stay live. |
-| Holding | You clicked a card (or chose it with Ctrl+Shift+1, 2 or 3). The suggestion and its ghost tiles stay frozen while you place your tiles. Tracking resumes by itself when the view shows another position, for example after the rack refills. |
+| Holding | You clicked a card (or chose it with Ctrl+Shift+1, 2 or 3). The suggestion and its ghost tiles stay frozen until the turn is over, while the tiles are [placed](overlay.md#a-click-places-the-play). On macOS TileLens moves them itself: Discord forbids automation of a normal account and can ban it for this, and the setting **Place the play that you click** turns it off. Tracking resumes by itself when the view shows another position, for example after the rack refills. |
 | Check tiles | Only for what cannot be worked around: a board size change, a rack tile with no readable letter, more clear copies of a letter than the set holds. The check dialog lists the squares that need an answer. The answers count only for the position that the dialog shows: if the position or the order of the rack changed while it was open, nothing is applied. |
 | Paused | Capturing is stopped and the search is cancelled. |
 | Game not visible | Capture failed (often a missing permission) or the board is not in view. |
@@ -53,7 +53,10 @@ When a tile is unclear the loop works in this order before it asks anything:
 ## Holding a suggestion
 
 Clicking a card selects it and holds it (`LiveController.hold_move`). While held, the loop only
-follows the board's position so the ghost tiles stay aligned; it does not recompute.
+follows the board's position so the ghost tiles stay aligned; it does not recompute. On macOS the
+click also moves the tiles of the play from your rack to the board. Discord forbids automation of a
+normal account and can ban it for this. The setting **Place the play that you click** turns placing
+off: a click then only holds.
 
 The hold ends after at least three looks in a row show a change. At least two of those looks
 must show a clear change, or the change must last 5 seconds. A look that fits the held position
@@ -86,7 +89,18 @@ These things do not end it:
 - a letter that the word list corrected, or a newly learned tile value
 
 If the board stays hidden for more than four seconds, the ghost tiles go and the hold stays.
-Clicking the held card again, Rescan or Pause also releases it.
+A look that fails with an error stops the hand if it moves tiles, and keeps the hold. The loop starts
+again without it after more than five such looks in a row, if the first of them was at least 0.5
+seconds ago. Tile values that were learned during a
+hold count after it. **Resume tracking** on the banner, Rescan or Pause also releases it.
+
+A click on the held card releases the hold only if TileLens has no tile left to move: every tile of
+the play lies on the board, you must choose the letter of a blank, or placing is off or not
+possible. In each other case that click moves the tiles that are left from your rack to the board,
+also if a shortcut or a key held the play. There is one exception: if TileLens stopped while a rack
+tile can still be selected in the game, the first click moves nothing, and the panel asks you to
+look at [that tile](overlay.md#a-click-places-the-play). Discord forbids automation of a normal account and can
+ban it for this. The setting **Place the play that you click** turns placing off.
 
 Every start and release is written, with its reason, to `events.log` in the data folder
 (`~/Library/Application Support/tilelens/` on macOS), so an unexpected release can be traced.
@@ -96,7 +110,9 @@ Every start and release is written, with its reason, to `events.log` in the data
 1. **Capture.** The selected region is captured 8 to 12 times a second (10 by default).
    After two quiet seconds it drops to four times a second in Ready and Check tiles, and to
    twice a second while the game is not visible. The first change brings the full rate back.
-   While a search runs it looks every 40 ms, so a finished result does not wait. Naming an
+   While it waits for the first plays it looks every 40 ms, so a finished result does not wait.
+   The longer list of plays wakes it through the result pipe, or is looked for every 40 ms where
+   there is no pipe to watch. A failed look is not repeated before the usual pause. Naming an
    unclear tile, Rescan, Resume and letting go of a held play make it look at once. Frames are
    never written to disk.
 2. **Change check.** A cheap pixel diff runs over the board and rack only. The timer, chat and
@@ -155,7 +171,7 @@ Every start and release is written, with its reason, to `events.log` in the data
      long as they lie there.
    - The rack can still show the tile that you hold. If what lies over an empty square has the color
      and the size of a rack tile, and nothing else changed, the loop also waits for up to 15
-     seconds.
+     seconds. After that, it looks for plays that leave that square out.
    - When the bag is empty, the rack stays short after a submit. The position then moves on if
      the new tiles, and no others, have the highlight of the last move.
    - Anything uncertain is worked around as described above; only what cannot be goes to

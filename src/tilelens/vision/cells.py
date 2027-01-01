@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 import cv2
 import numpy as np
@@ -223,6 +223,20 @@ def fill_of(mask: np.ndarray) -> float:
     h, w = mask.shape
     area = max((cv2.contourArea(c) for c in outline), default=0.0)
     return area / max(1, (w - 1) * (h - 1))
+
+
+def open_corners(mask: np.ndarray) -> tuple[int, ...]:
+    """How far the shape stays away from each corner of its box, along the nearer edge."""
+    most = max(3, round(0.18 * min(mask.shape)))
+
+    def run(line: np.ndarray) -> int:
+        return int(line.argmax()) if line[:most].any() else most
+
+    return tuple(
+        min(run(mask[y, ::x]), run(mask[::down, side]))
+        for y, down in ((0, 1), (-1, -1))
+        for x, side in ((1, 0), (-1, -1))
+    )
 
 
 def is_even(mask: np.ndarray) -> bool:
@@ -522,6 +536,7 @@ class Blob:
     crop: np.ndarray
     ring: np.ndarray
     fill: float = 1.0
+    corners: tuple[int, ...] = ()  # see open_corners
 
 
 STRIP = 64
@@ -584,7 +599,7 @@ def find_tile_blobs(
     near, changed = _near_mask(region, tile_lab, radius, entry)
     args = (size_range, native)
     if entry is not None and not changed and entry.get("args") == args:
-        return [Blob(b.rect, b.crop.copy(), b.ring.copy(), b.fill) for b in entry["blobs"]]
+        return [replace(b, crop=b.crop.copy(), ring=b.ring.copy()) for b in entry["blobs"]]
     near = cv2.morphologyEx(near, cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
     n, labels, stats, _ = cv2.connectedComponentsWithStats(near, connectivity=4)
     lo, hi = size_range
@@ -605,18 +620,13 @@ def find_tile_blobs(
         if native:
             n_px = max(8, round(native * 0.88))
             inner = cv2.resize(inner, (n_px, n_px), interpolation=cv2.INTER_AREA)
-        blobs.append(
-            Blob(
-                rect,
-                cv2.resize(inner, (CROP, CROP), interpolation=cv2.INTER_AREA),
-                ring,
-                fill_of((labels[y : y + h, x : x + w] == i).astype(np.uint8)),
-            )
-        )
+        shape = (labels[y : y + h, x : x + w] == i).astype(np.uint8)
+        inner = cv2.resize(inner, (CROP, CROP), interpolation=cv2.INTER_AREA)
+        blobs.append(Blob(rect, inner, ring, fill_of(shape), open_corners(shape)))
     blobs.sort(key=lambda b: b.rect[0])
     if entry is not None:
         entry["args"] = args
-        entry["blobs"] = [Blob(b.rect, b.crop.copy(), b.ring.copy(), b.fill) for b in blobs]
+        entry["blobs"] = [replace(b, crop=b.crop.copy(), ring=b.ring.copy()) for b in blobs]
     return blobs
 
 
@@ -626,9 +636,12 @@ def tiles_in_part(
     radius: float,
     places: list[tuple[float, float]],
     side: float,
+    row: tuple[float, float],
 ) -> int:
     """How many of these places (left, top) hold a tile that something hides in part: two or more
-    of its corners are in view, with the color of a tile inside and none beyond both edges."""
+    of its corners are in view, with the color of a tile inside and none beyond both edges. Before
+    and after the row (first and last left side) that can also be a played tile beside the rack, so
+    there three of its edges must be where a rack tile has them."""
     margin = round(0.2 * side)
     x0, y0 = (max(0, round(min(at)) - margin) for at in zip(*places, strict=True))
     x1, y1 = (round(max(at) + side) + margin for at in zip(*places, strict=True))
@@ -644,6 +657,34 @@ def tiles_in_part(
         return float(area.mean()) if area.size else 1.0
 
     inside, beyond = (0.08, 0.26), (-0.1, -0.03)
+
+    shapes = cv2.connectedComponentsWithStats(near, connectivity=4)[2][1:]
+
+    def exact(x, y, thin=False) -> bool:
+        near_by = max(2.0, 0.06 * side)
+        return any(
+            sum(
+                abs(a - b) <= (0.19 * side if thin and length > side / 2 else near_by)
+                for a, b, length in (
+                    (x - x0, u, w),
+                    (y - y0, v, h),
+                    (x - x0 + side, u + w, w),
+                    (y - y0 + side, v + h, h),
+                )
+            )
+            >= 3
+            for u, v, w, h, area in shapes
+            if not thin
+            or (
+                1 <= min(w, h) <= 0.25 * side
+                and area >= 0.45 * w * h
+                and u > 0
+                and v > 0
+                and u + w < near.shape[1]
+                and v + h < near.shape[0]
+            )
+        )
+
     found = 0
     for x, y in places:
         corners = sum(
@@ -653,7 +694,38 @@ def tiles_in_part(
             for right in (False, True)
             for low in (False, True)
         )
-        found += corners >= 2
+        inside_row = row[0] - side / 2 < x < row[1] + side / 2
+        if any(
+            0.7 * side <= max(w, h) <= 1.1 * side
+            and 2 <= min(w, h) <= 0.25 * side
+            and area == w * h
+            and not np.ptp(img[y0 + v : y0 + v + h, x0 + u : x0 + u + w], axis=(0, 1)).any()
+            and abs(u + w / 2 + x0 - x - side / 2) < 0.55 * side
+            and abs(v + h / 2 + y0 - y - side / 2) < 0.55 * side
+            for u, v, w, h, area in shapes
+        ):
+            continue
+        # A cover in the tile colour can extend beyond an edge while leaving two corners.
+        if (corners >= 2 and (inside_row or exact(x, y))) or exact(x, y, thin=True):
+            found += 1
+        else:
+            narrow = (0.06, 0.16)
+            clear = sum(
+                filled(x, y, (right, narrow), (low, narrow)) > 0.5
+                and filled(x, y, (right, beyond), (low, narrow)) < 0.2
+                and filled(x, y, (right, narrow), (low, beyond)) < 0.2
+                for right in (False, True)
+                for low in (False, True)
+            )
+            if clear >= 2 and any(
+                w >= side
+                and h >= side
+                and abs(u + w / 2 + x0 - x - side / 2) < 0.12 * side
+                and abs(v + h / 2 + y0 - y - side / 2) < 0.12 * side
+                and area > 0.8 * side**2
+                for u, v, w, h, area in shapes
+            ):
+                found += 1
     return found
 
 

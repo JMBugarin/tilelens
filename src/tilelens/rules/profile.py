@@ -31,6 +31,7 @@ _TOP_KEYS = {
     "tiles",
     "words",
     "appearance",
+    "placing",
 }
 _SECTION_KEYS = {
     "board": {"width", "height", "layout", "legend", "expand", "period"},
@@ -40,7 +41,11 @@ _SECTION_KEYS = {
     "tiles": {"values", "distribution"},
     "words": {"path"},
     "appearance": {"squares", "rack_zone", "rack_tile"},
+    "placing": {"tiles", "blank", "picker"},
 }
+TILE_WAYS = ("drag", "click")
+BLANK_WAYS = ("type", "click", "ask")
+NEAR_RACK = 2.0  # rack tiles; games put their play button beside the rack
 
 
 class ProfileError(ValueError):
@@ -71,6 +76,21 @@ class Appearance:
 
 
 @dataclass(frozen=True)
+class Placing:
+    """How the game takes tiles from a player.
+
+    `tiles`: drag them, or click the tile and then the square. `blank`: how the game learns the
+    letter of a blank: its key, a click in the game's list of letters, or the player answers.
+    `picker` has the place of each letter in that list, as (right, down) from the middle of the
+    full rack, in widths of a rack tile.
+    """
+
+    tiles: str = "drag"
+    blank: str = "type"
+    picker: dict[str, tuple[float, float]] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class Profile:
     name: str
     width: int
@@ -91,6 +111,7 @@ class Profile:
     core: tuple[int, int] = (0, 0)  # (height, width) of the board as the profile describes it
     word_list: Path | None = None
     appearance: Appearance | None = None
+    placing: Placing = field(default_factory=Placing)
     source: Path | None = None
     raw: dict[str, Any] = field(default_factory=dict, repr=False, compare=False)
 
@@ -129,7 +150,7 @@ class Profile:
         return 0 <= row < self.height and 0 <= col < self.width
 
     def fingerprint(self) -> str:
-        canon = {k: v for k, v in self.raw.items() if k != "words"}
+        canon = {k: v for k, v in self.raw.items() if k not in ("words", "placing")}
         if "board" in canon:
             # room for growth does not change how the game looks, so it keeps a calibration valid
             canon["board"] = {
@@ -257,6 +278,7 @@ def parse_profile(data: dict[str, Any], source: Path | None = None) -> Profile:
         errors.append("scoring.full_rack_tiles: cannot exceed rack.size")
 
     appearance = _parse_appearance(data.get("appearance"), set(legend), errors)
+    placing = _parse_placing(_table(data, "placing"), set(values or ()), errors)
 
     words = _table(data, "words")
     word_list = None
@@ -291,6 +313,7 @@ def parse_profile(data: dict[str, Any], source: Path | None = None) -> Profile:
         min_word_length=min_len,
         word_list=word_list,
         appearance=appearance,
+        placing=placing,
         source=source,
         raw=data,
     )
@@ -428,6 +451,49 @@ def _parse_appearance(raw, legend_keys: set[str], errors: list[str]) -> Appearan
         if rack_tile is None:
             errors.append('appearance.rack_tile: must be a color like "#A1B2C3"')
     return Appearance(squares, rack_zone, rack_tile)
+
+
+def _pair(raw: Any) -> tuple[float, float] | None:
+    ok = (
+        isinstance(raw, list)
+        and len(raw) == 2
+        and all(isinstance(v, int | float) and not isinstance(v, bool) for v in raw)
+    )
+    return (float(raw[0]), float(raw[1])) if ok else None
+
+
+def _parse_placing(raw: dict, alphabet: set[str], errors: list[str]) -> Placing:
+    tiles, blank = raw.get("tiles", "drag"), raw.get("blank", "type")
+    if tiles not in TILE_WAYS:
+        errors.append(f"placing.tiles: must be one of {', '.join(TILE_WAYS)}")
+    if blank not in BLANK_WAYS:
+        errors.append(f"placing.blank: must be one of {', '.join(BLANK_WAYS)}")
+    if blank != "click":
+        return Placing(tiles, blank)
+    table = raw.get("picker")
+    table = table if isinstance(table, dict) else {}
+    rows, first, step = table.get("rows"), _pair(table.get("first")), _pair(table.get("step"))
+    rows_ok = isinstance(rows, list) and all(isinstance(row, str) for row in rows)
+    if not rows_ok or first is None or step is None:
+        errors.append(
+            'placing.picker: required with blank = "click": rows (one string of letters per '
+            "row), first and step (each [right, down] in rack tile widths)"
+        )
+        return Placing(tiles, blank)
+    picker = {
+        letter: (first[0] + c * step[0], first[1] + r * step[1])
+        for r, row in enumerate(rows)
+        for c, letter in enumerate(row)
+        if letter != " "
+    }
+    if missing := alphabet - set(picker):
+        errors.append(f"placing.picker.rows: no place for {', '.join(sorted(missing))}")
+    if any(abs(down) < NEAR_RACK for _, down in picker.values()):
+        errors.append(
+            f"placing.picker: each row must be at least {NEAR_RACK:g} rack tiles above or below "
+            "the rack, where the game's own buttons are"
+        )
+    return Placing(tiles, blank, picker)
 
 
 def _parse_period(raw, expand, width, height, errors):

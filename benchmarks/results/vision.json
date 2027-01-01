@@ -35,8 +35,8 @@
           "wrong_without_a_question": 0
         },
         "calibration_s": 0.34,
-        "read_median_ms": 24.8,
-        "read_worst_ms": 30.5,
+        "read_median_ms": 23.8,
+        "read_worst_ms": 28.9,
         "silent_error_examples": []
       },
       "with_tentative_tiles": {
@@ -63,8 +63,8 @@
           "wrong_without_a_question": 0
         },
         "calibration_s": 0.17,
-        "read_median_ms": 23.4,
-        "read_worst_ms": 28.8,
+        "read_median_ms": 24.1,
+        "read_worst_ms": 28.5,
         "silent_error_examples": []
       },
       "with_eight_calibration_screens": {
@@ -90,9 +90,9 @@
           "asked_about": 0,
           "wrong_without_a_question": 0
         },
-        "calibration_s": 0.43,
-        "read_median_ms": 24.5,
-        "read_worst_ms": 31.0,
+        "calibration_s": 0.44,
+        "read_median_ms": 24.2,
+        "read_worst_ms": 30.7,
         "silent_error_examples": []
       }
     },
@@ -121,9 +121,9 @@
           "asked_about": 10,
           "wrong_without_a_question": 0
         },
-        "calibration_s": 0.16,
-        "read_median_ms": 22.9,
-        "read_worst_ms": 27.9,
+        "calibration_s": 0.17,
+        "read_median_ms": 23.2,
+        "read_worst_ms": 29.3,
         "silent_error_examples": []
       },
       "with_tentative_tiles": {
@@ -149,9 +149,9 @@
           "asked_about": 1,
           "wrong_without_a_question": 0
         },
-        "calibration_s": 0.16,
-        "read_median_ms": 23.3,
-        "read_worst_ms": 30.1,
+        "calibration_s": 0.17,
+        "read_median_ms": 23.5,
+        "read_worst_ms": 28.4,
         "silent_error_examples": []
       },
       "with_eight_calibration_screens": {
@@ -177,9 +177,9 @@
           "asked_about": 0,
           "wrong_without_a_question": 0
         },
-        "calibration_s": 0.46,
-        "read_median_ms": 23.3,
-        "read_worst_ms": 28.6,
+        "calibration_s": 0.47,
+        "read_median_ms": 24.0,
+        "read_worst_ms": 30.8,
         "silent_error_examples": []
       }
     },
@@ -209,8 +209,8 @@
           "wrong_without_a_question": 0
         },
         "calibration_s": 0.19,
-        "read_median_ms": 24.6,
-        "read_worst_ms": 31.9,
+        "read_median_ms": 24.1,
+        "read_worst_ms": 29.8,
         "silent_error_examples": []
       },
       "with_tentative_tiles": {
@@ -236,9 +236,9 @@
           "asked_about": 0,
           "wrong_without_a_question": 0
         },
-        "calibration_s": 0.18,
-        "read_median_ms": 23.7,
-        "read_worst_ms": 28.6,
+        "calibration_s": 0.19,
+        "read_median_ms": 24.5,
+        "read_worst_ms": 29.2,
         "silent_error_examples": []
       },
       "with_eight_calibration_screens": {
@@ -264,9 +264,9 @@
           "asked_about": 0,
           "wrong_without_a_question": 0
         },
-        "calibration_s": 0.5,
-        "read_median_ms": 25.2,
-        "read_worst_ms": 33.2,
+        "calibration_s": 0.51,
+        "read_median_ms": 24.2,
+        "read_worst_ms": 30.7,
         "silent_error_examples": []
       }
     },
@@ -296,8 +296,8 @@
           "wrong_without_a_question": 0
         },
         "calibration_s": 0.13,
-        "read_median_ms": 18.0,
-        "read_worst_ms": 28.2,
+        "read_median_ms": 18.4,
+        "read_worst_ms": 24.2,
         "silent_error_examples": []
       },
       "with_tentative_tiles": {
@@ -325,7 +325,7 @@
         },
         "calibration_s": 0.13,
         "read_median_ms": 17.8,
-        "read_worst_ms": 23.1,
+        "read_worst_ms": 21.4,
         "silent_error_examples": []
       },
       "with_eight_calibration_screens": {
@@ -351,9 +351,9 @@
           "asked_about": 17,
           "wrong_without_a_question": 0
         },
-        "calibration_s": 0.35,
-        "read_median_ms": 18.9,
-        "read_worst_ms": 23.9,
+        "calibration_s": 0.34,
+        "read_median_ms": 18.4,
+        "read_worst_ms": 22.2,
         "silent_error_examples": []
       }
     },
@@ -383,7 +383,7 @@
           "wrong_without_a_question": 0
         },
         "calibration_s": 0.17,
-        "read_median_ms": 23.6,
+        "read_median_ms": 24.3,
         "read_worst_ms": 30.1,
         "silent_error_examples": []
       },
@@ -410,9 +410,9 @@
           "asked_about": 16,
           "wrong_without_a_question": 0
         },
-        "calibration_s": 0.18,
-        "read_median_ms": 26.2,
-        "read_worst_ms": 34.3,
+        "calibration_s": 0.17,
+        "read_median_ms": 23.8,
+        "read_worst_ms": 28.5,
         "silent_error_examples": []
       },
       "with_eight_calibration_screens": {
@@ -438,9 +438,9 @@
           "asked_about": 0,
           "wrong_without_a_question": 0
         },
-        "calibration_s": 0.44,
-        "read_median_ms": 24.0,
-        "read_worst_ms": 29.2,
+        "calibration_s": 0.43,
+        "read_median_ms": 24.4,
+        "read_worst_ms": 30.1,
         "silent_error_examples": []
       }
     },
@@ -470,8 +470,8 @@
           "wrong_without_a_question": 0
         },
         "calibration_s": 0.19,
-        "read_median_ms": 24.1,
-        "read_worst_ms": 33.1,
+        "read_median_ms": 24.0,
+        "read_worst_ms": 29.2,
         "silent_error_examples": []
       },
       "with_tentative_tiles": {
@@ -497,9 +497,9 @@
           "asked_about": 3,
           "wrong_without_a_question": 0
         },
-        "calibration_s": 0.19,
-        "read_median_ms": 23.4,
-        "read_worst_ms": 28.2,
+        "calibration_s": 0.2,
+        "read_median_ms": 24.0,
+        "read_worst_ms": 28.7,
         "silent_error_examples": []
       },
       "with_eight_calibration_screens": {
@@ -525,9 +525,9 @@
           "asked_about": 10,
           "wrong_without_a_question": 0
         },
-        "calibration_s": 0.5,
-        "read_median_ms": 25.1,
-        "read_worst_ms": 33.9,
+        "calibration_s": 0.51,
+        "read_median_ms": 23.9,
+        "read_worst_ms": 29.6,
         "silent_error_examples": []
       }
     },
@@ -556,9 +556,9 @@
           "asked_about": 10,
           "wrong_without_a_question": 0
         },
-        "calibration_s": 0.25,
-        "read_median_ms": 24.2,
-        "read_worst_ms": 32.1,
+        "calibration_s": 0.22,
+        "read_median_ms": 24.8,
+        "read_worst_ms": 30.8,
         "silent_error_examples": []
       },
       "with_tentative_tiles": {
@@ -585,8 +585,8 @@
           "wrong_without_a_question": 0
         },
         "calibration_s": 0.22,
-        "read_median_ms": 24.6,
-        "read_worst_ms": 31.8,
+        "read_median_ms": 25.0,
+        "read_worst_ms": 30.9,
         "silent_error_examples": []
       },
       "with_eight_calibration_screens": {
@@ -612,9 +612,9 @@
           "asked_about": 8,
           "wrong_without_a_question": 0
         },
-        "calibration_s": 0.72,
-        "read_median_ms": 28.7,
-        "read_worst_ms": 48.1,
+        "calibration_s": 0.6,
+        "read_median_ms": 24.8,
+        "read_worst_ms": 30.1,
         "silent_error_examples": []
       }
     },
@@ -643,9 +643,9 @@
           "asked_about": 18,
           "wrong_without_a_question": 0
         },
-        "calibration_s": 0.19,
-        "read_median_ms": 25.5,
-        "read_worst_ms": 31.7,
+        "calibration_s": 0.17,
+        "read_median_ms": 23.4,
+        "read_worst_ms": 29.3,
         "silent_error_examples": []
       },
       "with_tentative_tiles": {
@@ -671,9 +671,9 @@
           "asked_about": 9,
           "wrong_without_a_question": 0
         },
-        "calibration_s": 0.19,
-        "read_median_ms": 23.7,
-        "read_worst_ms": 29.9,
+        "calibration_s": 0.17,
+        "read_median_ms": 23.5,
+        "read_worst_ms": 28.7,
         "silent_error_examples": []
       },
       "with_eight_calibration_screens": {
@@ -699,9 +699,9 @@
           "asked_about": 10,
           "wrong_without_a_question": 0
         },
-        "calibration_s": 0.46,
-        "read_median_ms": 23.7,
-        "read_worst_ms": 30.1,
+        "calibration_s": 0.45,
+        "read_median_ms": 23.4,
+        "read_worst_ms": 28.8,
         "silent_error_examples": []
       }
     }
@@ -712,10 +712,10 @@
       "calibration_screens_not_read": 0,
       "views_not_found": 10,
       "views_without_a_position": 0,
-      "tiles": 1470,
+      "tiles": 1469,
       "tiles_doubted_by_the_reader": 232,
-      "tiles_asked_about": 214,
-      "tiles_in_view_not_read": 111,
+      "tiles_asked_about": 213,
+      "tiles_in_view_not_read": 108,
       "tiles_wrong_without_a_question": 0,
       "tiles_shown_as_empty_squares": 0,
       "blanks": 44,
@@ -728,10 +728,10 @@
       "calibration_screens_not_read": 0,
       "views_not_found": 7,
       "views_without_a_position": 0,
-      "tiles": 1509,
-      "tiles_doubted_by_the_reader": 36,
-      "tiles_asked_about": 15,
-      "tiles_in_view_not_read": 289,
+      "tiles": 1514,
+      "tiles_doubted_by_the_reader": 37,
+      "tiles_asked_about": 16,
+      "tiles_in_view_not_read": 278,
       "tiles_wrong_without_a_question": 0,
       "tiles_shown_as_empty_squares": 0,
       "blanks": 45,
@@ -808,7 +808,7 @@
       "calibration_screens_not_read": 0,
       "views_not_found": 5,
       "views_without_a_position": 0,
-      "tiles": 1542,
+      "tiles": 1541,
       "tiles_doubted_by_the_reader": 219,
       "tiles_asked_about": 56,
       "tiles_in_view_not_read": 109,
@@ -824,10 +824,10 @@
       "calibration_screens_not_read": 0,
       "views_not_found": 7,
       "views_without_a_position": 0,
-      "tiles": 1513,
-      "tiles_doubted_by_the_reader": 212,
-      "tiles_asked_about": 102,
-      "tiles_in_view_not_read": 216,
+      "tiles": 1514,
+      "tiles_doubted_by_the_reader": 216,
+      "tiles_asked_about": 99,
+      "tiles_in_view_not_read": 208,
       "tiles_wrong_without_a_question": 1,
       "tiles_shown_as_empty_squares": 0,
       "blanks": 47,
@@ -841,10 +841,10 @@
     "calibration_screens_not_read": 12,
     "views_not_found": 40,
     "views_without_a_position": 0,
-    "tiles": 9076,
-    "tiles_doubted_by_the_reader": 760,
-    "tiles_asked_about": 412,
-    "tiles_in_view_not_read": 2333,
+    "tiles": 9080,
+    "tiles_doubted_by_the_reader": 765,
+    "tiles_asked_about": 409,
+    "tiles_in_view_not_read": 2311,
     "tiles_wrong_without_a_question": 2,
     "tiles_shown_as_empty_squares": 1,
     "blanks": 275,

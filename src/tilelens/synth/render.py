@@ -352,7 +352,8 @@ def render(scene: Scene) -> tuple[np.ndarray, dict]:
             prem = p.premium_at(r, c)
             sq_fill = (250, 250, 250) if prem is None else _premium_color(theme, prem)
             sq_label = None if prem is None else _premium_label(prem)
-        draw_tile(img, rect, letter, blank, state, theme, p, alpha, sq_fill, sq_label)
+        color = theme.rack_letter if state == TENTATIVE else None
+        draw_tile(img, rect, letter, blank, state, theme, p, alpha, sq_fill, sq_label, color)
         board_labels[r][c] = {"letter": letter, "blank": blank, "state": state}
 
     rx, ry, rw, rh = geo.rack

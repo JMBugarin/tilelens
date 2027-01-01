@@ -91,6 +91,7 @@ MODES = (
         "Nothing is drawn over the game. Plays show in the panel and in the preview here.",
     ),
 )
+BAN_WARNING = "Discord forbids automation of a normal account and can ban it for this."
 GUIDES = (("auto", "Auto"), ("always", "Always"), ("off", "Off"))
 THEMES = (("auto", "Auto"), ("light", "Light"), ("dark", "Dark"))
 SHORTCUT_LABELS = {
@@ -671,7 +672,9 @@ class MainWindow(GlassWindow):
         lay.setSpacing(Space.S)
         lay.addWidget(Label("Set up TileLens", "title"))
         self.setup_intro = Label(
-            "TileLens only watches your screen. It never clicks or types.",
+            "TileLens watches your screen and shows plays. When you click a play, it moves the "
+            f"tiles to the board. You press the game's play button. {BAN_WARNING} You can turn "
+            "this off in the settings.",
             "body",
             "secondary",
             wrap=True,
@@ -763,6 +766,19 @@ class MainWindow(GlassWindow):
         )
         self.hide_btn = Switch(True, "Show suggestions on the board")
         card.add_row(Row("Show suggestions on the board", "", self.hide_btn))
+        self.place_switch = Switch(True, "Place the play that you click")
+        self.place_row = card.add_row(
+            Row(
+                "Place the play that you click",
+                "Moves its tiles from your rack to the board. You press the game's play button. "
+                + BAN_WARNING,
+                self.place_switch,
+            )
+        )
+        hand = getattr(self.session, "hand", None)
+        if hand is not None and not hand.available:
+            self.place_switch.setEnabled(False)
+            self.place_row.set_caption("Not available on this system.")
         self.compact_switch = Switch(False, "Compact panel")
         card.add_row(
             Row(
@@ -876,6 +892,7 @@ class MainWindow(GlassWindow):
         self.theme.key_changed.connect(self.set_appearance)
         self.motion_switch.toggled.connect(self.set_motion_reduced)
         self.compact_switch.toggled.connect(self.set_panel_compact)
+        self.place_switch.toggled.connect(self.set_place_on_click)
         self.reset_panel_btn.clicked.connect(self.reset_panel_position)
         self.preview_section.toggled.connect(lambda _on: self.queue_fit())
         self.shortcuts_section.toggled.connect(lambda _on: self.queue_fit())
@@ -920,6 +937,7 @@ class MainWindow(GlassWindow):
             self.theme,
             self.motion_switch,
             self.compact_switch,
+            self.place_switch,
             self.hide_btn,
         ):
             self.mode.set_current_key(st.overlay_mode)
@@ -927,6 +945,7 @@ class MainWindow(GlassWindow):
             self.theme.set_current_key(st.appearance)
             self.motion_switch.setChecked(st.reduce_motion)
             self.compact_switch.setChecked(st.panel_compact)
+            self.place_switch.setChecked(st.place_on_click)
             self.hide_btn.setChecked(not self.session.preview_hidden)
         self._show_mode_caption()
         self._show_game()
@@ -1042,6 +1061,14 @@ class MainWindow(GlassWindow):
         self.session.refresh_panel()
         self._change("panel_compact")
 
+    def set_place_on_click(self, on: bool) -> None:
+        self.session.settings.place_on_click = bool(on)
+        with quiet(self.place_switch):
+            self.place_switch.setChecked(bool(on))
+        if not on:
+            self.session.turn_placing_off()
+        self._change("place_on_click")
+
     def reset_panel_position(self) -> None:
         self.session.settings.panel_offset = None
         panel = self.session.panel
@@ -1130,6 +1157,8 @@ class MainWindow(GlassWindow):
         if snap is None or snap.status != Status.READY or snap.result is None:
             return ""
         if not moves:
+            if not snap.result.complete:
+                return "Search incomplete"
             return snap.detail or "No legal placement"
         label = snap.result.label.capitalize()
         if snap.coverage == Coverage.PARTIAL:

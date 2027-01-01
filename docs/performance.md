@@ -1,7 +1,9 @@
 # Performance
 
 All numbers in this file were measured on one machine, and other hardware will give
-different results. The raw JSON output lives in `benchmarks/results/`.
+different results. The raw JSON output of the runs in the tables lives in `benchmarks/results/`.
+The raw output of some second runs and of some runs of older versions was not kept: the text gives
+their numbers and names no file.
 
 Hardware: Apple M5 Pro, 24 GB, macOS 26.6, Python 3.13.16.
 
@@ -147,6 +149,10 @@ the end of the longer search to an enabled next arrow was 0.82 ms with the wake 
 85.82 ms without it. The slowest wake took 1.03 ms in [20 pairs](../benchmarks/results/panel-delivery-pipe.json)
 on one unchanged offscreen board. These times exclude display refresh.
 
+The wake needs the first three plays on show. The search starts one frame before a position is
+confirmed, so on a fast board the longer list is often ready first. It then waits for the look
+that confirms the position, at most one interval of the loop (125 ms at 8 Hz) and that look.
+
 ### Reproduce the paired runs
 
 Run each command separately on a quiet machine. The driver loads each revision from its
@@ -211,7 +217,7 @@ worst.
   seed can differ by some tens of milliseconds. An opponent's move fades in, and its tiles read
   the same before the last animation frame. The count starts earlier then, so these changes can
   take less than 200 ms.
-- Reading takes 17 to 23 ms per frame ([vision](vision.md#measured-accuracy)) and the search takes a
+- Reading takes 18 to 25 ms per frame ([vision](vision.md#measured-accuracy)) and the search takes a
   few ms on the demo list. The search starts on the second equal frame, so its result is usually
   ready at the third.
 - In the slowest change of seed 3, a rack tile is unclear. The benchmark answers the question

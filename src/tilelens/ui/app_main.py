@@ -6,6 +6,7 @@ from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import QApplication, QMenu, QSystemTrayIcon
 
 from tilelens.capture.source import CallableSource
+from tilelens.placing.hand import get_hand
 from tilelens.platforms import UnsupportedPlatform, get_adapter
 from tilelens.synth.game import calibration_samples
 from tilelens.ui import notify
@@ -59,16 +60,19 @@ class App:
         self.appearance = install_design(settings)
         self.fake = None
         adapter = None
+        hand = get_hand()
         if demo:
             from tilelens.ui.fakegame import FakeGameWindow
 
             self.fake = FakeGameWindow(seed=demo_seed)
             self.fake.show()
+            hand.include(int(self.fake.winId()))
             self.session = LiveSession(
                 settings,
                 adapter=None,
                 source=CallableSource(self.fake.current_frame),
                 region_provider=self.fake.capture_region,
+                hand=hand,
             )
         else:
             try:
@@ -76,7 +80,7 @@ class App:
             except UnsupportedPlatform as exc:
                 print(exc, file=sys.stderr)
                 raise SystemExit(2) from None
-            self.session = LiveSession(settings, adapter=adapter)
+            self.session = LiveSession(settings, adapter=adapter, hand=hand)
         self.session.appearance = self.appearance
         self.session.settings_changed.connect(self._settings_changed)
         self.window = MainWindow(self.session)

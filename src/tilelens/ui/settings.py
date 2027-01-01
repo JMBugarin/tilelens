@@ -67,6 +67,7 @@ class Settings:
     overlay_mode: str = "exclude"
     appearance: str = "auto"
     guides: str = "auto"
+    place_on_click: bool = True  # a click on a play moves its tiles to the game's board
     reduce_motion: bool = False
     panel_compact: bool = False
     panel_offset: dict | None = None
@@ -114,6 +115,8 @@ class Settings:
             self.appearance = "auto"
         if self.guides not in GUIDE_MODES:
             self.guides = "auto"
+        if not isinstance(self.place_on_click, bool):
+            self.place_on_click = True
         if not isinstance(self.reduce_motion, bool):
             self.reduce_motion = False
         if not isinstance(self.panel_compact, bool):

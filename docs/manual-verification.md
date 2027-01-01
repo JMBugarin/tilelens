@@ -18,6 +18,18 @@ is missing**, asks macOS to show its prompt once, and captures nothing. It check
 two seconds, so granting it while TileLens is open is picked up after a relaunch of the
 terminal.
 
+## Accessibility permission (macOS)
+
+TileLens needs it only to [put a play on the board](overlay.md#a-click-places-the-play). Without it
+a click on a play holds the play and moves nothing. Discord forbids automation of a normal account
+and can ban it for this. With **Place the play that you click** off in the settings, TileLens moves
+no tile and does not ask for this permission.
+
+1. Click a play. macOS asks once, and the panel has an **Open Settings** button.
+2. In **System Settings > Privacy & Security > Accessibility**, turn on the app that launches
+   TileLens: your terminal, or TileLens.app.
+3. Click the play again. If nothing moves, quit and reopen that app.
+
 ## What was verified during development
 
 On an Apple M5 Pro with macOS 26.6 and Python 3.13.16:
@@ -35,6 +47,44 @@ On an Apple M5 Pro with macOS 26.6 and Python 3.13.16:
   is fixed and covered by tests.
 - **Sharing type.** A real Cocoa overlay window reported sharing type "none" after
   `exclude_from_capture`.
+
+## The first game with placing
+
+Discord forbids automation of a normal account and can ban it for this. Use a private game. So far
+placing was used in one real game, where it laid 13 plays. You submit each turn yourself. The setting **Place the
+play that you click** turns placing off.
+
+Try it without Discord first: `uv run tilelens demo`, then click a card. The tiles must move from
+the rack to the board of the fake game.
+
+Then, in the real game, on your turn:
+
+1. **Hover.** Point at each card while the game has the focus. The board shows that play. Point
+   away: the play that was on show comes back.
+2. **A play without a blank.** Click its card and take your hand off the mouse. Each tile must
+   land on its ghost tile, the pointer must go back, and the game must not submit the play.
+   Outlines and flying pieces must not stop it. If the larger PLAY button or the speech bubble
+   hides a square that just got a tile, the panel must ask you to check that square. Measure a
+   play of five tiles: about six seconds is normal.
+   - If no tile leaves the rack, set `tiles = "click"` under `[placing]` in the profile and try
+     again.
+   - If the panel says that a tile did not land although it did, note the text.
+3. **Your turn to submit.** Press the game's play button. The panel must resume by itself when your
+   rack refills.
+4. **Stop.** Click a card and move the mouse while a tile is in the air. The tile must go back to
+   the rack, and no tile may stick to the pointer. Do the same with Escape and with a mouse button.
+   Click the card again: the other tiles must follow.
+5. **Double-click** a card. The tiles must move as after one click, and the game must not react to
+   the second one.
+6. **A tile of your own.** Lay one tile beside the play by hand, then click a card. No tile may
+   move, and the panel must ask you to take yours back.
+7. **A play with a blank.** Look at how the game asks for the letter. TileLens presses the key of
+   the letter. If the game does not take it, choose the letter yourself, and set `blank = "ask"`
+   in the profile. If the game shows a
+   [list of letters](profile-format.md#a-list-of-letters-for-blanks), note how it looks: TileLens
+   does not click in a list that it cannot see.
+8. **Two equal letters** in one play, and a zoomed board. Each tile must land on its square.
+9. **Off.** Turn off **Place the play that you click** in the settings. A click must only hold.
 
 ## Please verify by hand
 

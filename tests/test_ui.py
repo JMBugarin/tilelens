@@ -12,6 +12,7 @@ pytest.importorskip("PySide6.QtWidgets", exc_type=ImportError)
 
 from PySide6.QtCore import QPoint, QPointF, Qt  # noqa: E402
 from PySide6.QtGui import QImage, QMouseEvent, QPainter  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication  # noqa: E402
 
 from tilelens.capture.source import CallableSource  # noqa: E402
@@ -422,7 +423,7 @@ def test_glass_panel_cards_and_states(qapp, calibration, tmp_path):
     assert panel.updated.text() == "Updated just now"
     got = []
     panel.card_clicked.connect(got.append)
-    panel.cards[2].click()
+    QTest.mouseClick(panel.cards[2], Qt.MouseButton.LeftButton)
     assert got == [2]
     from dataclasses import replace
 

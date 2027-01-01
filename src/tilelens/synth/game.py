@@ -16,11 +16,14 @@ import numpy as np
 from tilelens.rules.board import Board, Tile
 from tilelens.rules.profile import BLANK
 from tilelens.solver.selfplay import full_bag
-from tilelens.synth.render import COMMITTED, RECENT, TENTATIVE, Scene, layout, render
+from tilelens.synth.render import COMMITTED, RECENT, TENTATIVE, Scene, draw_tile, layout, render
 from tilelens.synth.scenes import demo_engine
 
 
 class FakeGame:
+    LETTER_ROWS = ("ABCDEFGHI", "JKLMNOPQR", "STUVWXYZ")
+    LETTERS_FIRST, LETTERS_STEP = (-4.4, -8.0), (1.1, 1.2)  # in rack tiles from the rack's middle
+
     def __init__(
         self,
         seed: int = 0,
@@ -42,6 +45,11 @@ class FakeGame:
         self.tentative: dict[tuple[int, int], tuple[str, bool]] = {}
         self.fade: dict[tuple[int, int], float] = {}
         self.drag: tuple[float, float, str] | None = None
+        self.closes_gaps = False
+        self.lists_letters = False  # asks for a blank's letter with a list, else with a key
+        self.naming: tuple[int, int] | None = None  # the square of a blank without a letter
+        self.taken: int | None = None  # the rack slot of the tile in the hand
+        self.picked = False  # that tile was clicked, not dragged
         self.seconds = 120
         self.chat: list[str] = []
         self.scores = [0, 0]
@@ -84,7 +92,78 @@ class FakeGame:
         )
 
     def frame(self) -> np.ndarray:
-        return render(self.scene())[0]
+        img = render(self.scene())[0]
+        if self.naming is not None and self.lists_letters:
+            theme = self.scene().theme_obj
+            for letter, (x, y) in self.letter_places().items():
+                w = self.geometry.rack_slots[0][2]
+                rect = (round(x - w / 2), round(y - w / 2), w, w)
+                draw_tile(img, rect, letter, False, COMMITTED, theme, self.profile)
+        return img
+
+    def letter_places(self) -> dict[str, tuple[float, float]]:
+        """The middle of each letter in the list that names a blank."""
+        x, y, w, h = self.geometry.rack
+        size = self.geometry.rack_slots[0][2]
+        (fx, fy), (dx, dy) = self.LETTERS_FIRST, self.LETTERS_STEP
+        return {
+            letter: (x + w / 2 + (fx + c * dx) * size, y + h / 2 + (fy + r * dy) * size)
+            for r, row in enumerate(self.LETTER_ROWS)
+            for c, letter in enumerate(row)
+        }
+
+    # a player at the mouse and the keyboard
+
+    def press(self, x: float, y: float) -> None:
+        if self.naming is not None:
+            size = self.geometry.rack_slots[0][2] / 2
+            for letter, (lx, ly) in self.letter_places().items():
+                if self.lists_letters and abs(x - lx) < size and abs(y - ly) < size:
+                    self.name_blank(letter)
+            return
+        if self.picked:
+            self._put_down(x, y)
+            return
+        for slot, (sx, sy, sw, sh) in enumerate(self.geometry.rack_slots):
+            inside = sx <= x < sx + sw and sy <= y < sy + sh
+            if inside and slot < len(self.rack) and self.rack[slot] is not None:
+                self.taken = slot
+
+    def carry(self, x: float, y: float) -> None:
+        if self.taken is None or self.picked:
+            return
+        letter = self.rack[self.taken] if self.drag is None else self.drag[2]
+        self.rack[self.taken] = None
+        self.drag = (x, y, "" if letter == BLANK else letter)
+
+    def release(self, x: float, y: float) -> None:
+        if self.taken is None or self.picked:
+            return
+        if self.drag is None:
+            self.picked = True
+        else:
+            self._put_down(x, y)
+
+    def _put_down(self, x: float, y: float) -> None:
+        letter = (self.drag[2] or BLANK) if self.drag is not None else self.rack[self.taken]
+        ox, oy = self.geometry.origin
+        square = (int((y - oy) // self.geometry.pitch), int((x - ox) // self.geometry.pitch))
+        free = self.board.in_bounds(*square) and not self.board.occupied(*square)
+        if free and square not in self.tentative:
+            self.rack[self.taken] = None
+            self.tentative[square] = ("", True) if letter == BLANK else (letter, False)
+            self.naming = square if letter == BLANK else None
+            if self.closes_gaps:
+                left = [t for t in self.rack if t is not None]
+                self.rack = left + [None] * (self.profile.rack_size - len(left))
+        else:
+            self.rack[self.taken] = letter
+        self.drag, self.taken, self.picked = None, None, False
+
+    def name_blank(self, letter: str) -> None:
+        if self.naming is not None and letter in self.profile.alphabet:
+            self.tentative[self.naming] = (letter, True)
+            self.naming = None
 
     # helpers
 

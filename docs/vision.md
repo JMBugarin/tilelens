@@ -147,10 +147,10 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   it moves the lines in all of them. So the lines in at least half of the squares must be in place.
   Weak noise and another brightness move no lines. Strong noise, or a picture that was scaled
   once more, can start a search on each look.
-- **What is read.** Only squares fully on screen are read. A square that is covered by a
-  panel, a popup or the floating rack, or whose glyph runs off the square, is marked unseen
-  rather than empty. The search treats unseen squares as unavailable, so suggestions are the
-  best among the visible squares.
+- **What is read.** Only squares fully on screen are read. The reader marks a square unseen when it
+  detects a panel, popup or floating rack over it or its glyph runs off the square. A small
+  overlap can fall outside the fitted grid square and go undetected. The search treats unseen
+  squares as unavailable, so suggestions are the best among the visible squares.
 - **Panels and other windows.** Where dark or foreign colors show again and again, TileLens
   keeps the place on the screen for some looks. A square there is read only if its picture is
   the same as at the look before. So a video, or the board that moves under a panel, is not
@@ -182,21 +182,62 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
 - **Not a tile.** The answer is kept with the calibration: the shape, its color, the color
   under it, its square and its place on the screen. The same picture is then left out when the
   board moves, at another zoom and in the next game. A picture that clearly matches a letter is
-  a tile all the same, unless it is the one that the answer was about. Rescan deletes these
-  answers.
+  a tile all the same, unless it is the one that the answer was about. At that place of the rack
+  the rest of a covered picture is no tile either, unless a whole letter is there. Rescan deletes
+  these answers.
 - **When the calibration file is written.** Each answer in the panel or in the correction grid
   goes to the file at once, and so does a Rescan. What TileLens learns from play goes there at
   most every 5 seconds, and when TileLens quits or loads another profile or word list. The end
   of a game, which takes the named squares away, goes there in the same way.
+  If a write fails, TileLens keeps the changes in memory for that file and profile. It retries
+  before loading that calibration again and on quit. Changes still unwritten at quit are lost.
 - **The game's own icons.** A shape counts as a rack tile only if it fills its box like a tile
-  and has the size of the rack tiles that were seen before. A row of played tiles is not the
-  rack if another row is there. On the board, a color that runs across the edge of a square
-  belongs to something that lies over the board. A letter on it is no tile. A tile that it
-  hides in part is not read, and suggestions avoid that square until it is clear. The border of
-  the board or a tile beside it can have that color too. So this rule does not apply to a clear
-  letter with its value, or to a tile that shows its whole outline.
+  and has the size of the rack tiles that were seen before. On the board, a color that runs
+  across the edge of a square belongs to something that lies over the board. A letter on it is
+  no tile. A tile that it hides in part is not read, and suggestions avoid that square until it
+  is clear. The border of the board or a tile beside it can have that color too. So this rule
+  does not apply to a clear letter with its value, or to a tile that shows its whole outline.
   A letter on a shape that is smaller than 0.8 of a square, with the empty square around it, is on
   a tile in your hand. It is not read either.
+- **The places of the rack.** A rack that floats over a zoomed board can look like a word on it,
+  and a word can look like a rack. So TileLens remembers where the rack tiles lay, measured from
+  the picture and from the board. While the board stays, it looks for tiles at all places that this
+  rack can have, also behind a gap. A row that fills squares is the rack if a tile lies at one of
+  these places, or if its step is not the step of the squares. A row as long and as large as a
+  whole rack counts if its step is nearer to the step of the rack. Three tiles beside the squares
+  that lie elsewhere show that the rack has a new place. One or two count only if they have the
+  size of a rack tile. If the window has another size, the places scale with it, and only tiles of
+  exactly the new size count there. A first rack that can also be a word gives no place to remember.
+- **Something over the rack.** Each rack tile must show by itself that nothing hides a part of it,
+  because one cover can cut most of the row. Its four corners are open and alike, and it is about
+  as wide as it is high. An empty tile must have corners as round as those of the tiles with a
+  letter. A tile that was seen before must also have kept its edges. It is cut if one edge moved
+  inward by two pixels or more, the other three did not move, and the corners on that side are less
+  round or too small to tell it. If the rack is drawn in another size, more than one edge moves or
+  the corners stay round, so its tiles stay in play. All tiles that fail are left out.
+- **The number of covered tiles.** TileLens remembers which places of the rack had a tile. Such a
+  place counts as covered if it has no tile in play and at least a twentieth of it still has the
+  color of a tile. So one bar over several tiles counts each of them. A place that shows only the
+  color of the rack has lost its tile. A place with the answer "Not a tile" does not count.
+- **A covered rack while the board moves.** If no whole tile is in view after the board moved, the
+  rack is at its old place or it moved with the board. TileLens keeps a picture of each tile from
+  when it was whole. At least a tenth of the lines of one tile, its outline and its letter, must be
+  at one of the two places, and some of them must run up and some across. If neither place shows
+  that, the rack is gone and nothing counts.
+- **A rack that changes its size.** TileLens remembers where the rack was in each size in which it
+  read it. A tile that is too small for the last size is in the rack if it has one of the older
+  sizes and lies at the place that belongs to it.
+- **Squares under the rack.** The backing of the rack hides a square only if it ends on all sides
+  and the tiles lie in its middle. If its color goes on into the area beside the board, at most a
+  quarter of a tile around the tiles counts.
+- **Played tiles beside the rack.** The rack, or the edge of the picture, can hide one side of a
+  played tile. Such a shape counts as a tile on the board if it would fill a square when it was
+  whole. The outline of a new word makes its tiles look smaller, so a row of smaller shapes in the
+  middle of squares is a word too. A shape that the search zone cuts does not count. A rack has no
+  more places than it can hold tiles, so a played tile one step before the first place is not in it.
+  A tile on a square that is smaller than the rack tiles on both sides is not in it either.
+  A red premium square has nearly the color of a rack tile. A shape that fills such a square is a
+  rack tile only if its own color is nearer to the rack tiles than to the square.
 - **Which letters are offered.** `src/tilelens/vision/answers.py` puts every letter in order by
   its likeness to the stock-font shapes. A letter that this game has shown before would match
   its own shape almost exactly, so a lower match counts against it. A letter that makes no word
@@ -301,7 +342,7 @@ wrong. The others are flagged, and one answer teaches the letter.
   board only: 12 in slate and 3 in apricot.
 - A second run per theme with tentative tiles on the board found no tentative tile read as
   played.
-- Reading a frame takes 18 to 26 ms (median), and calibrating takes under a second.
+- Reading a frame takes 18 to 25 ms (median), and calibrating takes under a second.
 
 Because there were no silent errors, no learned classifier was added.
 
@@ -334,15 +375,15 @@ in the next one, `ember` is not held out.
 
 | Theme | Views found | Tiles in view | Doubted by the reader | Asked about | Not read | Wrong letter | Shown as empty |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| meadow | 50 of 60 | 1,470 | 232 | 214 | 111 | 0 | 0 |
-| slate | 53 of 60 | 1,509 | 36 | 15 | 289 | 0 | 0 |
+| meadow | 50 of 60 | 1,469 | 232 | 213 | 108 | 0 | 0 |
+| slate | 53 of 60 | 1,514 | 37 | 16 | 278 | 0 | 0 |
 | candy | not calibrated | | | | | | |
 | paper | not calibrated | | | | | | |
 | harbor | 53 of 60 | 1,482 | 6 | 4 | 1,425 | 0 | 1 |
 | mosaic | 56 of 60 | 1,560 | 55 | 21 | 183 | 0 | 0 |
-| apricot | 55 of 60 | 1,542 | 219 | 56 | 109 | 0 | 0 |
-| ember | 53 of 60 | 1,513 | 212 | 102 | 216 | 1 | 0 |
-| **all** | | **9,076** | **760** | **412** | **2,333** | **1** | **1** |
+| apricot | 55 of 60 | 1,541 | 219 | 56 | 109 | 0 | 0 |
+| ember | 53 of 60 | 1,514 | 216 | 99 | 208 | 1 | 0 |
+| **all** | | **9,080** | **765** | **409** | **2,311** | **1** | **1** |
 
 No empty square was shown as a tile, and none of the 275 blanks as a normal tile. Two tiles were
 wrong without a question. In `ember`, the word list settled an unclear Y as a T. In `harbor`, a light

@@ -32,6 +32,15 @@ def boards(monkeypatch):
     return bench_vision
 
 
+@pytest.fixture
+def placing(monkeypatch):
+    monkeypatch.syspath_prepend(Path(__file__).parents[1] / "benchmarks")
+    monkeypatch.delitem(sys.modules, "bench_placing", raising=False)
+    import bench_placing
+
+    return bench_placing
+
+
 class OtherPlaces(MoveGenerator):
     """Finds the best scores, but between plays with equal scores it takes the last ones."""
 
@@ -123,6 +132,18 @@ def test_a_tile_in_view_counts_if_the_reader_calls_its_square_unseen(boards, mon
     views = 2 - whole["views_not_found"] - whole["views_without_a_position"]
     assert views > 0 and narrow["tiles"] == whole["tiles"]
     assert narrow["tiles_in_view_not_read"] == whole["tiles_in_view_not_read"] + views
+
+
+@pytest.mark.gui
+def test_the_placing_benchmark_starts_each_play_at_its_time(placing, monkeypatch):
+    began = []
+    monkeypatch.setattr(placing, "PREMIUMS", ())
+    monkeypatch.setattr(placing, "check", lambda p, move: began.append(p.now) or 0.0)
+    plays = placing.plays_on("apricot", 36, 5, 2000.5)
+    assert plays and len(began) == len(plays)
+    assert all(2000.5 < at < 2010 for at in began)
+    assert {kind for _, _, kinds, *_ in plays for kind in kinds} >= {"across", "down"}
+    assert not any(wrong for *_, wrong in plays)
 
 
 @pytest.mark.parametrize(

@@ -12,7 +12,7 @@ import numpy as np
 
 from tilelens import telemetry
 from tilelens.capture.change import ChangeDetector
-from tilelens.rules.board import WALL_CELL, Board, rack_to_str
+from tilelens.rules.board import WALL_CELL, Board, Cell, rack_to_str
 from tilelens.rules.profile import BLANK, Profile
 from tilelens.solver.movegen import SearchResult
 from tilelens.state.memory import NAMED, BoardMemory, Coverage, KnownTile
@@ -294,6 +294,7 @@ class LiveController:
         self.notice = ""
         self._walled: list = []
         self.unsure: tuple = ()
+        self.rack_covered = 0  # rack tiles that the plays leave out, as something covers them
         self._unclear_rack: list[set] = []  # what each of its unclear rack tiles can be
         self.hold: HeldPlay | None = None
         self._asked: tuple[Reading, np.ndarray] | None = None
@@ -356,6 +357,10 @@ class LiveController:
         self._reset_stability()
         self._force = True
         self._set(Status.READING, "Reading")
+
+    def read_next(self) -> None:
+        """Read the next frame, also one that seems the same as the last."""
+        self._force = True
 
     def _answers_changed(self) -> None:
         if self.on_answers is not None:
@@ -611,8 +616,9 @@ class LiveController:
         if changed:
             self._last_change = now
         if changed or self._force or self._unfinished(now):
-            self._force, self._looked_at = False, now
+            self._force, self._looked_at = True, now  # the next look too, if this one fails
             reading = self._read_frame(frame)
+            self._force = False
             self.last_reading = reading
             if not reading.visible:
                 self._held_unseen(now)
@@ -929,14 +935,16 @@ class LiveController:
         return reading.rack_counter(clear=True)
 
     @staticmethod
-    def _touches_tile(reading: Reading, r: int, c: int, states=(COMMITTED, RECENT)) -> bool:
+    def _touches_tile(
+        reading: Reading, r: int, c: int, states=(COMMITTED, RECENT), but: Collection = ()
+    ) -> bool:
         """A new tile always joins the others, so an unclear square with no tile beside it is
         part of the game's interface, not a tile worth asking about."""
         for dr, dc in ((1, 0), (-1, 0), (0, 1), (0, -1)):
             rr, cc = r + dr, c + dc
             if 0 <= rr < len(reading.cells) and 0 <= cc < len(reading.cells[0]):
                 near = reading.cells[rr][cc]
-                if near.letter and near.state in states:
+                if near.letter and near.state in states and (rr, cc) not in but:
                     return True
         return False
 
@@ -966,7 +974,8 @@ class LiveController:
             self._assumed, self._guessing = (notice, self.clock()), True
         elif self._assumed is not None and self.clock() - self._assumed[1] < ASSUMED_SHOWN:
             notice = self._assumed[0]
-        if n := reading.rack_covered:
+        self.rack_covered = n = reading.rack_covered
+        if n:
             some = "A rack tile is" if n == 1 else f"{n} rack tiles are"
             covered = f"{some} partly covered; plays leave {'it' if n == 1 else 'them'} out."
             notice = f"{covered} {notice}".rstrip()
@@ -1303,7 +1312,16 @@ class LiveController:
         in_hand = self._vague if len(reading.rack) < self._own_tiles else set()
         self._unclear_then = self._unclear - in_hand
 
-    def _as_confirmed(self, reading: Reading, r: int, c: int) -> bool:
+    def as_confirmed(self, reading: Reading, own: Collection) -> dict[tuple[int, int], Cell]:
+        """What the position has on the squares that it did not take as the reader shows them, if
+        they still show the same. The tiles on `own` are those of the held play."""
+        if self.last_confirmed is None:
+            return {}
+        board = self.last_confirmed[0]
+        same = [sq for sq in self._read_as if self._as_confirmed(reading, *sq, own)]
+        return {square: board.get(*square) for square in same}
+
+    def _as_confirmed(self, reading: Reading, r: int, c: int, own: Collection = ()) -> bool:
         """The position has something else on this square, but the look that it is from showed
         this too. A certain letter that was alone there is a tile when another one is beside it."""
         if (r, c) not in self._read_as:
@@ -1311,7 +1329,8 @@ class LiveController:
         cell = reading.cells[r][c]
         if cell.unclear_letter:
             return True
-        joined = not self.last_confirmed[0].get(r, c) and self._touches_tile(reading, r, c)
+        joined = not self.last_confirmed[0].get(r, c)
+        joined = joined and self._touches_tile(reading, r, c, but=own)
         return cell.letter == self._read_as[(r, c)] and not joined
 
     def _moved(self, reading: Reading, held=False) -> tuple[int, set[tuple[int, int]]] | None:
@@ -1393,7 +1412,9 @@ class LiveController:
             return
         if not rack:
             empty = SearchResult([], True, 0, 0.0)
-            self._set(Status.READY, "Rack is empty", result=empty, published_at=now, **base)
+            hidden = self.last_reading is not None and self.last_reading.rack_covered
+            why = "Rack is covered" if hidden else "Rack is empty"
+            self._set(Status.READY, why, result=empty, published_at=now, **base)
             return
         self._search(pid, board, rack)
         if self._showing() and self._refines(board, rack):
@@ -1493,6 +1514,8 @@ class LiveController:
         if fatal and (self._snapshot.status == Status.SOLVING or self._refining is not None):
             self._refining = None
             self._set(Status.CHECK, f"Solver stopped: {fatal}", **self._keep(self._snapshot))
+        elif fatal and self._showing() and self._snapshot.result.more:
+            self._no_later_plays(fatal)
         for outcome in outcomes:
             res = outcome.result
             ahead = outcome.pid == self._searching
@@ -1523,7 +1546,7 @@ class LiveController:
                     continue
             if self._showing() and outcome.pid == snap.pid and snap.result.more:
                 if res is None:
-                    self.event(f"no later plays: {outcome.error}")
+                    self._no_later_plays(outcome.error)
                 elif not res.more:
                     self._publish(replace(snap, result=res))
                 continue
@@ -1544,6 +1567,12 @@ class LiveController:
             telemetry.emit(
                 "publish", cached=False, solve_ms=round(res.elapsed * 1000, 2), moves=len(res.moves)
             )
+
+    def _no_later_plays(self, why: str) -> None:
+        """The first plays stay, and the views say that the list is not complete."""
+        self.event(f"no later plays: {why}")
+        snap = self._snapshot
+        self._publish(replace(snap, result=replace(snap.result, complete=False, more=False)))
 
     @staticmethod
     def _keep(snap: Snapshot) -> dict:

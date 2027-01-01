@@ -130,7 +130,23 @@ def test_failed_later_plays_leave_the_first_three(live):
     live.solver.waiting = [replace(live.solver.waiting[0], result=None, error="boom")]
     live.solver.release = True
     live.tick()
-    assert live.ctrl.snapshot == first and "boom" in live.ctrl.events[-1][1]
+    snap = live.ctrl.snapshot
+    assert snap == replace(first, result=replace(first.result, complete=False, more=False))
+    assert "boom" in live.ctrl.events[-1][1]
+
+
+@pytest.mark.parametrize("held", [None, 1])
+def test_a_solver_that_ends_during_the_longer_search_leaves_an_incomplete_list(live, held):
+    first = live.settle()
+    if held is not None:
+        assert live.ctrl.hold_move(held)
+    live.solver.fatal = "solver process stopped"
+    live.tick(3)
+    snap = live.ctrl.snapshot
+    assert snap.status == Status.READY and snap.held == held
+    assert snap.result.moves == first.result.moves
+    assert not snap.result.complete and not snap.result.more
+    assert sum("no later plays" in text for _, text in live.ctrl.events) == 1
 
 
 def run_worker(monkeypatch, second):

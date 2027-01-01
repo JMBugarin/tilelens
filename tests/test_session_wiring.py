@@ -32,7 +32,7 @@ from tilelens.synth.game import FakeGame, calibration_samples  # noqa: E402
 from tilelens.ui import notify  # noqa: E402
 from tilelens.ui.design import Appearance  # noqa: E402
 from tilelens.ui.main_window import MainWindow  # noqa: E402
-from tilelens.ui.session import LiveSession  # noqa: E402
+from tilelens.ui.session import FAILED_LOOKS, LiveSession  # noqa: E402
 from tilelens.ui.settings import Settings  # noqa: E402
 from tilelens.vision.autoread import add_screen  # noqa: E402
 from tilelens.vision.recognizer import (  # noqa: E402
@@ -315,6 +315,43 @@ def test_an_error_in_one_look_does_not_stop_the_loop(qapp, calibration, tmp_path
     session.stop()
 
 
+def test_a_failed_look_does_not_end_a_held_play(qapp, calibration, tmp_path, monkeypatch):
+    monkeypatch.setattr("tilelens.ui.session.FAILED_FOR", 0)  # the looks here have no pause
+    session, _, frame, _ = make(qapp, calibration, tmp_path)
+    plays = until(qapp, session).result
+    session.timer.stop()
+    session.select(1)
+    session._tick()
+    reader, looks = session.controller.recognizer, []
+    read = reader.read
+
+    def show(color):
+        frame["img"] = frame["img"].copy()
+        h, w = frame["img"].shape[:2]
+        frame["img"][h // 2 : h // 2 + 12, w // 2 : w // 2 + 12] = color
+
+    def fail(picture):
+        raise IndexError("one bad look")
+
+    show(0)
+    with monkeypatch.context() as broken:
+        broken.setattr(reader, "read", fail)
+        for _ in range(FAILED_LOOKS):
+            with pytest.raises(IndexError):
+                session._tick()
+            assert session.snapshot.held == 1 and session.snapshot.result is plays
+    monkeypatch.setattr(reader, "read", lambda img: looks.append(1) or read(img))
+    session._tick()
+    assert looks and session.snapshot.held == 1  # the picture that no look read is read now
+    monkeypatch.setattr(reader, "read", fail)
+    show(255)
+    for _ in range(FAILED_LOOKS + 1):
+        with pytest.raises(IndexError):
+            session._tick()
+    assert session.controller.hold is None and session.snapshot.result is None
+    session.stop()
+
+
 @pytest.mark.parametrize("act", ["rescan", "resume", "answer", "let go"])
 def test_the_loop_answers_a_click_at_once(qapp, calibration, tmp_path, act):
     session, _, _, _ = make(qapp, calibration, tmp_path)
@@ -431,6 +468,24 @@ def test_learned_values_reach_the_reader_and_the_loop(qapp, calibration, tmp_pat
     session.adopt_values({"A": 2})
     assert learned == [{"A": 2}] and not session.controller.memory.tiles
     assert until(qapp, session).status == Status.READY and session.controller.memory.tiles
+    session.stop()
+
+
+def test_learned_values_wait_until_no_play_is_held(qapp, calibration, tmp_path, monkeypatch):
+    """They change the order of the plays, and the hand lays the tiles of one of them."""
+    session, _, _, _ = make(qapp, calibration, tmp_path)
+    until(qapp, session)
+    session.timer.stop()
+    learned = []
+    monkeypatch.setattr(session, "adopt_values", learned.append)
+    session.recognizer.values = SimpleNamespace(trusted=lambda: {"A": 2})
+    session.recognizer.known_values = {"A": 1}
+    session.select(0)
+    session._tick()
+    assert session.snapshot.held == 0 and not learned
+    session.select(0)
+    session._tick()
+    assert session.snapshot.held is None and learned == [{"A": 2}]
     session.stop()
 
 
@@ -1350,3 +1405,214 @@ def test_corrections_of_the_check_window_are_in_the_file_at_once(
     assert later.controller.memory.tiles.keys() == session.controller.memory.tiles.keys()
     for each in (later, session):
         each.stop()
+
+
+@pytest.mark.parametrize("remove", [True, False])
+@pytest.mark.parametrize("quit_after_switch", [True, False])
+def test_pending_answer_survives_a_profile_switch(play, monkeypatch, remove, quit_after_switch):
+    game = play(rack_screen())
+    game.look()
+    session = game.session
+    profile = session.settings.profile
+    if remove:
+        assert session.confirm_tile("rack", 2, NO_TILE)
+    with monkeypatch.context() as disk:
+        disk.setattr(Calibration, "save", full_disk)
+        if remove:
+            session.rescan()
+        else:
+            assert session.confirm_tile("rack", 2, NO_TILE)
+        another_profile(session)
+    if quit_after_switch:
+        session.stop()
+    else:
+        session.settings.profile, session.settings.calibration = profile, str(game.file)
+        session.reload()
+        assert len(game.cal.no_tiles) == int(not remove)
+    assert len(Calibration.load(game.file).no_tiles) == int(not remove)
+
+
+def test_two_pending_profiles_keep_their_own_changes(play, calibration, monkeypatch, tmp_path):
+    game = play(rack_screen())
+    s = game.session
+    game.look()
+    other = tmp_path / "other.json"
+    second = copy.deepcopy(calibration)
+    second.save(other)
+    with monkeypatch.context() as disk:
+        disk.setattr(Calibration, "save", full_disk)
+        assert s.confirm_tile("rack", 2, NO_TILE)
+        s.settings.profile = str(demo_profile_dir() / "demo_garden.toml")
+        s.settings.calibration = str(other)
+        s.reload()
+        a_blank(game.cal)
+        another_profile(s)
+    s.stop()
+    assert len(Calibration.load(game.file).no_tiles) == 1
+    assert len(Calibration.load(other).blanks) == len(second.blanks) + 1
+
+
+@pytest.mark.parametrize("replace_profile", [True, False])
+def test_pending_write_respects_a_changed_file(play, monkeypatch, replace_profile):
+    game = play(rack_screen())
+    game.look()
+    s = game.session
+    with monkeypatch.context() as disk:
+        disk.setattr(Calibration, "save", full_disk)
+        assert s.confirm_tile("rack", 2, NO_TILE)
+        another_profile(s)
+    other = Calibration.load(game.file)
+    if replace_profile:
+        other.profile_fingerprint = s.profile.fingerprint()
+    a_blank(other)
+    other.save(game.file)
+    messages = []
+    s.message.connect(messages.append)
+    s.stop()
+    kept = Calibration.load(game.file)
+    assert kept.profile_fingerprint == other.profile_fingerprint
+    assert len(kept.blanks) == len(other.blanks)
+    assert len(kept.no_tiles) == int(not replace_profile)
+    if replace_profile:
+        assert messages
+
+
+def test_damaged_known_tile_offers_recalibration(play):
+    import json
+
+    game = play(rack_screen())
+    messages = []
+    game.session.message.connect(messages.append)
+    data = json.loads(game.file.read_text())
+    data["known_tiles"] = [[3, 4, "E", False, None, None]]
+    game.file.write_text(json.dumps(data))
+    game.session.reload()
+    assert any("could not be read" in message for message in messages)
+    assert game.session.recognizer is None
+
+
+def test_each_calibration_record_is_checked_before_use(calibration):
+    import json
+
+    data = json.loads(calibration.to_json())
+    glyph = next(iter(data["templates"].values()))[0]
+    old = {
+        k: data[k]
+        for k in (
+            "profile_fingerprint",
+            "image_size",
+            "grid",
+            "rack_band",
+            "rack_tile",
+            "rack_proto",
+            "empty",
+            "tiles",
+            "normal_ink",
+            "blank_ink",
+            "values_expected",
+            "templates",
+        )
+    }
+    assert Calibration.from_json(json.dumps(old)).version == 1
+    data["known_tiles"] = [[1, 2, "E", False, 32, 0.9]]
+    data["board_fixes"] = [[1, 2, glyph, None, False]]
+    data["no_tiles"] = [
+        dict(
+            vec=glyph,
+            ink=[50, 1, 2],
+            background=[80, 3, 4],
+            marked=False,
+            own=True,
+            square=[2, 3],
+            spot=[0.3, 0.5],
+        )
+    ]
+    data["tile_backgrounds"] = [[55, 1, 1]]
+    data["masks"] = [[0, 0, 5, 5]]
+    data["blanks"] = [glyph]
+    assert Calibration.from_json(json.dumps(data)).known_tiles[1, 2][2] == 32
+
+    def reject(field, value):
+        with pytest.raises(ValueError):
+            Calibration.from_json(json.dumps({**data, field: value}))
+
+    for field in data:
+        if field in ("label_ink", "blank_value_ink", "value_ink", "blank_ink"):
+            reject(field, [True, 0, 0])
+        else:
+            reject(field, None)
+    for bad in ("1", True, float("nan"), float("inf"), -float("inf")):
+        for field in ("rack_tile", "version"):
+            reject(field, bad)
+        for field in data["grid"]:
+            reject("grid", {**data["grid"], field: bad})
+        reject("rack_proto", {**data["rack_proto"], "radius": bad})
+        for index in (0, 1, 4, 5):
+            row = data["known_tiles"][0].copy()
+            row[index] = bad
+            reject("known_tiles", [row])
+        reject("no_tiles", [{**data["no_tiles"][0], "spot": [0, bad]}])
+    for field, values in {
+        "known_tiles": [-1, False, "EE", 1, 0, 2],
+        "board_fixes": [False, -1, "bad", 4, "no"],
+    }.items():
+        for index, bad in enumerate(values):
+            row = data[field][0].copy()
+            row[index] = bad
+            reject(field, [row])
+    for field, bad in dict(
+        vec="", ink=[0], background="red", marked=0, own=1, square=[-1, 1], spot=[0, 2]
+    ).items():
+        reject("no_tiles", [{**data["no_tiles"][0], field: bad}])
+    for field in ("templates", "empty_glyphs", "rack_templates"):
+        reject(field, {"E": "bad"})
+    for field in ("board_fixes", "known_tiles", "blanks", "no_tiles", "masks", "tile_backgrounds"):
+        reject(field, {})
+    reject("image_size", [0, 1])
+    reject("rack_band", [2, 3, 1, 1])
+    reject("tiles", [{**data["tiles"][0], "mean": [1, 2]}])
+    reject("rack_proto", {**data["rack_proto"], "state": 5})
+    reject("profile_fingerprint", "")
+    reject("masks", [[0, 0, 0, 0]])
+
+
+def test_a_letter_without_case_can_be_loaded(calibration):
+    cal = copy.deepcopy(calibration)
+    cal.add_template("\u05d0", shape(1))
+    assert "\u05d0" in Calibration.from_json(cal.to_json()).templates
+    cal.templates["q"] = cal.templates.pop("\u05d0")
+    with pytest.raises(ValueError):
+        Calibration.from_json(cal.to_json())
+
+
+def test_a_file_of_another_profile_is_reported_once(play, monkeypatch):
+    game = play(rack_screen())
+    game.look()
+    s = game.session
+    messages = []
+    s.message.connect(messages.append)
+    with monkeypatch.context() as disk:
+        disk.setattr(Calibration, "save", full_disk)
+        s.confirm_tile("rack", 2, NO_TILE)
+    other = Calibration.load(game.file)
+    mine, other.profile_fingerprint = other.profile_fingerprint, "another"
+    other.save(game.file)
+    for _ in range(12):
+        s._save_calibration()
+    assert sum("changed profile" in message for message in messages) == 1
+    other.profile_fingerprint = mine
+    other.save(game.file)
+    assert s._save_calibration()
+    assert len(Calibration.load(game.file).no_tiles) == 1
+
+
+@pytest.mark.parametrize("damage", ["", "{", '{"version": 1}', "\udcff"])
+def test_a_pending_write_replaces_a_damaged_file(play, monkeypatch, damage):
+    game = play(rack_screen())
+    game.look()
+    with monkeypatch.context() as disk:
+        disk.setattr(Calibration, "save", full_disk)
+        game.session.confirm_tile("rack", 2, NO_TILE)
+    game.file.write_bytes(damage.encode(errors="surrogateescape"))
+    assert game.session._save_calibration()
+    assert len(Calibration.load(game.file).no_tiles) == 1

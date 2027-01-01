@@ -11,14 +11,18 @@ from PySide6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from tilelens.platforms.base import Region
 from tilelens.synth.game import FakeGame
+from tilelens.synth.lively import LivelyGame
 from tilelens.ui.calibrate_dialog import to_qimage
 
 
 class FakeGameWindow(QWidget):
     """A window that plays a synthetic crossword-style tile game by itself.
 
-    Used for the demo, the end-to-end tests and the screenshots in the docs.
+    Used for the demo, the end-to-end tests and the screenshots in the docs. A player can lay
+    tiles too: the script waits, and submits them HAND_STEPS after the last one.
     """
+
+    HAND_STEPS = 40
 
     stepped = Signal(str)
 
@@ -29,10 +33,12 @@ class FakeGameWindow(QWidget):
         cell: int = 36,
         step_ms: int = 100,
         script: bool = True,
+        lively: bool = False,
     ):
         super().__init__()
         self.setWindowTitle("Fake tile game")
-        self.game = FakeGame(seed=seed, theme=theme, cell=cell)
+        self.lively = lively  # drawn at each look, because it moves by itself
+        self.game = (LivelyGame if lively else FakeGame)(seed=seed, theme=theme, cell=cell)
         self.rng = random.Random(seed)
         self.view = QLabel()
         self.view.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
@@ -60,6 +66,8 @@ class FakeGameWindow(QWidget):
         self.view.setFixedSize(pix.size())
 
     def current_frame(self) -> np.ndarray | None:
+        if self.lively:
+            self.redraw()
         return None if self.frame_cache is None else self.frame_cache.copy()
 
     def capture_region(self) -> Region:
@@ -67,6 +75,8 @@ class FakeGameWindow(QWidget):
         return Region(top_left.x(), top_left.y(), self.view.width(), self.view.height())
 
     def _next_action(self):
+        if self.game.tentative and self.game.naming is None:
+            return "submit", self.game.submit()
         roll = self.rng.random()
         if roll < 0.3:
             return "opponent", self.game.opponent_move(frames=4)
@@ -87,7 +97,7 @@ class FakeGameWindow(QWidget):
         if self._ticks % 10 == 0:
             self.game.tick_timer()
         if self._action is None:
-            if self._idle > 0:
+            if self._idle > 0 or self.game.naming is not None:
                 self._idle -= 1
                 self.redraw()
                 return
@@ -103,6 +113,31 @@ class FakeGameWindow(QWidget):
             self._idle = 20
             self.events.append((time.monotonic(), f"stable after {name}"))
             self.stepped.emit(name)
+        self.redraw()
+
+    def _by_hand(self, act, event) -> None:
+        if self._action is not None:
+            return  # the script has the board
+        self._idle = self.HAND_STEPS
+        act(event.position().x(), event.position().y())
+        self.last_change_at = time.monotonic()
+        if not self.lively:
+            self.redraw()
+
+    def mousePressEvent(self, event) -> None:
+        self._by_hand(self.game.press, event)
+
+    def mouseMoveEvent(self, event) -> None:
+        self._by_hand(self.game.carry, event)
+
+    def mouseReleaseEvent(self, event) -> None:
+        self._by_hand(self.game.release, event)
+
+    def keyPressEvent(self, event) -> None:
+        if self.game.naming is None or self.game.lists_letters:
+            super().keyPressEvent(event)
+            return
+        self.game.name_blank(event.text().upper())
         self.redraw()
 
     def show_game(self, game: FakeGame) -> None:
