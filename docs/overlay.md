@@ -83,6 +83,10 @@ It draws only what the suggested play adds:
 Tiles that were read are never highlighted, in any colour. The overlay does not mark what
 was recognized.
 
+While a click [places the play](#a-click-places-the-play), the ghost tiles, the bar and the tag are
+hidden, so only the game's own tiles are on the board. They come back if TileLens stops before
+every tile is laid.
+
 Hiding the suggestions (the **Show suggestions on the board** switch, or Ctrl+Shift+H) removes
 the ghost tiles and the tag and leaves the guides to the setting above.
 

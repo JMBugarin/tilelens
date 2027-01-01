@@ -994,6 +994,7 @@ class LiveSession(QObject):
         self._keep_rack(self.controller.last_reading)
         self.hand.let_through(int(self.panel.winId()), True)
         self.placer.start(play, board, rack, unread, self.controller.rack_covered)
+        self._draw_overlay()
         self._hand_timer.start(0)
         self.wake()
 
@@ -1147,6 +1148,7 @@ class LiveSession(QObject):
         if ctrl is not None:
             ctrl.event(f"placing ended: {why or 'every tile is on the board'}")
         if self.placer.pending_release is not None:
+            self._draw_overlay()
             return
         if not why:
             self._done_play = None if ctrl is None or ctrl.hold is None else ctrl.hold.index
@@ -1168,6 +1170,12 @@ class LiveSession(QObject):
     def previewed(self) -> int:
         """The play that the board shows. The hand crosses the cards on its way."""
         return self.selected if self.hovered < 0 or self.placing else self.hovered
+
+    def _laid_by_hand(self, index: int) -> bool:
+        """The hand lays this play now, or it is done: the game shows the tiles themselves."""
+        hold = self.controller.hold
+        done = hold is not None and hold.index == index == self._done_play
+        return self._hand_works or done
 
     def _playable(self, index: int) -> bool:
         """A shortcut or click can name a play that does not exist; that changes nothing."""
@@ -1293,7 +1301,7 @@ class LiveSession(QObject):
         board, rack = self._outlines(mapper, reading, region)
         known = sum(1 for t in reading.rack if not t.uncertain and (t.letter or t.blank))
         index = self.previewed
-        move = None if self.preview_hidden else self._play(index)
+        move = None if self.preview_hidden or self._laid_by_hand(index) else self._play(index)
         total = None
         if move is not None and snap.result is not None:
             total = len(snap.result.moves)

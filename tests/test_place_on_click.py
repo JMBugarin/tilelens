@@ -168,10 +168,18 @@ def test_from_the_pointer_over_a_card_to_the_next_turn(start, closes):
 
     p.click(p.panel.cards[index])
     assert ctrl.hold.index == index and session.placing
-    p.wait_for_hand()
+    p.until(lambda: session._hand_works)
+    while session._hand_works:
+        assert overlay.move_shown is None, "the tiles themselves are on the way"
+        p.qapp.processEvents()
     assert p.laid() == wants(move)
     assert not p.panel.view.notice.text.startswith("The ")
-    assert ctrl.hold.index == index and overlay.move_shown is move
+    assert ctrl.hold.index == index and overlay.move_shown is None
+    other = p.panel.cards[0]
+    p.point_at(other)
+    assert overlay.move_shown is p.moves[0]
+    p.point_away(other)
+    assert overlay.move_shown is None
     assert ctrl.events[-1][1].startswith(("placing ended: every tile", "hold: tiles"))
     before = p.game.board
     p.pause(0.5)
@@ -182,6 +190,16 @@ def test_from_the_pointer_over_a_card_to_the_next_turn(start, closes):
     p.until(lambda: ctrl.hold is None)
     p.until(lambda: session.snapshot.board == p.game.board and session.snapshot.result)
     assert session.snapshot.held is None and overlay.move_shown is p.moves[0]
+
+
+def test_the_play_is_on_show_again_after_the_hand_stopped_early(start):
+    p = start()
+    p.click(p.panel.cards[0])
+    p.until(lambda: p.hand.down)
+    assert p.session.overlay.move_shown is None
+    p.session.stop_placing("Stopped")
+    p.wait_for_hand()
+    assert p.session.overlay.move_shown is p.moves[0]
 
 
 def test_a_play_of_a_later_page_is_shown_and_placed(start):
