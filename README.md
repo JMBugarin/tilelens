@@ -55,8 +55,8 @@ On a captured test window, the panel updated a median **252 ms** after the board
 7. **Place.** A click on a card holds that play and, on macOS, moves its tiles from the rack to
    the board, one at a time, with a look at the board after each one. It stops there: you press
    the game's play button. If you move the mouse or press Escape, it stops and puts the tile in
-   the air back. Tracking resumes by itself when your rack refills. This was tested only in our
-   test game. **Discord forbids automation of a normal account and can ban it for this**;
+   the air back. Tracking resumes by itself when your rack refills. This was used in one
+   real game so far. **Discord forbids automation of a normal account and can ban it for this**;
    [a setting turns it off](docs/overlay.md#a-click-places-the-play).
 
 "Highest scoring" means the search finished; "best found so far" means it was cut short. A

@@ -51,6 +51,10 @@
     can lose the last one or two tiles, and the panel can say that they are covered. They are back
     when the rack has a size again in which TileLens read them, unless the whole game moved in the
     meantime.
+  - Two cases are known in which the last tile of the rack is lost until it is in full view again.
+    If two things hide about 80% of it in two separate parts and you move the board, the panel can
+    say that the rack is empty. If only this tile is left, you move it to another place of the rack
+    and the rack then gets a size that it had before, the panel can say that the tile is covered.
   - An empty shape in the color of the tiles counts as a blank only if its corners are as round as
     those of the other tiles. On rack tiles smaller than 32 pixels in the picture, TileLens can
     leave out a blank that nothing covers, and the panel says that it is covered. This was so for
@@ -114,9 +118,11 @@
   them stands alone, TileLens can take one new tile of the other player for a tile of yours. A
   held suggestion then stays until you submit or take your tiles back. If a play is taken back and
   you put a tile down less than a second later, TileLens can take your tile for a played one.
-- **Placing was tested only in our test game.** It copies what a recording of a real game shows:
-  how a tile trails, what covers the board and how a laid tile looks. TileLens has not placed a
-  tile in Letter League yet. How the game asks for the letter of a blank was not seen; the
+- **Placing was used in one real game so far** (December 31, 2026), where it laid 13 plays. It
+  stopped there when a laid L looked like an I. TileLens now
+  accepts a laid tile that looks like a part of its letter, if the rack shows that this tile left
+  it. After that change it laid six of the 13 plays and did not stop for this reason. How the game
+  asks for the letter of a blank was not seen; the
   [list for the first real game](manual-verification.md#the-first-game-with-placing) says what to
   check. If the game asks with a list of letters, you choose the letter: TileLens cannot see such
   a list in a picture yet, and it does not click where it cannot see a letter. A click on a play

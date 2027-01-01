@@ -51,7 +51,7 @@ On an Apple M5 Pro with macOS 26.6 and Python 3.13.16:
 ## The first game with placing
 
 Discord forbids automation of a normal account and can ban it for this. Use a private game. So far
-placing was tested only in our test game. You submit each turn yourself. The setting **Place the
+placing was used in one real game, where it laid 13 plays. You submit each turn yourself. The setting **Place the
 play that you click** turns placing off.
 
 Try it without Discord first: `uv run tilelens demo`, then click a card. The tiles must move from

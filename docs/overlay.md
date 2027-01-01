@@ -94,7 +94,7 @@ the ghost tiles and the tag and leaves the guides to the setting above.
 
 > Discord forbids automation of a normal account and can ban it for this. To keep the mouse to
 > yourself, turn off **Place the play that you click** in the settings. A click then only holds
-> the play. Placing was tested only in our test game, not in a real one.
+> the play. Placing was used in one real game so far.
 
 A click on a card holds the play and moves its new tiles from your rack to their squares, the
 lowest first and blanks last. Then TileLens stops. You submit the turn: TileLens never presses the
