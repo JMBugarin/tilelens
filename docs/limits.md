@@ -118,17 +118,16 @@
   them stands alone, TileLens can take one new tile of the other player for a tile of yours. A
   held suggestion then stays until you submit or take your tiles back. If a play is taken back and
   you put a tile down less than a second later, TileLens can take your tile for a played one.
-- **Placing was used in one real game so far** (December 31, 2026), where it laid 13 plays. It
-  stopped there when a laid L looked like an I. TileLens now
-  accepts a laid tile that looks like a part of its letter, if the rack shows that this tile left
-  it. After that change it laid six of the 13 plays and did not stop for this reason. How the game
-  asks for the letter of a blank was not seen; the
-  [list for the first real game](manual-verification.md#the-first-game-with-placing) says what to
-  check. If the game asks with a list of letters, you choose the letter: TileLens cannot see such
-  a list in a picture yet, and it does not click where it cannot see a letter. A click on a play
-  moves the tiles on macOS only, and you submit the turn. Discord forbids automation of a normal
-  account and can ban it for this. The setting **Place the play that you click** turns placing
-  off.
+- **Placing was used in one real game so far** (December 31, 2026), where it laid 13 plays ([each
+  end of the hand](../benchmarks/results/live-placing.json)). It stopped there when a laid L
+  looked like an I. TileLens now accepts a laid tile that looks like a part of its letter, if the
+  rack shows that this tile left it. After that change it laid six of the 13 plays and did not
+  stop for this reason. How the game asks for the letter of a blank was not seen; the [list for
+  the first real game](manual-verification.md#the-first-game-with-placing) says what to check. If
+  the game asks with a list of letters, you choose the letter: TileLens cannot see such a list in
+  a picture yet, and it does not click where it cannot see a letter. A click on a play moves the
+  tiles on macOS only, and you submit the turn. Discord forbids automation of a normal account and
+  can ban it for this. The setting **Place the play that you click** turns placing off.
 - **A tile under the game's speech bubble or its play button** is not proof that it landed. If
   TileLens cannot see the square for 2 seconds after the drop, it stops and the panel asks you to
   check that square. A blank there gets no letter from TileLens. You then move the tiles that are

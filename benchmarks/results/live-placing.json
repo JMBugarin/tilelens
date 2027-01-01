@@ -1,0 +1,45 @@
+{
+  "game": "one Letter League game in Discord, December 31, 2026",
+  "source": "the app's own event log, one entry for each time the hand ended, in order",
+  "before_the_change": {
+    "revision": "e27b582",
+    "ends": [
+      "The L did not land on AB22",
+      "The game is not in front. Click it once",
+      "You moved the mouse",
+      "every tile is on the board",
+      "You moved the mouse",
+      "You pressed a mouse button",
+      "The game is not in front. Click it once",
+      "The game is not in front. Click it once",
+      "The game is not in front. Click it once",
+      "The game is not in front. Click it once",
+      "Choose S for the blank in the game",
+      "You moved the mouse",
+      "every tile is on the board",
+      "every tile is on the board",
+      "every tile is on the board",
+      "every tile is on the board",
+      "Square Z22 shows I, not L",
+      "Square Z22 shows I, not L",
+      "Square Z22 shows I, not L",
+      "Square Z22 shows I, not L",
+      "every tile is on the board",
+      "every tile is on the board"
+    ],
+    "complete": 7
+  },
+  "after_the_change": {
+    "revision": "4f913d4",
+    "ends": [
+      "every tile is on the board",
+      "every tile is on the board",
+      "every tile is on the board",
+      "The game is not in front. Click it once",
+      "every tile is on the board",
+      "every tile is on the board",
+      "every tile is on the board"
+    ],
+    "complete": 6
+  }
+}
