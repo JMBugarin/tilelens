@@ -130,7 +130,7 @@ def plan(
     view: View,
     unread: int = 0,
     covered: int = 0,
-    known: Collection[Square] = (),
+    blanks: int = 0,
 ) -> list[Step]:
     """The tiles of the play that are not on their squares yet, with the way for each one.
 
@@ -139,9 +139,8 @@ def plan(
     rack that moves in another way, make the plan again from the next look and use its first step.
 
     `unread` and `covered` are how many rack tiles were unclear or hidden in part when the play was
-    found: `rack` does not have them. `known` are squares on which an earlier look at this turn
-    showed the right tile. Raises CannotPlace if the view does not show the position of
-    the play.
+    found: `rack` does not have them. `blanks` is how many blanks the hand itself took out of the
+    rack. Raises CannotPlace if the view does not show the position of the play.
     """
     own = {(t.row, t.col): t for t in play.tiles}
     _same_board(own, board, view)
@@ -171,8 +170,8 @@ def plan(
     for tile, shown in wrong:
         # the letter was misread if exactly its tile left a rack that is read in full
         whole = not (unread or covered or view.covered) and seen.total() == len(view.rack)
-        # a blank can have taken the letter that shows, and the look may not tell which tile it is
-        whole = whole and (gone[BLANK] <= named or (tile.row, tile.col) in known)
+        # a blank that the player laid can have this letter, and a look may not know it as a blank
+        whole = whole and gone[BLANK] <= max(named, blanks)
         if not whole or gone[tile.letter] <= lying[tile.letter] or gone[shown] > lying[shown]:
             raise CannotPlace(shows_other((tile.row, tile.col), shown, tile.letter))
         lying[tile.letter] += 1

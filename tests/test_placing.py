@@ -148,6 +148,23 @@ def test_a_blank_that_took_a_part_of_the_right_letter_is_not_the_right_tile(way,
     assert why == "Square G7 shows I, not L" and not table.hand.log
 
 
+@pytest.mark.parametrize("first", ["", BLANK, "L"])
+@pytest.mark.parametrize("way", ["drag", "click"])
+def test_a_first_look_does_not_hide_that_a_blank_took_the_letter(way, first):
+    table = Table(rack=["A", None, None, *"XYZU"], **WAYS[way])
+    table.game.tentative = {(6, 6): ("I", True), (6, 7): ("L", False)}
+    looks = iter([first] * 3)
+
+    def see():
+        seen = truth(table.game)
+        return replace(seen, tiles=seen.tiles | {(6, 6): next(looks, "I")})
+
+    table.see = see
+    why = table.run((6, 5, "A"), (6, 6, "L"), (6, 7, "L", True))
+    assert why == "Square G7 shows I, not L" and table.game.rack[0] == "A"
+    assert not [event for event in table.hand.log if event[0] == "release"]
+
+
 @pytest.mark.parametrize("knows_blanks", [True, False])
 @pytest.mark.parametrize("way", ["drag", "click"])
 def test_a_misread_tile_does_not_keep_a_later_blank_from_its_letter(way, knows_blanks):
@@ -158,6 +175,23 @@ def test_a_misread_tile_does_not_keep_a_later_blank_from_its_letter(way, knows_b
         tiles = {sq: ch if knows_blanks else ch.upper() for sq, ch in seen.tiles.items()}
         tiles |= {sq: "F" for sq, ch in tiles.items() if sq in table.game.tentative and ch == "E"}
         return replace(seen, tiles=tiles)
+
+    table.see = see
+    assert table.run(*SEAT_BLANK) == ""
+    assert table.game.tentative == wanted(SEAT_BLANK)
+
+
+@pytest.mark.parametrize("looks", [1, 3, 10])
+@pytest.mark.parametrize("way", ["drag", "click"])
+def test_a_tile_that_is_unclear_first_and_then_misread_does_not_stop_the_hand(way, looks):
+    """The player laid the first E already."""
+    table, left = Table(rack=[*"CATS?E", None], **WAYS[way]), iter([""] * looks)
+    table.game.tentative = {(6, 5): ("E", False)}
+
+    def see():
+        seen = truth(table.game)
+        tiles = {sq: ch.upper() for sq, ch in seen.tiles.items()}
+        return replace(seen, tiles=tiles | {(6, 5): next(left, "F")})
 
     table.see = see
     assert table.run(*SEAT_BLANK) == ""
