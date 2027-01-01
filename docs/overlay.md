@@ -168,9 +168,10 @@ more try.
 A laid tile can read as another letter, for example an L as an I when its foot is hidden. TileLens
 takes it for the right tile only if all of these are true: the letter that shows can be a part of the
 right one, TileLens reads the whole rack, the right tile left the rack, and no tile with the letter
-that shows left the rack without a square of its own. If you laid a blank
-yourself and the look cannot tell which tile it is, TileLens stops too: the blank can have the letter
-that shows. A blank with another letter always stops it.
+that shows left the rack without a square of its own. For a tile that
+you laid, or that an earlier click laid, one more thing must be true: no other tile that left the
+rack can look like the letter that shows, for example an I, an E or a blank for an I. A blank with
+another letter always stops it.
 
 **If something is not as expected,** TileLens stops, puts the pointer back where it was, and the
 panel says why. A reason that lasts less than half a second is an effect of the game and stops

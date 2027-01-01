@@ -100,8 +100,8 @@ def test_a_laid_tile_may_show_another_letter_if_exactly_its_tile_left_the_rack()
         return [s.letter for s in plan(LINE, CAT, Counter("XLIE"), view(rack_of(rack), laid), **kw)]
 
     assert sorted(left("XIE", {(4, 3): "I"})) == ["E", "I"]
-    assert left("XE", {(4, 3): "I", (5, 3): "I"}) == ["E"]
-    assert left("X", {(4, 3): "I", (5, 3): "I", (6, 3): "F"}) == []
+    assert left("XE", {(4, 3): "I", (5, 3): "I"}, mine={(4, 3)}) == ["E"]
+    assert left("X", {(4, 3): "I", (5, 3): "I", (6, 3): "F"}, mine={(4, 3), (6, 3)}) == []
 
 
 @pytest.mark.parametrize(
@@ -163,6 +163,36 @@ def test_a_first_look_does_not_hide_that_a_blank_took_the_letter(way, first):
     why = table.run((6, 5, "A"), (6, 6, "L"), (6, 7, "L", True))
     assert why == "Square G7 shows I, not L" and table.game.rack[0] == "A"
     assert not [event for event in table.hand.log if event[0] == "release"]
+
+
+@pytest.mark.parametrize("other", "IEFT")
+@pytest.mark.parametrize("way", ["drag", "click"])
+def test_two_swapped_tiles_that_look_the_same_are_not_the_play(way, other):
+    """The player laid the L and another tile the wrong way round, and both look like an I."""
+    table = Table(rack=["A", None, None, *"XYZU"], **WAYS[way])
+    table.game.tentative = {(6, 6): (other, False), (6, 7): ("L", False)}
+
+    def see():
+        seen = truth(table.game)
+        return replace(seen, tiles=seen.tiles | {(6, 6): "I", (6, 7): "I"})
+
+    table.see = see
+    why = table.run((6, 5, "A"), (6, 6, "L"), (6, 7, other))
+    assert why == "Square G7 shows I, not L" and not table.hand.log
+
+
+@pytest.mark.parametrize("way", ["drag", "click"])
+def test_a_second_click_goes_on_beside_a_misread_tile(way):
+    table = Table(rack=["A", None, "S", *"XYZU"], **WAYS[way])
+    table.game.tentative = {(6, 6): ("L", False)}
+
+    def see():
+        seen = truth(table.game)
+        return replace(seen, tiles=seen.tiles | {(6, 6): "I"})
+
+    table.see = see
+    tiles = [(6, 5, "A"), (6, 6, "L"), (6, 7, "S")]
+    assert table.run(*tiles) == "" and table.game.tentative == wanted(tiles)
 
 
 @pytest.mark.parametrize("knows_blanks", [True, False])

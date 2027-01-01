@@ -130,7 +130,7 @@ def plan(
     view: View,
     unread: int = 0,
     covered: int = 0,
-    blanks: int = 0,
+    mine: Collection[Square] = (),
 ) -> list[Step]:
     """The tiles of the play that are not on their squares yet, with the way for each one.
 
@@ -139,8 +139,8 @@ def plan(
     rack that moves in another way, make the plan again from the next look and use its first step.
 
     `unread` and `covered` are how many rack tiles were unclear or hidden in part when the play was
-    found: `rack` does not have them. `blanks` is how many blanks the hand itself took out of the
-    rack. Raises CannotPlace if the view does not show the position of the play.
+    found: `rack` does not have them. `mine` are the squares for which the hand itself took a tile
+    out of the rack. Raises CannotPlace if the view does not show the position of the play.
     """
     own = {(t.row, t.col): t for t in play.tiles}
     _same_board(own, board, view)
@@ -148,7 +148,7 @@ def plan(
     gone, missing = rack - seen, rack.total() + unread + covered - len(view.rack)
     out = missing - view.covered  # so many can lie on the board
     todo, lying, unclear, wrong = [], Counter(), [], []
-    named = 0  # blanks of the play that the look knows as blanks
+    sure = set(mine)  # squares whose tile is known, whatever a misread one shows
     for square, tile in own.items():
         name = square_name(*square)
         if square not in view.squares:
@@ -162,16 +162,20 @@ def plan(
             if shown != tile.letter and not tile.blank:
                 raise CannotPlace(blank_on(square, tile.letter))
             lying[_kind(tile)] += 1
-            named += shown != tile.letter
+            others = (k for k in gone if k != tile.letter)
+            if shown != tile.letter or not any(_can_show(k, shown) for k in others):
+                sure.add(square)
         elif tile.blank or shown not in PART_OF.get(tile.letter, ""):
             raise CannotPlace(shows_other(square, shown, tile.letter))
         else:
             wrong.append((tile, shown))
+    loose = gone - Counter(_kind(own[square]) for square in sure)
     for tile, shown in wrong:
         # the letter was misread if exactly its tile left a rack that is read in full
         whole = not (unread or covered or view.covered) and seen.total() == len(view.rack)
-        # a blank that the player laid can have this letter, and a look may not know it as a blank
-        whole = whole and gone[BLANK] <= max(named, blanks)
+        # another tile that the player laid can look like this, for example a blank
+        if (tile.row, tile.col) not in mine:
+            whole = whole and not any(_can_show(k, shown) for k in loose if k != tile.letter)
         if not whole or gone[tile.letter] <= lying[tile.letter] or gone[shown] > lying[shown]:
             raise CannotPlace(shows_other((tile.row, tile.col), shown, tile.letter))
         lying[tile.letter] += 1
@@ -184,11 +188,11 @@ def plan(
         raise CannotPlace("The rack has changed")
     if lying.total() > out:
         raise CannotPlace(MORE_LIE)
-    if (loose := out - lying.total()) > 0:
+    if (strayed := out - lying.total()) > 0:
         raise CannotPlace(
             "A tile of your rack lies on another square. Take it back"
-            if loose == 1
-            else f"{loose} tiles of your rack lie on other squares. Take them back"
+            if strayed == 1
+            else f"{strayed} tiles of your rack lie on other squares. Take them back"
         )
     free = sorted(view.rack, key=lambda t: t.at[0])
     steps = []
@@ -214,6 +218,10 @@ def shows_other(square: Square, shown: str, letter: str) -> str:
 def blank_on(square: Square, letter: str) -> str:
     name = square_name(*square)
     return f"The blank on {name} lies where the {letter} of your rack belongs. Take it back"
+
+
+def _can_show(kind: str, shown: str) -> bool:
+    return kind in (BLANK, shown) or shown in PART_OF.get(kind, "")
 
 
 def _kind(tile: Tile) -> str:

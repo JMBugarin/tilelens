@@ -113,7 +113,7 @@ class Placer:
         self.unread, self.hidden = unread, covered
         self._own = {(t.row, t.col) for t in play.tiles}
         self._lies: set[Square] = set()  # a look showed the tile there after its drop
-        self._blanks: set[Square] = set()  # the hand took a blank for these squares
+        self._mine: set[Square] = set()  # the hand took a tile for these squares
         self._named: set[Square] = set()  # the blank there took the letter from the hand
         self._view = self._before = self._seen = self._fixed = self._window = self._why = None
         self._showed: View | None = None  # the newest look that showed the board
@@ -359,9 +359,7 @@ class Placer:
         if view.picked is not None and self.picked is None:
             raise CannotPlace(SELECTED)
         known = self._known(view)
-        return plan(
-            self.play, self.board, self.rack, known, self.unread, self.hidden, len(self._blanks)
-        )
+        return plan(self.play, self.board, self.rack, known, self.unread, self.hidden, self._mine)
 
     # the work
 
@@ -395,6 +393,8 @@ class Placer:
                     self.left = len(steps) - 1
                     if step.blank:
                         view = yield from self._name_blank(step)
+                else:
+                    self._mine.discard(step.square)
             view, steps = yield from self._steps(view)
         for tile in self.play.tiles:
             square = tile.row, tile.col
@@ -498,8 +498,7 @@ class Placer:
             at = todo.start
         self._gate(at, "your rack")
         self._seen = view
-        if step.blank:
-            self._blanks.add(step.square)
+        self._mine.add(step.square)
         if self.way.tiles == "click":
             yield from self._click(at, step)
         else:
