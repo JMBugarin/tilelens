@@ -93,6 +93,7 @@ class LiveSession(QObject):
         self._starting = False  # a play was clicked, and the hand waits for a second click
         self._clicked = None  # that play, and the position that it is for
         self._done_play: int | None = None  # the held play that the hand is done with
+        self._laid_play: int | None = None  # the held play whose tiles all lie on the board
         # a rack tile the hand clicked last, the board then, and the other tiles of the play
         self._left_selected = None
         self._asked_at: float | None = None  # when the panel first asked about that tile
@@ -786,7 +787,7 @@ class LiveSession(QObject):
         self._shown_pid = snap.pid
         if snap.held is None:
             self.stop_placing("The position changed")
-            self._done_play = None
+            self._done_play = self._laid_play = None
             self._keep_rack(None)
             self._say("")
         self.refresh_overlay(snap)
@@ -944,7 +945,7 @@ class LiveSession(QObject):
         return bool(self.settings.place_on_click and hand and hand.available and hand.allowed())
 
     def _place(self) -> None:
-        self._done_play = None
+        self._done_play = self._laid_play = None
         self._hand_timer.stop()
         if not self.settings.place_on_click or self.hand is None:
             return
@@ -1147,6 +1148,8 @@ class LiveSession(QObject):
             self._left_selected, self._asked_at = (named(picked), self.placer.board, others), None
         if ctrl is not None:
             ctrl.event(f"placing ended: {why or 'every tile is on the board'}")
+        if ctrl is not None and ctrl.hold is not None and not (why and left):
+            self._laid_play = ctrl.hold.index
         if self.placer.pending_release is not None:
             self._draw_overlay()
             return
@@ -1174,7 +1177,7 @@ class LiveSession(QObject):
     def _laid_by_hand(self, index: int) -> bool:
         """The hand lays this play now, or it is done: the game shows the tiles themselves."""
         hold = self.controller.hold
-        done = hold is not None and hold.index == index == self._done_play
+        done = hold is not None and hold.index == index == self._laid_play
         return self._hand_works or done
 
     def _playable(self, index: int) -> bool:

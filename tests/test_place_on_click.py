@@ -202,6 +202,17 @@ def test_the_play_is_on_show_again_after_the_hand_stopped_early(start):
     assert p.session.overlay.move_shown is p.moves[0]
 
 
+def test_the_play_is_on_show_again_after_placing_was_turned_off(start):
+    p = start(rack="STONEAR")
+    p.session.choose(0)
+    p.until(lambda: p.hand.down)
+    p.session.settings.place_on_click = False
+    p.session.turn_placing_off()
+    p.wait_for_hand()
+    assert p.session.controller.hold is not None and not p.laid()
+    assert p.session.overlay.move_shown is p.moves[0]
+
+
 def test_a_play_of_a_later_page_is_shown_and_placed(start):
     p = start()
     p.panel.pager.next.click()
