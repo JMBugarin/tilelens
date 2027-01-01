@@ -1,10 +1,15 @@
 import random
+from dataclasses import replace
 
 import numpy as np
 import pytest
 
+from tilelens.capture.source import CallableSource
 from tilelens.rules.profile import demo_profile
-from tilelens.synth.scenes import random_scene
+from tilelens.state.controller import LiveController
+from tilelens.synth.game import FakeGame
+from tilelens.synth.render import RECENT
+from tilelens.synth.scenes import demo_engine, random_scene
 from tilelens.synth.views import ViewSpec, random_view, render_view, with_appearance
 from tilelens.vision.autoread import ViewReader, add_screen, calibrate_auto
 from tilelens.vision.locate import BoardNotFound, locate_board
@@ -74,6 +79,62 @@ def test_light_letters_are_not_taken_for_blanks():
     assert normal >= 8
 
 
+class NoSearch:
+    def submit(self, *position) -> None: ...
+
+    def cancel(self) -> None: ...
+
+    def poll(self) -> list:
+        return []
+
+
+@pytest.mark.parametrize(
+    ("theme", "seed", "width"),
+    [("ember", 1, 463), ("ember", 12, 463), ("ember", 16, 555), ("ember", 34, 463)],
+)
+def test_the_label_of_a_square_is_no_letter_with_a_value(theme, seed, width):
+    """A "2L" or "3L" on an empty square: the L is not the value of a tile with a Z or an I."""
+    profile = with_appearance(demo_profile("demo_garden"), theme)
+    scene = random_scene(seed, theme=theme, cell=40, tentative=False, min_turn=8)
+    img, labels = render_view(scene, ViewSpec((width, round(1.1 * width))))
+    empty = [(r, c) for r in range(13) for c in range(13) if labels["board"][r][c] is None]
+    calibration = calibrate_auto(img, profile, rack_text(labels))
+    reading = ViewReader(calibration, profile).read(img)
+    assert not [(sq, cell) for sq in empty if (cell := reading.cells[sq[0]][sq[1]]).letter]
+    now, lexicon = [0.0], demo_engine("demo_garden")[1]
+    loop = LiveController(
+        CallableSource(lambda: img),
+        ViewReader(calibration, profile),
+        NoSearch(),
+        profile,
+        lexicon.version,
+        clock=lambda: now[0],
+        lexicon=lexicon,
+    )
+    for _ in range(12):
+        now[0] += 0.1
+        loop.tick()
+    board = loop.snapshot.board
+    assert not [sq for sq in empty if board.get(*sq) and not board.is_unknown(*sq)]
+
+
+@pytest.mark.parametrize("width", [360, 520])
+def test_a_blank_on_a_green_tile_is_not_a_normal_tile(profile, width):
+    """The purple 0 of a blank mixes with the green to a gray, like the value of a normal tile."""
+    blanks = 0
+    for seed in range(8):
+        scene = random_scene(seed, theme=THEME, cell=40, tentative=False, min_turn=8)
+        laid = {at: (ch, True, how) for at, (ch, _, how) in scene.tiles.items() if how == RECENT}
+        scene = replace(scene, tiles=scene.tiles | laid)
+        img, labels = render_view(scene, ViewSpec((width, round(1.1 * width))))
+        reading = ViewReader(calibrate_auto(img, profile, rack_text(labels)), profile).read(img)
+        for r, c in laid:
+            cell = reading.cells[r][c]
+            assert cell.blank or cell.uncertain or cell.state == UNSEEN, (seed, r, c, cell)
+            blanks += cell.blank
+    assert blanks >= 10
+
+
 def test_no_board_in_view(profile):
     with pytest.raises(BoardNotFound):
         locate_board(np.full((400, 600, 3), 40, np.uint8), profile)
@@ -123,6 +184,20 @@ def test_reading_partial_views_never_guesses(profile, calibration, seed):
     for t, got in zip([t for t in labels["rack"] if t], reading.rack, strict=False):
         if not got.uncertain:
             assert got.blank == t["blank"] and (t["blank"] or got.letter == t["letter"])
+
+
+def test_a_board_with_many_tiles_is_searched_for_once():
+    game = FakeGame(seed=1, theme="meadow", cell=36)
+    profile = with_appearance(game.profile, "meadow")
+    reader = ViewReader(calibrate_auto(game.frame(), profile, "".join(game.rack)), profile)
+    for _ in range(6):
+        for _ in (*game.place_best(), *game.submit(), *game.opponent_move()):
+            pass
+    bonus = [(r, c) for r in range(13) for c in range(13) if profile.premium_at(r, c)]
+    assert sum(game.board.occupied(*square) for square in bonus) > 0.4 * len(bonus)
+    for _ in range(4):
+        reader.read(game.frame())
+    assert reader.locates == 1
 
 
 @pytest.mark.parametrize("seed", range(1100, 1112))

@@ -76,8 +76,8 @@ def calibration():
 
 
 class Harness:
-    def __init__(self, calibration, seed=1, solver_delay=0, theme="meadow", soft=False):
-        self.game = FakeGame(seed=seed, theme=theme)
+    def __init__(self, calibration, seed=1, solver_delay=0, theme="meadow", soft=False, cell=36):
+        self.game = FakeGame(seed=seed, theme=theme, cell=cell)
         self.clock = Clock()
         self.recognizer = Recognizer(copy.deepcopy(calibration), self.game.profile)
         self.reads = 0
@@ -285,6 +285,18 @@ def test_drag_and_tentative_tiles_keep_the_suggestion_without_searching(calibrat
     assert snap.status == Status.READY
     assert snap.pid == h.truth_pid()
     assert not h.violations
+
+
+@pytest.mark.parametrize("theme,cell,seed", [("harbor", 44, 4), ("ember", 52, 1)])
+def test_placed_tiles_with_outlines_that_touch_are_seen(theme, cell, seed):
+    samples, hint = calibration_samples([71, 72, 73], theme=theme, cell=cell)
+    calibration = calibrate(samples, FakeGame(seed=71).profile, board_hint=hint)
+    h = Harness(calibration, seed=seed, theme=theme, cell=cell)
+    shown = h.settle().pid
+    searches = h.ctrl.searches_started
+    h.run(h.game.place_best(), settle=80)
+    assert h.ctrl.snapshot.pid == shown
+    assert h.ctrl.searches_started == searches
 
 
 @pytest.mark.parametrize("seed", [1, 2, 3])

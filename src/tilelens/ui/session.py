@@ -105,6 +105,8 @@ class LiveSession(QObject):
         self._words_seen = None
         self.needs_letters = None
         self._saved_mark = None
+        # the reader whose calibration is in a file, that file, and the calibration it has
+        self._kept: tuple = (None, None, None)
         self.selected = 0
         self.timer = QTimer(self)
         self.timer.setSingleShot(True)
@@ -237,17 +239,30 @@ class LiveSession(QObject):
         if cal.profile_fingerprint != self.profile.fingerprint():
             self.message.emit("Saved calibration is for a different profile; please recalibrate.")
             return
-        self.recognizer = self._make_reader(cal)
+        self._read_with(cal, path)
+
+    def _still_for(self, cal: Calibration, path: Path) -> bool:
+        return (
+            path == self.calibration_path()
+            and cal.profile_fingerprint == self.profile.fingerprint()
+        )
 
     def _make_reader(self, cal: Calibration):
         if cal.auto and self.profile.appearance is not None:
             return ViewReader(cal, self.profile)
         return Recognizer(cal, self.profile)
 
-    def set_calibration(self, cal: Calibration) -> None:
-        cal.save(self.calibration_path())
-        self.settings.calibration = str(self.calibration_path())
+    def _read_with(self, cal: Calibration, path: Path) -> None:
+        """Use a calibration that this file has."""
+        text = cal.to_json()  # a new reader can change it
         self.recognizer = self._make_reader(cal)
+        self._kept = (self.recognizer, path, text)
+
+    def set_calibration(self, cal: Calibration) -> None:
+        path = self.calibration_path()
+        cal.save(path)
+        self.settings.calibration = str(path)
+        self._read_with(cal, path)
         if self.controller is not None:
             self.controller.set_recognizer(self.recognizer)
         else:
@@ -384,6 +399,10 @@ class LiveSession(QObject):
     def start(self) -> bool:
         if not self.ready_to_run:
             return False
+        cal = getattr(self.recognizer, "cal", None)
+        if self._kept[0] is not self.recognizer and isinstance(cal, Calibration):
+            # no file gave this reader: only what it learns from now on is saved
+            self._kept = (self.recognizer, self.calibration_path(), cal.to_json())
         if self.solver is None:
             if self.use_process and self.profile.source is not None:
                 self.solver = ProcessSolver(self.profile.source, self.settings.words)
@@ -405,6 +424,7 @@ class LiveSession(QObject):
         )
         self.controller.on_misaligned = self._clear_preview
         self.controller.on_event = self._log_event
+        self.controller.on_answers = self._save_calibration
         self._install_window_hooks()
         if self.adapter is not None:
             # stay over the game, on every Space, also after another app is clicked
@@ -431,6 +451,7 @@ class LiveSession(QObject):
     def reload(self) -> None:
         """Re-read the profile, word list and calibration after a settings change."""
         self.timer.stop()
+        unsaved = None if self._save_calibration() else (self.recognizer.cal, self._kept[1])
         if self.solver is not None:
             self.solver.close()
             self.solver = None
@@ -447,12 +468,18 @@ class LiveSession(QObject):
             return
         self.recognizer = None
         self._load_words()
-        self._load_calibration()
+        if unsaved is not None and self._still_for(*unsaved):
+            # the file could not take it: go on with it, and a later save tries again
+            self.recognizer = self._make_reader(unsaved[0])
+            self._kept = (self.recognizer, unsaved[1], None)
+        else:
+            self._load_calibration()
         self.start()
         self.updated.emit(self.snapshot)
 
     def stop(self) -> None:
         self.timer.stop()
+        self._save_calibration()
         if self.solver is not None:
             self.solver.close()
             self.solver = None
@@ -541,12 +568,33 @@ class LiveSession(QObject):
             sum(len(v) for v in cal.rack_templates.values()),
             len(cal.tile_backgrounds),
             sum(len(v) for v in cal.empty_glyphs.values()),
+            [n.spot for n in cal.no_tiles],
+            len(cal.blanks),
+            [(square, len(fixes)) for square, fixes in cal.board_fixes.items()],
+            list(cal.known_tiles),
         )
-        if mark != self._saved_mark:
-            if self._saved_mark is not None:
-                with contextlib.suppress(OSError):
-                    cal.save(self.calibration_path())
+        if mark != self._saved_mark and self._save_calibration():
             self._saved_mark = mark
+
+    def _save_calibration(self) -> bool:
+        """Write the calibration in use to its file, unless the file has it as it is. The loop
+        calls this for each answer of the player and for each one taken back. False: the file
+        does not have it."""
+        cal = getattr(self.recognizer, "cal", None)
+        if not isinstance(cal, Calibration):
+            return True
+        if self._kept[0] is not self.recognizer:
+            self._kept = (self.recognizer, self.calibration_path(), None)
+        _, path, on_file = self._kept
+        text = cal.to_json()
+        if text != on_file:
+            try:
+                cal.save(path)
+            except OSError:
+                self._saved_mark = None  # the next look that saves tries again
+                return False
+            self._kept = (self.recognizer, path, text)
+        return True
 
     def _restart_solver(self) -> None:
         if self.solver is not None:
@@ -672,7 +720,7 @@ class LiveSession(QObject):
 
     def rescan(self) -> None:
         if self.controller is not None:
-            self.controller.rescan()
+            self.controller.rescan(take_back=True)
             self.wake()
 
     def set_preview_hidden(self, hidden: bool) -> None:

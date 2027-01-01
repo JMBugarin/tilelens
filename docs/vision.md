@@ -119,6 +119,12 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   elsewhere are treated as tiles being placed, not as played ones. Once a tile covers the
   square the star is gone and the board is read as usual. The star stays inside its square.
   Purple that comes in from a side is a popup over the square, and then the square is not read.
+  Another game can show another sign there. A first word also has a tile beside the start square.
+  So while the squares beside it are empty and the rack is full, what the start square shows is
+  the sign of the game, and the square is empty. The first tile of a word can also be alone there
+  for a moment. So the reader keeps the picture of the sign only after the loop confirmed the
+  position. The square is then also empty while the player lays the first tiles elsewhere, and a
+  tile on it looks different. Rescan forgets the picture.
 - **Squares only inside the game's canvas.** Squares must lie inside the area where board
   colors are common, so the sidebar, the letterbox bars and video tiles that surround an
   activity are never read as tiles.
@@ -160,9 +166,47 @@ stock-font letter shapes (below), and you are only asked about tiles that read u
   confirmed reading keeps that letter (played tiles never change). An unclear square's guess
   is not part of the position's signature, so a guess that changes from frame to frame does
   not restart the reading.
-- **Square labels.** Tiles carry point values and labels do not. A glyph in the label ink
-  color without a value mark on a premium square is a label unless it is clearly a letter; then
-  it is asked about (a blank tile also has no value) instead of being read as a tile.
+- **A named square after a restart.** The calibration keeps the tiles that were known on the
+  board at the last answer for a square, with the tiles that the player named. The reader for
+  automatic calibrations also keeps each of these answers with its shape: the square, the
+  letter and whether the tile is a blank. After a restart TileLens knows those tiles again. It
+  then reads the named square as before, also if the picture does not show that the tile is a
+  blank. If those squares show other tiles, the board is another game, and the answers end with
+  the old game. Rescan does not delete them. A new calibration by hand does, and a new
+  automatic calibration keeps them. In some views the reader takes a shape that is no letter
+  for something that lies over the square. A new session then leaves the named square out of
+  the suggestions, as it does with each square that it did not see yet. The answer counts in the
+  first view that shows the square. The reader for a calibration by hand keeps no shape with
+  the answer. It knows a blank only by its look. So there the answer "blank" for a tile that
+  looks normal does not hold, in the session of the answer and after a restart.
+- **Not a tile.** The answer is kept with the calibration: the shape, its color, the color
+  under it, its square and its place on the screen. The same picture is then left out when the
+  board moves, at another zoom and in the next game. A picture that clearly matches a letter is
+  a tile all the same, unless it is the one that the answer was about. Rescan deletes these
+  answers.
+- **When the calibration file is written.** Each answer in the panel or in the correction grid
+  goes to the file at once, and so does a Rescan. What TileLens learns from play goes there at
+  most every 5 seconds, and when TileLens quits or loads another profile or word list. The end
+  of a game, which takes the named squares away, goes there in the same way.
+- **The game's own icons.** A shape counts as a rack tile only if it fills its box like a tile
+  and has the size of the rack tiles that were seen before. A row of played tiles is not the
+  rack if another row is there. On the board, a color that runs across the edge of a square
+  belongs to something that lies over the board. A letter on it is no tile. A tile that it
+  hides in part is not read, and suggestions avoid that square until it is clear. The border of
+  the board or a tile beside it can have that color too. So this rule does not apply to a clear
+  letter with its value, or to a tile that shows its whole outline.
+  A letter on a shape that is smaller than 0.8 of a square, with the empty square around it, is on
+  a tile in your hand. It is not read either.
+- **Which letters are offered.** `src/tilelens/vision/answers.py` puts every letter in order by
+  its likeness to the stock-font shapes. A letter that this game has shown before would match
+  its own shape almost exactly, so a lower match counts against it. A letter that makes no word
+  through the square goes back, and so does one with no tile left in the set. This order only
+  decides what the player can tap. It never settles a tile.
+- **Square labels.** Tiles carry point values and labels do not. The bottom of a value is above
+  or below the bottom of its letter. A small sign that stands on the same line as the first one,
+  such as the L of a "2L", is a part of the label. A glyph in the label ink color without a value
+  mark on a premium square is a label unless it is clearly a letter; then it is asked about (a
+  blank tile also has no value) instead of being read as a tile.
 - **Learning.** Letter shapes come from the typed rack. Premium-square labels are learned by
   clustering the glyphs that repeat on squares of one type (glyphs with a point value are
   tiles, not labels). The blank's value mark color comes from a `?` in the rack.
@@ -181,7 +225,9 @@ sorted.
 - Matching board glyphs against rack or chart shapes needs a score of 0.92 and a lead of 0.04;
   board shapes kept from confirmed positions are then matched like for like.
 - A blank is told apart by its value mark: a normal value is gray or drawn in the letter's
-  color, so its pixels lie between that and the tile's color; a blank's mark does not.
+  color, so its pixels lie between that and the tile's color; a blank's mark does not. The
+  purple 0 of a blank and a green tile mix to nearly gray. So a digit that is a little off gray,
+  and far from the color of the letter, is asked about.
 - Tile background colors are learned. Played tiles can be white, take their square's color,
   or be highlighted (the last word played). A background shared in one frame by three or more
   squares that each show a point value and a clearly matching letter is learned on the spot;
@@ -224,7 +270,7 @@ the board has its old size again.
 ## Measured accuracy
 
 `uv run python benchmarks/bench_vision.py --scenes 60` on synthetic boards (Apple M5 Pro,
-December 28, 2026, `929ae90`; raw JSON in `benchmarks/results/vision.json`). Each theme is
+December 29, 2026, `26c05c3`; raw JSON in `benchmarks/results/vision.json`). Each theme is
 calibrated on three of its own screens and read on 60 others at the same size. `ember` is the
 held-out theme: no threshold or rule was tuned while looking at its results.
 
@@ -255,9 +301,27 @@ wrong. The others are flagged, and one answer teaches the letter.
   board only: 12 in slate and 3 in apricot.
 - A second run per theme with tentative tiles on the board found no tentative tile read as
   played.
-- Reading a frame takes 17 to 23 ms (median), and calibrating takes under a second.
+- Reading a frame takes 18 to 26 ms (median), and calibrating takes under a second.
 
 Because there were no silent errors, no learned classifier was added.
+
+### The letters that a question offers
+
+`uv run python benchmarks/bench_keys.py --first-seed 100` counts how often the letter keys of the
+panel hold the letter that the tile really shows. The calibrations know few letters, as in a
+first game. The order was tuned on other boards. Raw JSON is in `benchmarks/results/keys.json`,
+and for the code before in `benchmarks/history/before-929ae90/keys.json`.
+
+| Pictures | Questions now | Correct letter first, before | after | Among the keys, before | after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Zoomed and covered drawn views | 789 | 28.9% | 89.6% | 95.6% | 99.6% |
+| Whole drawn boards | 213 | 42.3% | 97.2% | 42.3% | 100.0% |
+| Real board and racks, resampled | 173 | 38.2% | 96.5% | 100.0% | 100.0% |
+| **All** | 1175 | 32.5% | 92.0% | 84.9% | 99.7% |
+
+Before, 36 of the questions were about played tiles that were taken for the rack. Now none is. The
+real board and racks gave 89 questions before. TileLens now also asks about a letter that looks
+unlike a normal font to it, which it left out without a word before.
 
 ### Zoomed and covered views
 
@@ -270,20 +334,19 @@ in the next one, `ember` is not held out.
 
 | Theme | Views found | Tiles in view | Doubted by the reader | Asked about | Not read | Wrong letter | Shown as empty |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| meadow | 50 of 60 | 1,476 | 223 | 197 | 293 | 0 | 0 |
-| slate | 53 of 60 | 1,514 | 33 | 15 | 436 | 0 | 0 |
+| meadow | 50 of 60 | 1,470 | 232 | 214 | 111 | 0 | 0 |
+| slate | 53 of 60 | 1,509 | 36 | 15 | 289 | 0 | 0 |
 | candy | not calibrated | | | | | | |
 | paper | not calibrated | | | | | | |
 | harbor | 53 of 60 | 1,482 | 6 | 4 | 1,425 | 0 | 1 |
-| mosaic | 56 of 60 | 1,564 | 56 | 23 | 182 | 1 | 0 |
-| apricot | 55 of 60 | 1,547 | 221 | 58 | 108 | 1 | 0 |
-| ember | 53 of 60 | 1,520 | 191 | 94 | 386 | 1 | 0 |
-| **all** | | **9,103** | **730** | **391** | **2,830** | **3** | **1** |
+| mosaic | 56 of 60 | 1,560 | 55 | 21 | 183 | 0 | 0 |
+| apricot | 55 of 60 | 1,542 | 219 | 56 | 109 | 0 | 0 |
+| ember | 53 of 60 | 1,513 | 212 | 102 | 216 | 1 | 0 |
+| **all** | | **9,076** | **760** | **412** | **2,333** | **1** | **1** |
 
-No empty square was shown as a tile, and none of the 276 blanks as a normal tile. Four tiles were
-wrong without a question. In `mosaic` and in `apricot`, a panel covers a part of an N, and the rest
-reads as an I. In `ember`, the word list settled an unclear Y as a T. In `harbor`, a light panel
-covers an A, and the square was shown as empty.
+No empty square was shown as a tile, and none of the 275 blanks as a normal tile. Two tiles were
+wrong without a question. In `ember`, the word list settled an unclear Y as a T. In `harbor`, a light
+panel covers an A, and the square was shown as empty.
 
 The calibration refuses `paper` and `candy`. Most played tiles of `harbor` stay unknown.
 [Limits](limits.md) gives the reasons.
@@ -291,7 +354,7 @@ The calibration refuses `paper` and `candy`. Most played tiles of `harbor` stay 
 ### Racks after one typed rack
 
 The third part types one rack and then reads the racks of 20 other views, for four first racks in
-each theme. It answers each question, as a player does. TileLens asked about 376 of 2,688 rack tiles
+each theme. It answers each question, as a player does. TileLens asked about 376 of 3,140 rack tiles
 and read none of the others wrong. `paper` and `candy` are not in these numbers, because the
 calibration refuses them.
 

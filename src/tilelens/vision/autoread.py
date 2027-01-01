@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import replace
+from functools import partial
 
 import cv2
 import numpy as np
@@ -17,15 +18,28 @@ from tilelens.vision.cells import (
     CROP,
     PATCH,
     RING,
+    SAME_SURFACE,
+    SOLID,
+    WHOLE,
     Blob,
     corner_mark_ink,
     crop,
     extract_glyph,
+    fill_of,
     find_tile_blobs,
+    is_even,
+    is_whole,
+    lab_distance,
+    lies_across,
+    margin_of,
     median_over,
     off_line,
     one_digit,
     patch_features,
+    reach_of,
+    same_surface,
+    shape_on,
+    tiles_in_part,
     to_lab,
 )
 from tilelens.vision.grid import Grid, move_squares
@@ -43,16 +57,25 @@ from tilelens.vision.recognizer import (
     BLANK_COLOR,
     BLANK_OFF_LINE,
     COMMITTED,
+    HOME,
+    NO_INK,
     RECENT,
+    SAME_TILE,
     TENTATIVE,
     UNSEEN,
     Calibration,
     CalibrationError,
     CellRead,
+    NoTile,
     Proto,
     RackRead,
     Reading,
     Recognizer,
+    is_clear,
+    least_across,
+    left_out,
+    letter_like,
+    open_starts,
     premium_key,
     stock_letter,
     tile_like,
@@ -64,16 +87,21 @@ PANEL_COLOR = 4.0  # an empty square that is further from its color may be a pan
 UNIFORM = 9.0
 BLANK_MARK = 18.0
 BLANK_LETTER = 30.0
+BLANK_GRAY = 8.0  # a purple 0 on green comes to 10 from gray, a clear gray value to 2
 _BLACK = np.zeros(3, np.float32)
 _WHITE = np.array([100, 0, 0], np.float32)
 _COLOR_ONLY = np.array([0, 1, 1], np.float32)
 NEW_COLOR_SUPPORT = 3
 NEW_COLOR = "tile color not seen yet"
 TILE_BACKGROUND = 14.0
+OWN_COLOR = 25.0  # from the color of the rack; a game can draw a laid tile a little lighter
+EMPTY_COLOR = 10.0
+IN_HAND = 0.4, 0.8  # of a square: the sides of a tile in the hand, which is drawn smaller
+BESIDE = 0.1  # of the square, which still shows beside that tile
+ONE_TILE = 1.2
 CORNER_COVERED = 30.0
 EDGE_COVERED = 45.0
 FIX_MATCH = 0.9
-SAME_TILE = 0.98
 SAME_TILE_LEAD = 0.02
 UNMARKED_LETTER = 0.9
 LABEL_INK = 25.0
@@ -90,6 +118,8 @@ OBSTRUCTION_GRID = (96, 54)  # columns and rows of the screen-space map
 OBSTRUCTION_HEAT = 1.5
 OBSTRUCTION_MAX = 8.0
 OBSTRUCTION_DECAY = 0.93
+CUT = 0.92
+RACK_ROW = 3  # this many tiles side by side are the rack, in whatever size
 SAME_PIXEL = 8  # two pictures of a square are the same if no channel differs by more
 DEFAULT_RACK_ZONE = (0.0, 1.0, 0.35, 1.0)  # whole width: the game window can sit anywhere
 
@@ -171,22 +201,27 @@ def rack_zone(profile: Profile) -> tuple[float, float, float, float]:
     return app.rack_zone if app and app.rack_zone else DEFAULT_RACK_ZONE
 
 
-def _on_board_square(b: Blob, view: BoardView | None, expected, tile_lab) -> bool:
-    """A board square that happens to share the rack tile color, seen through the rack zone."""
-    if view is None or expected is None:
-        return False
+def _square_under(b: Blob, view: BoardView | None) -> tuple[int, int] | None:
+    """The board square that this shape fills exactly."""
+    if view is None:
+        return None
     g = view.grid
     x, y, w, h = b.rect
     cx, cy = x + w / 2, y + h / 2
     c = int((cx - g.x0) // g.pitch_x)
     r = int((cy - g.y0) // g.pitch_y)
     if not (0 <= r < g.rows and 0 <= c < g.cols):
-        return False
+        return None
     ccx, ccy = g.cell_center(r, c)
     near = abs(cx - ccx) < 0.15 * g.pitch_x and abs(cy - ccy) < 0.15 * g.pitch_y
     same_size = abs((w + h) / 2 - g.pitch_x) < 0.15 * g.pitch_x
-    looks_alike = float(np.linalg.norm(expected[r, c] - tile_lab[:3])) < 25
-    return near and same_size and looks_alike
+    return (r, c) if near and same_size else None
+
+
+def _on_board_square(b: Blob, view: BoardView | None, expected, tile_lab) -> bool:
+    """A board square that happens to share the rack tile color, seen through the rack zone."""
+    square = None if expected is None else _square_under(b, view)
+    return square is not None and float(np.linalg.norm(expected[square] - tile_lab[:3])) < 25
 
 
 def find_rack(
@@ -198,13 +233,24 @@ def find_rack(
     expected: np.ndarray | None = None,
     band: tuple[int, int, int, int] | None = None,
     memo: dict | None = None,
+    known: float | None = None,
+    no_tile=None,
 ) -> list[Blob]:
-    """The row of rack tiles: same-sized tile-colored squares, side by side, in the rack zone."""
+    """The row of rack tiles: same-sized tile-colored squares, side by side, in the rack zone.
+    Games draw icons in that color too (the tile bag). They have another shape, or another size
+    than the tiles that were seen before (known), or the player said that they are no tile."""
     H, W = img.shape[:2]
     x0, x1, y0, y1 = rack_zone(profile)
     band = band or (round(x0 * W), round(y0 * H), round(x1 * W), round(y1 * H))
     blobs = find_tile_blobs(img, band, tile_lab, radius, (0.01 * H, 0.14 * H), memo=memo)
-    blobs = [b for b in blobs if not _on_board_square(b, view, expected, tile_lab)]
+    blobs = [
+        b
+        for b in blobs
+        if b.fill >= SOLID
+        and 0.8 <= b.rect[2] / b.rect[3] <= 1.25
+        and not _on_board_square(b, view, expected, tile_lab)
+        and not (no_tile and no_tile(b, img))
+    ]
     if not blobs:
         return []
     rows: list[list[Blob]] = []
@@ -218,16 +264,52 @@ def find_rack(
         else:
             rows.append([b])
     best: list[Blob] = []
-    best_mass = 0.0
+    most = (False, 0.0)
     for row in rows:
         # a row can hold tiles and other tile-colored shapes of another size (letters of a
         # button label): the rack is the group of one size that covers the most area
         for group in _size_groups(row):
-            mass = len(group) * float(np.mean([(b.rect[2] + b.rect[3]) / 2 for b in group])) ** 2
-            if mass > best_mass:
-                best, best_mass = group, mass
+            side = float(np.mean([(b.rect[2] + b.rect[3]) / 2 for b in group]))
+            if known and len(group) < RACK_ROW and not any(_fits(b, known) for b in group):
+                continue
+            # played tiles in a row are larger than the rack on a zoomed board
+            beside = 3 * sum(_square_under(b, view) is None for b in group) > len(group)
+            size = beside and bool(known or len(group) >= RACK_ROW), len(group) * side**2
+            if size > most:
+                best, most = group, size
     best.sort(key=lambda b: b.rect[0])
+    if most[0]:
+        best = _without_played(best, view)
     return best[: profile.rack_size]
+
+
+def _without_played(rack: list[Blob], view: BoardView | None) -> list[Blob]:
+    """A played tile can lie level with the rack: it fills a square, and it is out of step."""
+    while len(rack) > RACK_ROW:
+        steps = np.diff([b.rect[0] for b in rack])
+        for end, gap in ((0, steps[0]), (-1, steps[-1])):
+            places = gap / np.median(steps)  # a tile that was taken out leaves a whole place
+            if abs(places - round(places)) > 0.12 and _square_under(rack[end], view):
+                del rack[end]
+                break
+        else:
+            break
+    return rack
+
+
+def step_of(xs: list[float], side: float) -> float:
+    """From one place in a rack to the next, or 0 if it has only one tile."""
+    wide = max(xs) - min(xs)
+    if not wide:
+        return 0.0
+    least = min(np.diff(sorted(xs)))
+    least /= max(1, round(least / (1.15 * side)))  # over places without a tile
+    return wide / round(wide / least)
+
+
+def _fits(b: Blob, known: float) -> bool:
+    """A tile of this size. It is about 15% larger under the pointer."""
+    return all(0.88 * known <= side <= 1.2 * known for side in b.rect[2:])
 
 
 def _size_groups(row: list[Blob]) -> list[list[Blob]]:
@@ -244,6 +326,11 @@ def _size_groups(row: list[Blob]) -> list[list[Blob]]:
         else:
             groups.append([b])
     return groups
+
+
+def _has_label(key: str) -> bool:
+    """A square of this type can show a printed label. A start square can show any sign."""
+    return key != "plain" and not key.endswith("*")
 
 
 def _label_clusters(glyphs: list[np.ndarray]) -> list[np.ndarray]:
@@ -306,7 +393,7 @@ def calibrate_auto(frame: np.ndarray, profile: Profile, rack: str) -> Calibratio
                 if glyph is not None and glyph.value_mark and not glyph.touches_edge:
                     tile_backgrounds.append((feat[:3], glyph.vec))
                 continue
-            glyph = extract_glyph(crop_, feat)
+            glyph = extract_glyph(crop_, feat, label=_has_label(keys[r][c]))
             if glyph is None:
                 empty_feats.setdefault(keys[r][c], []).append(feat)
             else:
@@ -547,6 +634,8 @@ class ViewReader:
         self._extent_at = 0.0
         self.hint = BoardHint()
         self.starts = {tuple(sq) for sq in profile.start_squares}
+        self._signs: dict[tuple[int, int], np.ndarray] = {}
+        self._seen_signs: dict[tuple[int, int], np.ndarray] = {}  # in the last look
         # with a repeating pattern, a view can be placed one period off: the star shows it
         down, across = profile.period or (profile.height, profile.width)
         self.star_squares = {
@@ -559,6 +648,8 @@ class ViewReader:
         self._rack_band: tuple[int, int, int, int] | None = None
         self._rack_count = 0
         self._rack_locates = -1
+        self._rack_side: tuple[int, float] | None = None  # height of the frame, size of a tile
+        self._rack_step = 0.0  # from one of its places to the next, in sides of a tile
         self._blob_memo: dict = {}
         self._rings: dict[tuple[int, int], tuple[np.ndarray, np.ndarray]] = {}
         self._anchors: dict[tuple[int, int], np.ndarray] = {}  # empty squares when it was found
@@ -567,11 +658,26 @@ class ViewReader:
         self.stamp_memory: dict[tuple[int, int, str], int] = {}
         self.unconfirmed: set[tuple[int, int, str]] = set()  # numbers since the last confirmed look
         self.known_values: dict[str, int] = dict(profile.letter_values)
-        # what the player said a square or rack tile shows, kept with the glyph it was said of
-        self.board_fixes: dict[tuple[int, int], list[tuple[np.ndarray, str | None, bool]]] = {}
         self.answers = 0  # how often board_fixes changed
+        # the profile can give the board another size than it had when the calibration was saved
+        self.board_fixes = {
+            (r, c): fixes
+            for (r, c), fixes in self.board_fixes.items()
+            if 0 <= r < profile.height and 0 <= c < profile.width
+        }
+        # what the player said a rack tile shows, kept with the glyph it was said of
         self.rack_fixes: list[tuple[np.ndarray, str]] = []
         self.rack_memory: list[tuple[np.ndarray, str]] = []
+
+    @property
+    def board_fixes(self) -> dict[tuple[int, int], list[tuple[np.ndarray, str | None, bool]]]:
+        """What the player said a square shows, kept with the glyph it was said of. The
+        calibration has them, so they are there after a restart too."""
+        return self.cal.board_fixes
+
+    @board_fixes.setter
+    def board_fixes(self, fixes: dict) -> None:
+        self.cal.board_fixes = fixes
 
     def _ring_colors(self, img: np.ndarray, grid: Grid, cells: list[tuple[int, int]]):
         """Ring colors of cells; a square that looks as it did at the last call keeps its color."""
@@ -598,7 +704,10 @@ class ViewReader:
     def _still_aligned(self, img: np.ndarray, view: BoardView) -> bool:
         if (img.shape[1], img.shape[0]) != getattr(self, "_size", None):
             return False
-        rows, cols = np.nonzero(view.visible)
+        bare = view.visible.copy()
+        for square in self.hint.tiles:  # a tile hides the color of its square
+            bare[square] = False
+        rows, cols = np.nonzero(bare)
         if len(rows) < 8:
             return False
         rng = np.random.default_rng(len(rows))
@@ -693,12 +802,14 @@ class ViewReader:
             # blank mark color only confirms, since the background tints it.
             mark = glyph.value_ink
             gray = off_line(mark * _COLOR_ONLY, _BLACK, background * _COLOR_ONLY)
-            off = min(gray, off_line(mark, glyph.ink, background))
-            if off <= BLANK_OFF_LINE:
+            off = off_line(mark, glyph.ink, background)
+            digit = one_digit(glyph.value_mask)
+            if off <= BLANK_OFF_LINE or gray <= (BLANK_GRAY if digit else BLANK_OFF_LINE):
                 return False, False, ""
+            off = min(gray, off)
             known = self.cal.blank_value_ink
             sure = known is not None and float(np.linalg.norm(mark - known)) < BLANK_MARK
-            sure = sure or (off >= BLANK_COLOR and one_digit(glyph.value_mask))
+            sure = sure or (off >= BLANK_COLOR and digit)
             if sure and not glyph.value_covered:
                 return True, False, ""
             return True, True, "possible blank"
@@ -719,7 +830,7 @@ class ViewReader:
             return reading
         grid = view.grid
         rack = self._read_rack(img, view)
-        rack_glyphs = self.last_rack_glyphs
+        rack_glyphs, rack_covered = self.last_rack_glyphs, self.last_rack_covered
         board_img, board_grid = work_frame(img, grid)
         rows, cols = self.profile.height, self.profile.width
         covered = _covered_by(grid, rows, cols, [t.rect for t in rack if t.rect is not None])
@@ -739,6 +850,7 @@ class ViewReader:
         fxs, fys, fw, fh = grid.axes()
         bxs, bys, bw, bh = board_grid.axes()
         board_h, board_w = board_img.shape[:2]
+        edge = margin_of(bw)
         spans = guard.spans(fxs, fys, fw, fh, frame_size)
         blocked = guard.blocked_map(spans) if watching else None
         skipped: dict[int, np.ndarray] = {}
@@ -753,9 +865,18 @@ class ViewReader:
                 raw = crop(board_img, (x, y, bw, bh))
             hidden = watching and blocked[r, c]
             hit = self._cache.get(key)
-            if hit is not None and hit[0].shape == raw.shape and np.array_equal(hit[0], raw):
+            around = None
+            if hit is not None and hit[4] is not None:
+                m = (hit[4].shape[1] - bw) // 2
+                around = crop(board_img, (x - m, y - m, bw + 2 * m, bh + 2 * m))
+            if (
+                hit is not None
+                and hit[0].shape == raw.shape
+                and np.array_equal(hit[0], raw)
+                and (around is None or np.array_equal(hit[4], around))
+            ):
                 # the square shows exactly what it showed when it was last read
-                raw, feat, crop_, cell = hit
+                raw, feat, crop_, cell, _ = hit
                 cell = _copy(cell)
             else:
                 before = self._skipped.get(key) if hit is None else hit[0]
@@ -767,6 +888,18 @@ class ViewReader:
                     continue
                 feat, crop_ = cell_sample(board_img, board_grid, r, c)
                 cell = self._read_cell(r, c, feat, crop_)
+                around = None
+                if cell.letter or (cell == CellRead() and self._off_color(r, c, feat)):
+                    rect, m = (x, y, bw, bh), edge
+                    over = lies_across(board_img, rect, least_across(cell))
+                    if over is not None and cell.letter:
+                        m = reach_of(bw)
+                        over = None if is_whole(board_img, rect) else over
+                    if cell.letter and self._in_hand(board_img, rect, self.expected[r, c]):
+                        m = reach_of(bw)
+                        cell, over = CellRead(state=UNSEEN, under=True), None
+                    around = crop(board_img, (x - m, y - m, bw + 2 * m, bh + 2 * m)).copy()
+                    cell = self._covered(cell, r, c, feat, over)
                 if (
                     cell.letter
                     and not cell.blank
@@ -779,7 +912,7 @@ class ViewReader:
                     cell.value = None if cell.own_value else number
             feats[r, c] = feat
             crops[key] = crop_
-            fresh[key] = (raw, feat, crop_, _copy(cell))
+            fresh[key] = (raw, feat, crop_, _copy(cell), around)
             if cell.foreign and not hidden:
                 guard.mark(frame_rect, frame_size)
                 watching = guard.active()
@@ -793,18 +926,24 @@ class ViewReader:
             self.unconfirmed.clear()
             self._cache = {}
         self._mark_panels(cells, feats, fresh)
+        self._mark_own(cells, board_img, board_grid)
         if self._learn_new_colors():
             # read again the squares whose tile color was not known
             for r in range(rows):
                 for c in range(cols):
                     if cells[r][c].reason == NEW_COLOR:
                         cells[r][c] = self._read_cell(r, c, feats[r, c], crops[r * cols + c])
+        seen = {(r, c) for r, c in self.starts if view.visible[r, c] and not covered[r, c]}
+        seen = {(r, c) for r, c in seen if self._own_color(r, c, feats[r, c])}
+        whole = len(rack) == self.profile.rack_size
+        self._seen_signs = open_starts(cells, crops, seen, whole, self._signs)
         reading = Reading(cells, rack, grid, True, time.perf_counter() - t0, [])
         self._mark_start(reading, view, covered)
         reading.features = feats
         reading.crops = [NO_CROP if x is None else x for x in crops]
         reading.view = view
         reading.rack_glyphs = rack_glyphs
+        reading.rack_covered = rack_covered
         reading.base_values = self.known_values
         reading.bounds = view.extent
         self._remember_tiles(reading)
@@ -821,6 +960,32 @@ class ViewReader:
         for r, c in np.argwhere(odd).tolist():
             if cells[r][c] == CellRead() and _without_line(pictures[r * off.shape[1] + c][0]):
                 cells[r][c] = CellRead(state=UNSEEN)
+
+    @staticmethod
+    def _in_hand(img: np.ndarray, rect: tuple[int, int, int, int], empty: np.ndarray) -> bool:
+        """The tile is smaller than the square, and the empty square shows beside it. A laid tile
+        can have a wide border, which fills the square."""
+        shape = shape_on(img, rect)
+        if shape is None or min(shape[1]) < IN_HAND[0] or max(shape[1]) >= IN_HAND[1]:
+            return False
+        return bool((lab_distance(to_lab(crop(img, rect)), empty) < EMPTY_COLOR).mean() > BESIDE)
+
+    def _mark_own(self, cells, img: np.ndarray, grid: Grid) -> None:
+        """What lies over a square can look like a tile of the rack. The game's buttons have that
+        color too, but another size. A sign over a played tile hides a part of it."""
+        for r, row in enumerate(cells):
+            for c, cell in enumerate(row):
+                if not cell.under:
+                    continue
+                rect, empty = grid.cell_rect(r, c), self.expected[r, c]
+                shape = shape_on(img, rect)
+                if shape is not None:
+                    color, sides, box = shape
+                    off = float(np.linalg.norm(color - self.rack_lab[:3]))
+                    near = off < min(OWN_COLOR, float(np.linalg.norm(color - empty)))
+                    laid = min(sides) > IN_HAND[0] and max(sides) < ONE_TILE
+                    laid = laid and (fill_of(box) >= WHOLE or is_even(box))
+                    cell.own_look = near and (laid or self._in_hand(img, rect, empty))
 
     def _remember_tiles(self, reading: Reading) -> None:
         """Where tiles were last seen, so a later view of a repeating board lines up with them."""
@@ -896,9 +1061,22 @@ class ViewReader:
         """The square shows its own color: empty, or a tile that takes the square's color."""
         return float(np.linalg.norm(feat[:3] - self.expected[r, c])) < RING_OK
 
+    def _off_color(self, r: int, c: int, feat: np.ndarray) -> bool:
+        """Near the color of an empty square, but not that color: it can be a popup's."""
+        return float(np.linalg.norm(feat[:3] - self.expected[r, c])) >= SAME_SURFACE
+
     def _outline(self, r: int, c: int, feat, crop_, lab=None):
         """The letter on a square, found the same way for reading and for learning."""
-        return extract_glyph(crop_, feat, retry=not self._own_color(r, c, feat), lab=lab)
+        own = self._own_color(r, c, feat)
+        label = own and _has_label(self.keys[r][c])
+        return extract_glyph(crop_, feat, retry=not own, lab=lab, label=label)
+
+    def _look(self, r: int, c: int, feat: np.ndarray, glyph) -> tuple[NoTile, tuple[float, float]]:
+        """What lies on a square, and the size of a square as shares of the frame."""
+        grid, (w, h) = self.view.grid, self._size
+        x, y = grid.cell_center(r, c)
+        look = NoTile.of(glyph, feat, self._own_color(r, c, feat), (r, c), (x / w, y / h))
+        return look, (grid.pitch_x / w, grid.pitch_y / h)
 
     def _read_cell(self, r: int, c: int, feat: np.ndarray, crop_: np.ndarray) -> CellRead:
         ring_ok = self._own_color(r, c, feat)
@@ -914,16 +1092,23 @@ class ViewReader:
             return CellRead()
         lab = to_lab(crop_)
         if _corner_covered(crop_, feat, lab):
-            return CellRead(state=UNSEEN)
+            return CellRead(state=UNSEEN, under=True)
         glyph = self._outline(r, c, feat, crop_, lab)
         key = self.keys[r][c]
-        if glyph is None or glyph.ink_fraction < 0.012:
-            return CellRead() if ring_ok else CellRead(state=UNSEEN)
+        if glyph is None or glyph.ink_fraction < NO_INK:
+            return CellRead() if ring_ok else CellRead(state=UNSEEN, under=True)
         letter, s1, s2, cands, same = self.rec.match(glyph, "board")
         for vec, fixed, blank in reversed(self.board_fixes.get((r, c), ())):
             like = float(vec @ glyph.vec)
             if like > FIX_MATCH and (like >= s1 or fixed == letter):
                 return CellRead(fixed, blank, COMMITTED, letter_score=1.0) if fixed else CellRead()
+        if self.cal.no_tiles:
+            clear = self.rec.surely(glyph.vec, "board", letter, s1, s2, same)
+            clear = clear and not self._blank_decision(glyph, feat[:3])[1]
+            look, size = self._look(r, c, feat, glyph)
+            seen = self.cal.no_tile(look, s1 if clear else None, size)
+            if seen is not None:
+                return left_out(seen, look)
         contrast = float(np.linalg.norm(glyph.ink - feat[:3]))
         label_score = max(
             (float(t @ glyph.vec) for t in self.cal.empty_glyphs.get(key, ())), default=0.0
@@ -952,11 +1137,11 @@ class ViewReader:
         if label and ring_ok:
             return CellRead()
         if glyph.touches_edge:
-            return CellRead(state=UNSEEN)
+            return CellRead(state=UNSEEN, under=True)
         if not ring_ok and self._rack_look(feat) and float(glyph.ink[0]) > LIGHT_INK:
             # a rack tile's color with its light lettering is a rack tile or a button in the
             # game's interface (PASS TURN), never a tile that has been played on the board
-            return CellRead(state=UNSEEN, foreign=True)
+            return CellRead(state=UNSEEN, foreign=True, under=True)
         accepted = self.rec.surely(glyph.vec, "board", letter, s1, s2, same)
         blank, unsure, why = self._blank_decision(glyph, feat[:3])
         tile = CellRead(letter, blank, COMMITTED, True, "", s1, cands, blank_unsure=unsure)
@@ -968,30 +1153,72 @@ class ViewReader:
                     self._new_colors.append((r, c, feat[:3].copy()))
                 tile.reason = NEW_COLOR
                 return tile
-            return CellRead(state=UNSEEN)
+            return CellRead(state=UNSEEN, under=True)
         if ring_ok and unmarked:
             tile.blank = tile.blank_unsure = True
             tile.reason = "square label or blank tile?"
             return tile
         if accepted:
             tile.uncertain, tile.only_blank, tile.reason = unsure, unsure, why
+            if unsure and glyph.value_mark and glyph.value_ink is not None:
+                tile.odd_value = one_digit(glyph.value_mask) and not glyph.value_covered
             return tile
         if contrast >= LETTER_CONTRAST:
+            # a sign, and a tile can lie under it
+            if ring_ok and not glyph.value_mark and not letter_like(glyph.vec, s1):
+                return CellRead(state=UNSEEN, under=True)
             tile.reason = "letter is unclear"
             return tile
-        return CellRead() if ring_ok else CellRead(state=UNSEEN)
+        return CellRead() if ring_ok else CellRead(state=UNSEEN, under=True)
+
+    def _covered(self, cell: CellRead, r: int, c: int, feat: np.ndarray, over) -> CellRead:
+        """A letter on something that lies over the board is no tile (a sign or an icon of the
+        game), unless it is clear and has a value. A tile whose letter is hidden in part, or
+        unclear beside that thing, is not read."""
+        if over is None:
+            return cell
+        color, hides = over
+        if is_clear(cell) and not hides:
+            return cell
+        if same_surface(color, feat):
+            cell = CellRead(state=UNSEEN, foreign=True, under=True)
+        elif hides or (cell.uncertain and not cell.only_blank):
+            # a letter without a value in the color of its square is more likely no tile at all
+            tile = not (self._own_color(r, c, feat) and cell.blank_unsure)
+            cell = CellRead(state=UNSEEN, covered=tile, under=True)
+        else:
+            return cell
+        self._new_colors = [new for new in self._new_colors if new[:2] != (r, c)]
+        return cell
 
     def _find_rack(self, img: np.ndarray, view: BoardView | None, radius: float) -> list[Blob]:
         """Look near where the rack was last seen first; search the whole zone when it moved."""
-        args = (img, self.profile, self.rack_lab, radius, view, self.expected)
+        H, W = img.shape[:2]
+        known = self._rack_side[1] if self._rack_side and self._rack_side[0] == H else None
+        find = partial(
+            find_rack,
+            img,
+            self.profile,
+            self.rack_lab,
+            radius,
+            view,
+            self.expected,
+            memo=self._blob_memo,
+            known=known,
+            no_tile=self.rec.no_rack_tile if self.cal.no_tiles else None,
+        )
         if self._rack_band is not None and self._rack_locates == self.locates:
-            blobs = find_rack(*args, band=self._rack_band, memo=self._blob_memo)
+            blobs = find(band=self._rack_band)
             if len(blobs) == self._rack_count:
                 return blobs
-        blobs = find_rack(*args, memo=self._blob_memo)
+        blobs = find()
+        if known and not blobs and self._rack_locates != self.locates:
+            blobs = find(known=None)  # the game can have another size now
+            self._rack_side = None if blobs else self._rack_side
         if blobs:
             side = max(b.rect[2] for b in blobs)
-            H, W = img.shape[:2]
+            if len(blobs) >= RACK_ROW:
+                self._rack_side = H, float(np.median([b.rect[2] for b in blobs]))
             self._rack_band = (
                 max(0, min(b.rect[0] for b in blobs) - side),
                 max(0, min(b.rect[1] for b in blobs) - side // 2),
@@ -1004,8 +1231,10 @@ class ViewReader:
     def _read_rack(self, img: np.ndarray, view: BoardView | None = None) -> list[RackRead]:
         radius = max(18.0, self.cal.rack_proto.radius * 3)
         out = []
-        self.last_rack_glyphs = []
-        for b in self._find_rack(img, view, radius):
+        self.last_rack_glyphs, self.last_rack_covered = [], 0
+        blobs = self._find_rack(img, view, radius)
+        side = np.median([s for b in blobs for s in b.rect[2:]]) if blobs else 0
+        for b in blobs:
             glyph = extract_glyph(b.crop, b.ring)
             self.last_rack_glyphs.append(None if glyph is None else glyph.vec)
             if glyph is None or glyph.ink_fraction < 0.01:
@@ -1016,20 +1245,54 @@ class ViewReader:
             if unsure:
                 known, score = self._known_rack_tile(glyph.vec)
                 if score > max(SAME_TILE, (s2 if letter == known else s1) + SAME_TILE_LEAD):
-                    out.append(RackRead(known, False, False, "", b.rect, score, cands))
+                    blank = known == BLANK
+                    letter = None if blank else known
+                    out.append(RackRead(letter, blank, False, "", b.rect, score, cands))
+                    continue
+                if min(b.rect[2:]) < CUT * side:  # something lies over a part of this tile
+                    self.last_rack_glyphs.pop()
+                    self.last_rack_covered += 1
                     continue
             out.append(
                 RackRead(
                     letter, False, unsure, "letter is unclear" if unsure else "", b.rect, s1, cands
                 )
             )
+        if 0 < len(blobs) < self.profile.rack_size:
+            self.last_rack_covered += self._tiles_in_part(img, blobs, side, radius)
         return out
+
+    def _tiles_in_part(self, img: np.ndarray, rack: list[Blob], side: float, radius: float) -> int:
+        """Tiles of this rack that are not in it, because something hides too much of them."""
+        lefts, top = sorted(b.rect[0] for b in rack), float(np.median([b.rect[1] for b in rack]))
+        step, last = step_of(lefts, side), self.profile.rack_size - 1
+        if len(rack) >= RACK_ROW:
+            self._rack_step = step / side
+        step = step or self._rack_step * side
+        if not step:
+            return 0
+        taken = [*lefts]
+        if self.cal.no_tiles:
+            size = 0.8 * side, 1.2 * side
+            band = (0, round(top - side / 2), img.shape[1], round(top + 1.5 * side))
+            shapes = find_tile_blobs(img, band, self.rack_lab, radius, size)
+            taken += [b.rect[0] for b in shapes if self.rec.no_rack_tile(b, img)]
+        places = [lefts[0] + k * step for k in range(-last, last + 1)]
+        places = [
+            (x, top)
+            for x in places
+            if max(x, lefts[-1]) - min(x, lefts[0]) < (last + 0.5) * step
+            and min(abs(x - other) for other in taken) > step / 2
+        ]
+        found = tiles_in_part(img, self.rack_lab, radius, places, side) if places else 0
+        return min(found, last + 1 - len(rack))
 
     def _known_rack_tile(self, vec: np.ndarray) -> tuple[str, float]:
         """The letter of a tile that looked like this when the player named it or when the rack
         was confirmed. An answer for one tile says nothing about a similar letter."""
         seen = {"": 0.0}
-        for v, ch in (*self.rack_fixes, *self.rack_memory):
+        blanks = ((v, BLANK) for v in self.cal.blanks)
+        for v, ch in (*self.rack_fixes, *self.rack_memory, *blanks):
             seen[ch] = max(seen.get(ch, 0.0), float(v @ vec))
         (known, score), *others = sorted(seen.items(), key=lambda kv: -kv[1])
         clear = not others or score > others[0][1] + SAME_TILE_LEAD
@@ -1045,15 +1308,14 @@ class ViewReader:
             fix = as_fix(raw)
             feat = reading.features[r, c]
             glyph = self._outline(r, c, feat, reading.crops[r * cols + c])
+            if fix.letter is None:
+                if glyph is not None and reading.cells[r][c] != CellRead():
+                    self.cal.add_no_tile(self._look(r, c, feat, glyph)[0])
+                continue
             if glyph is not None:
                 self.board_fixes.setdefault((r, c), []).append(
                     (glyph.vec, fix.letter if fix.played else None, fix.blank)
                 )
-            if fix.letter is None:
-                # only a square showing its own color has its printed label in view
-                if glyph is not None and self._own_color(r, c, feat):
-                    self.cal.add_empty_glyph(self.keys[r][c], glyph.vec)
-                continue
             if glyph is not None:
                 if not self._own_color(r, c, feat):
                     self.cal.add_tile_background(feat[:3])
@@ -1063,13 +1325,44 @@ class ViewReader:
         glyphs = getattr(reading, "rack_glyphs", None) or []
         for i, letter in (rack_fixes or {}).items():
             vec = glyphs[i] if i < len(glyphs) else None
-            if vec is not None and letter != BLANK:
+            if not letter:
+                self._no_rack_tile(img, reading, i)
+            elif vec is not None:
                 self.rack_memory = [
                     (v, ch) for v, ch in self.rack_memory if float(v @ vec) <= SAME_TILE
                 ]
-                self.rack_fixes.append((vec, letter))
-                self.cal.add_template(letter, vec, rack=True)
+                if letter != BLANK:
+                    self.rack_fixes.append((vec, letter))
+                self.cal.name_rack_tile(vec, letter)
         self.rec._rebuild_templates()
+
+    def _no_rack_tile(self, img, reading: Reading, i: int) -> None:
+        radius = max(18.0, self.cal.rack_proto.radius * 3)
+        looks = [
+            self.rec.rack_look(b, img)
+            for b in self._find_rack(img, reading.view, radius)
+            if b.rect == reading.rack[i].rect
+        ]
+        for look in looks:
+            self.cal.add_no_tile(look)
+        self._rack_band = None
+
+    def likeness_at(self, img, reading: Reading, kind: str, where) -> dict[str, float]:
+        if kind == "rack":
+            vec = reading.rack_glyphs[where]
+        else:
+            r, c = where
+            crop_ = reading.crops[r * reading.grid.cols + c]
+            glyph = self._outline(r, c, reading.features[r, c], crop_)
+            vec = None if glyph is None else glyph.vec
+        return {} if vec is None else self.rec.likeness(vec, HOME[kind])
+
+    def forget_no_tiles(self) -> None:
+        """The player takes back what was called no tile, and the rack is looked for afresh."""
+        self.rec.forget_no_tiles()
+        self._signs.clear()
+        self._rack_band = self._rack_side = None
+        self.answers += 1
 
     learn_from_corrections = learn
 
@@ -1096,6 +1389,7 @@ class ViewReader:
         def empty(r, c):
             return reading.cells[r][c].letter is None and reading.cells[r][c].state is None
 
+        self._signs |= self._seen_signs
         if self.view is not None:
             self._confirmed_place = self.view.grid
         self.unconfirmed = {tile for tile in self.unconfirmed if not clear(*tile)}

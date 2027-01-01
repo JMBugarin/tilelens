@@ -9,7 +9,7 @@ from livegame import Game, Tile
 from test_hold import make, played, reading
 
 from tilelens.capture.source import CallableSource
-from tilelens.state.controller import WAITING, LiveController, Status
+from tilelens.state.controller import NO_TILE, WAITING, LiveController, Status
 from tilelens.vision.recognizer import SCALE_CHANGED, CellFix
 
 BOARD = {(6, 5): "C", (6, 6): "A", (6, 7): "T"}
@@ -144,6 +144,21 @@ def test_the_reader_learns_the_rack_that_the_player_typed():
     assert ctrl.apply_corrections({}, rack="COTS?", asked=asked)
     assert learned == [{1: "O", 4: "?"}]
     assert ctrl.snapshot.rack == Counter("COTS?")
+
+
+def test_a_place_of_the_rack_without_a_tile():
+    """The bag of the game was read as a tile of the rack: the player types a dash for it."""
+    rec, ctrl, tick = make()
+    learned = []
+    rec.learn_from_corrections = lambda frame, reading, board, rack=None: learned.append(rack)
+    show = still(rec, ctrl, tick)
+    asked = show(odd("CATSO", uncertain_rack=(2,))).reading
+    assert ctrl.apply_corrections({}, rack="CA-SO", asked=asked)
+    assert learned == [{2: NO_TILE}]
+    now = show(reading("CASO", BOARD))
+    assert (now.status, now.rack) == (Status.READY, Counter("CASO"))
+    # the next real tile is a new one, and the player did not take one off the rack
+    assert show(reading("CASOX", BOARD)).rack == Counter("CASOX")
 
 
 @pytest.mark.parametrize("state", ["unknown", "tentative"])

@@ -4,6 +4,7 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import QFrame, QHBoxLayout, QScrollArea, QVBoxLayout, QWidget
 
 from tilelens.rules.profile import BLANK
+from tilelens.state.controller import tile_answers
 from tilelens.ui.design import Label, Radius, SectionLabel, Space
 from tilelens.ui.glass_dialog import (
     CandidateKey,
@@ -19,6 +20,9 @@ STEPS = ("Fix the highlighted squares", "Check the rack", "Apply")
 LEGEND = (
     "A small letter is a blank tile. Start with ~ for a tile that is placed but not played yet."
 )
+NONE = "Not a tile"
+NO_SLOT = "-"
+MOST_KEYS = 5  # beside the field; any other letter can be typed
 ROW_HEIGHT = 68
 
 
@@ -78,14 +82,10 @@ class SquareRow(Pane):
         text.addStretch(1)
         lay.addLayout(text, 1)
         self.keys: list[CandidateKey] = []
-        letters: list[str] = []
-        for ch in ([cell.letter] if cell.letter else []) + list(cell.candidates):
-            ch = (ch or "").upper()
-            if len(ch) == 1 and ch.isalpha() and ch not in letters:
-                letters.append(ch)
-        for ch in letters:
-            self._add_key(lay, ch, f"{ch} for row {r + 1}, column {c + 1}")
-        self._add_key(lay, "Empty", f"Empty square, row {r + 1}, column {c + 1}")
+        for ch in tile_answers(cell)[1][:MOST_KEYS]:
+            if len(ch) == 1 and ch.isalpha():
+                self._add_key(lay, ch, f"{ch} for row {r + 1}, column {c + 1}")
+        self._add_key(lay, NONE, f"{NONE}, row {r + 1}, column {c + 1}")
         self.field.text_changed.connect(self._on_text)
         self.field.entered.connect(lambda: self.advance.emit(1))
         self.field.stepped.connect(self.advance)
@@ -100,13 +100,11 @@ class SquareRow(Pane):
 
     def _pressed(self, text: str) -> None:
         self._touched = True
-        if text == "Empty":
-            self.field.setText("", user=True)
-            self._refresh()
-            self.changed.emit()
-            self.advance.emit(1)
-            return
-        self.field.type_letter(text)
+        pending = "~" if self.field.text().startswith("~") else ""
+        self.field.setText("" if text == NONE else pending + text, user=True)
+        self._refresh()
+        self.changed.emit()
+        self.advance.emit(1)
 
     def _on_text(self, *_) -> None:
         self._touched = True
@@ -122,11 +120,12 @@ class SquareRow(Pane):
         return self.valid and (self._touched or self.field.guess)
 
     def _refresh(self) -> None:
-        letter, _, _, valid = self.field.parts()
+        letter, blank, _, valid = self.field.parts()
         answered = self.answered
         for key in self.keys:
-            same = key.text() == letter or (key.text() == "Empty" and not letter)
-            key.set_active(answered and same)
+            key.set_active(
+                answered and key.text() == ((letter.lower() if blank else letter) or NONE)
+            )
         self.field.set_flag("warning" if valid and not answered else "")
 
 
@@ -195,16 +194,26 @@ class CorrectionDialog(GlassDialog):
         self.rack_hint = Label("", "footnote", "secondary", wrap=True)
         self.body.addWidget(self.rack_hint)
         self.required = len(reading.rack)
-        self.rack_edit = RackField(max(1, self.required), label="Rack, left to right")
+        self.rack_edit = RackField(
+            max(1, self.required), label="Rack, left to right", signs=BLANK + NO_SLOT
+        )
         slots = [BLANK if t.blank else (t.letter or "") for t in reading.rack]
         self._rack_guess = [i for i, t in enumerate(reading.rack) if t.uncertain and slots[i]]
         self.rack_edit.set_slots(slots, guess=self._rack_guess)
-        self.body.addWidget(self.rack_edit)
-        self.rack_hint.set_text(
+        self.rack_none = CandidateKey(NONE, label="The chosen place of the rack is not a tile")
+        self.rack_none.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.rack_none.pressed_key.connect(lambda: self.rack_edit.fill(NO_SLOT))
+        rack = QHBoxLayout()
+        rack.setSpacing(Space.M)
+        rack.addWidget(self.rack_edit, 1)
+        rack.addWidget(self.rack_none, 0, Qt.AlignmentFlag.AlignTop)
+        self.body.addLayout(rack)
+        first = (
             "Highlighted letters are guesses. Type over any that are wrong."
             if self._rack_guess
-            else "Left to right. A question mark is a blank."
+            else "Left to right."
         )
+        self.rack_hint.set_text(f"{first} A question mark is a blank, a dash is no tile.")
         self.status = Notice()
         self.body.addWidget(self.status)
 

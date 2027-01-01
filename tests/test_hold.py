@@ -7,11 +7,16 @@ import numpy as np
 import pytest
 
 from tilelens.capture.source import CallableSource
+from tilelens.rules.board import Tile
 from tilelens.rules.lexicon import Lexicon
 from tilelens.rules.profile import demo_profile
 from tilelens.solver.movegen import MoveGenerator
 from tilelens.state.controller import HELD, WAITING, LiveController, Status
 from tilelens.state.worker import InlineSolver
+from tilelens.synth.game import FakeGame
+from tilelens.synth.render import layout
+from tilelens.synth.views import with_appearance
+from tilelens.vision.autoread import ViewReader, calibrate_auto
 from tilelens.vision.grid import Grid
 from tilelens.vision.recognizer import (
     COMMITTED,
@@ -445,6 +450,59 @@ def test_only_another_zoom_makes_two_letters_one_tile(size, shown, asked):
     assert shown in (None, snap.board.get(6, 7)) and list(snap.unsure) == asked
 
 
+@pytest.mark.parametrize("odd, answer", [(True, None), (True, "A"), (False, None)])
+def test_a_tile_whose_number_gets_an_odd_color_is_asked_about(odd, answer):
+    """A blank that fades in shows a normal number at first. A sign beside a number is no proof."""
+    rec, ctrl, tick = make("CATSO")
+    rec.current = reading("CATSO", board={(6, 5): "C", (6, 6): "A", (6, 7): "T"})
+    tick(12)
+    assert ctrl.snapshot.board.get(6, 6) == ("A", False)
+    doubt = replace(maybe_blank("A"), odd_value=odd)
+    for size in (10, 20, 10):
+        rec.current = zoomed("CATSO", {(6, 5): "C", (6, 7): "T"}, size)
+        rec.current.cells[6][6] = doubt
+        tick(12)
+        assert ctrl.snapshot.board.is_unknown(6, 6) == odd
+        assert [where for _, where, *_ in ctrl.snapshot.unsure] == [(6, 6)] * odd
+    if answer:
+        assert ctrl.confirm_tile("cell", (6, 6), answer)
+        tick(12)
+        assert ctrl.snapshot.board.get(6, 6) == ("A", False) and not ctrl.snapshot.unsure
+
+
+def test_a_blank_that_fades_in_is_no_normal_tile():
+    game = FakeGame(seed=5, theme="apricot", cell=44)
+    profile = with_appearance(game.profile, "apricot")
+    calibration = calibrate_auto(game.frame(), profile, "".join(game.rack))
+    game.cell, game.geometry = 38, layout(game.profile, 38)
+    clock = [100.0]
+    ctrl = LiveController(
+        CallableSource(game.frame),
+        ViewReader(calibration, profile),
+        InlineSolver(game.gen),
+        profile,
+        "words",
+        clock=lambda: clock[0],
+        soft=True,
+    )
+
+    def tick(n):
+        for _ in range(n):
+            clock[0] += 0.1
+            ctrl.tick()
+
+    tick(12)
+    blank = Tile(4, 5, "R", True)
+    game.board, game.recent = game.board.with_tiles((blank,)), (blank,)
+    game.fade = {(4, 5): 0.8}
+    tick(15)
+    assert ctrl.snapshot.board.get(4, 5) != ("R", False)
+    game.fade = {}
+    tick(30)
+    snap = ctrl.snapshot
+    assert snap.board.is_unknown(4, 5) and (4, 5) in [where for _, where, *_ in snap.unsure]
+
+
 @pytest.mark.parametrize("rack, stays", [("CATSO", False), ("CATO", True)])
 def test_a_hold_ends_when_a_tile_shows_another_letter_that_may_be_a_blank(rack, stays):
     """Unless a tile is in the player's hand, which can lie there."""
@@ -628,6 +686,18 @@ def test_an_unclear_rack_tile_ends_a_hold_only_if_it_is_another_letter(seen, sta
     assert ctrl.hold is not None
     tick(40)
     assert (ctrl.hold is not None) == stays
+
+
+def test_a_hold_stays_while_the_panel_offers_other_letters():
+    """The offered letters are the likeliest ones. The reader can name another one."""
+    rec, ctrl, tick = make("CATSO")
+    rec.likeness_at = lambda *_: {ch: 0.9 - 0.1 * i for i, ch in enumerate("QJVWZX")}
+    rec.current = reading("CATSX", uncertain_rack=(4,), maybe=("X", "K"))
+    tick(12)
+    assert "X" not in ctrl.snapshot.unsure[0][3]
+    assert ctrl.hold_move(0)
+    tick(80)
+    assert ctrl.hold is not None
 
 
 @pytest.mark.parametrize("unclear", [(), (0,)])

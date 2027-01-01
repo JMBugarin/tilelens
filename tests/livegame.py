@@ -240,8 +240,9 @@ class ViewReader(Reader):
 
     tracks_view = True
 
-    def __init__(self, shots):
+    def __init__(self, shots, blind=False):
         super().__init__(shots)
+        self.blind = blind  # it reads no letter on a square under a tile in the player's hand
         self.fixes, self.stamps, self.seen = {}, {}, None
         self.unconfirmed = set()  # the numbers since the last confirmed look
 
@@ -255,6 +256,9 @@ class ViewReader(Reader):
             self.locates += 1
         self.seen = (view.far, view.window, view.place)
         reading = super().read(frame)
+        for r, c in view.over if self.blind and not view.top else ():
+            if view.sees((r, c)) and reading.cells[r][c].uncertain:
+                reading.cells[r][c] = CellRead(state=UNSEEN, under=True)
         if any(gone(reading.cells[r][c], letter) for (r, c), letter in self.unconfirmed):
             for shape in self.unconfirmed:
                 self.stamps.pop(shape, None)
@@ -322,9 +326,19 @@ class Game:
     warns about some positions, so the player has to use the check window. With more, there are
     also events in which nothing is played, and a play is taken back in a near view."""
 
-    def __init__(self, seed, follows, equal_frames=0.5, checks=False, more=False, knows_color=True):
+    def __init__(
+        self,
+        seed,
+        follows,
+        equal_frames=0.5,
+        checks=False,
+        more=False,
+        knows_color=True,
+        blind=False,
+    ):
         self.rng = random.Random(seed)
         self.follows = follows
+        self.blind = blind
         self.equal_frames = equal_frames
         self.checks = checks
         self.more = more
@@ -353,7 +367,8 @@ class Game:
         self.fresh, self.dim, self.over = frozenset(), frozenset(), ()
         self.far, self.window, self.hidden = False, View.window, False
         self.rack, self.last_play = self.deal(RACK), None
-        self.reader = ViewReader(self.shots) if follows else Reader(self.shots, knows_color)
+        see = ViewReader(self.shots, blind) if follows else Reader(self.shots, knows_color)
+        self.reader = see
         self.faults = self.reader.faults
         self.reader.most = 3 if checks else None
         self.ctrl = self.controller(self.reader, self.rng.choice((0, 0, 1, 3)))
@@ -1038,7 +1053,8 @@ class Game:
 
     def watch(self, view, numbers=None, warned=True):
         shots, frame, time = [view], self.frame, self.time
-        reader = ViewReader(shots) if self.follows else Reader(shots, self.reader.knows_color)
+        color = self.reader.knows_color
+        reader = ViewReader(shots, self.blind) if self.follows else Reader(shots, color)
         if self.checks:
             # the reader warns about what it reads, before the loop puts a known tile there
             reader.says = self.reader.read(frame).warnings if warned else []

@@ -27,6 +27,9 @@ When a tile is unclear the loop works in this order before it asks anything:
    read of its square if the shape there can be its letter. If more tiles look as before than
    differ, it settles every unclear shape there: something then lies over a part of the tile, for
    example a score. A confirmed rack tile settles a later unclear read of the same glyph.
+   In a board that the app finds itself, a number in the color of a blank is stronger. If nothing
+   lies over that number and the squares have the same size as before, the panel asks about the
+   tile: a blank that fades in shows a normal number at first.
 2. **Word list.** Every run of two or more tiles is a word. For unclear squares (and weakly
    read letters inside a word that is not in the list) the next-best letters are tried. A letter
    is settled if it is the only one that makes all words through the square valid. If another
@@ -40,10 +43,10 @@ When a tile is unclear the loop works in this order before it asks anything:
 4. **Walls and questions.** What is still unclear after about 0.6 s (so animations and hover
    states can pass) is carried on: an unclear board square becomes a wall that no suggestion
    may touch, and an unclear rack tile is left out of the search. In a new position the plays
-   without an unclear rack tile do not wait for the 0.6 s. The panel shows the best candidates
-   as letter buttons, a small letter for a blank, and the overlay rings that tile in amber; the
-   compact panel shows an amber dot. One tap teaches the tile, and the next look at the same
-   picture uses it. Nothing is asked while a play is held. A question belongs to the position on
+   without an unclear rack tile do not wait for the 0.6 s. The panel offers the
+   likeliest letters, all letters, and "Not a tile", and the overlay rings that tile in amber;
+   the compact panel shows an amber dot. One answer teaches the tile, and the next look at the
+   same picture uses it. Nothing is asked while a play is held. A question belongs to the position on
    show. When that position goes, the question goes with it, and the loop asks again if the
    tile is still unclear.
 
@@ -143,6 +146,16 @@ Every start and release is written, with its reason, to `events.log` in the data
      letter there count as one tile. That letter proves nothing: the edge of a tile can look like
      an I. If these squares were empty, the loop waits with the old plays for as long as the tile
      lies there. If two tiles are out of the rack, one of them can lie under the other.
+   - The reader can also say that something lies over these squares, and read no letter there. It
+     is the tile in your hand if it is new, if it lies over 2 x 2 squares at most, and if the rack
+     misses a tile that is not on the board. The loop then waits for up to 15 seconds. After that,
+     it is more likely a sign of the game over a played tile.
+     A tile that you laid can also look like that. It has the color and the size of a rack tile. If
+     such things over squares that were empty explain all missing tiles, the loop waits for as
+     long as they lie there.
+   - The rack can still show the tile that you hold. If what lies over an empty square has the color
+     and the size of a rack tile, and nothing else changed, the loop also waits for up to 15
+     seconds.
    - When the bag is empty, the rack stays short after a submit. The position then moves on if
      the new tiles, and no others, have the highlight of the last move.
    - Anything uncertain is worked around as described above; only what cannot be goes to
